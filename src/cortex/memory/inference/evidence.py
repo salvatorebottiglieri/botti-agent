@@ -143,19 +143,19 @@ def _match(label: str, table: dict[str, tuple[str, ...]], catch_all: str) -> str
 
 
 def _calendar(facts: Sequence[Fact], now: datetime) -> str:
-    """`meeting` when an active calendar fact starts within the window, else `free`.
+    """`meeting` when an active calendar fact started within the window, else `free`.
 
-    The window is symmetric around `now` and inclusive at both edges — a start
-    within `MEETING_WINDOW` either way is a meeting — because both edges are
-    tested. `free` is the answer for an absent, null, non-string or unparseable
-    `start_time`, so a malformed fact never fails the reasoning step.
+    The window is one-sided and inclusive at both edges — `now - MEETING_WINDOW <=
+    start <= now` — because a meeting that has not started is not in progress, and
+    the edges are tested. `free` is the answer for an absent, null, non-string or
+    unparseable `start_time`, so a malformed fact never fails the reasoning step.
     """
     reference = _as_utc(now)
     for fact in facts:
         if fact.type != FactType.CALENDAR or not fact.is_active():
             continue
         start = _parse_start(fact.payload.get("start_time"))
-        if start is not None and abs(start - reference) <= MEETING_WINDOW:
+        if start is not None and reference - MEETING_WINDOW <= start <= reference:
             return "meeting"
     return "free"
 

@@ -1,0 +1,253 @@
+"""The one orchestration: three reads, one posterior, one count per observation (#209).
+
+The service is the only place that reads the evidence facts, resolves the cells,
+asks the kernel and takes the online step. The store is faked by hand — the repo
+convention of `tests/memory/test_context_provider.py` — because what is under test
+is *which* cells are counted, not the Postgres statement (`test_store.py` owns
+that). The fake accumulates every `observe`, exactly as the real UPSERT does.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+
+import pytest
+
+from cortex.memory.inference import structure
+from cortex.memory.inference.models import ContextPosterior, ContextState, CPTRow
+from cortex.memory.inference.network import CellKey
+from cortex.memory.inference.service import ContextInferenceService
+from cortex.memory.models import Fact, FactType
+
+# A Wednesday, 10:00 UTC: day, weekday, no calendar fact.
+NOW = datetime(2024, 5, 15, 10, 0, tzinfo=UTC)
+
+LOCATION_KEY: CellKey = ("location", "day|weekday")
+
+
+class FakeFactRepository:
+    """A hand-written repository: `get_by_type` is the only method `infer` may call."""
+
+    def __init__(self, facts: list[Fact] | None = None) -> None:
+        self._facts = list(facts or [])
+        self.calls: list[tuple[FactType, int]] = []
+
+    async def get_by_type(
+        self, fact_type: FactType, *, limit: int = 50, active_only: bool = True
+    ) -> list[Fact]:
+        self.calls.append((fact_type, limit))
+        return [fact for fact in self._facts if fact.type == fact_type][:limit]
+
+
+class FakeCPTStore:
+    """An in-memory CPT store: the same read-then-increment contract as the table."""
+
+    def __init__(self, rows: dict[CellKey, CPTRow] | None = None) -> None:
+        self.rows = dict(rows or {})
+        self.load_calls = 0
+        self.observed: list[tuple[str, str, str]] = []
+
+    async def load(self) -> dict[CellKey, CPTRow]:
+        self.load_calls += 1
+        return dict(self.rows)
+
+    async def observe(self, node: str, parent_state: str, child: str) -> None:
+        self.observed.append((node, parent_state, child))
+        previous = self.rows.get((node, parent_state))
+        counts = dict(previous.counts) if previous is not None else {}
+        counts[child] = counts.get(child, 0) + 1
+        self.rows[(node, parent_state)] = CPTRow(
+            node=node, parent_state=parent_state, counts=counts
+        )
+
+
+def _fact(fact_type: FactType, symbolic_repr: str, **payload: object) -> Fact:
+    return Fact(
+        id=uuid.uuid4(),
+        type=fact_type,
+        symbolic_repr=symbolic_repr,
+        payload=dict(payload),
+        created_at=NOW,
+    )
+
+
+def _location(place: str) -> Fact:
+    return _fact(FactType.LOCATION, "location.ignored", place=place)
+
+
+def _activity(name: str) -> Fact:
+    return _fact(FactType.ACTIVITY, f"activity.{name}")
+
+
+def _service(
+    facts: list[Fact] | None = None, rows: dict[CellKey, CPTRow] | None = None
+) -> tuple[ContextInferenceService, FakeFactRepository, FakeCPTStore]:
+    repository = FakeFactRepository(facts)
+    store = FakeCPTStore(rows)
+    return ContextInferenceService(repository, store), repository, store
+
+
+def _row(key: CellKey, counts: dict[str, int]) -> CPTRow:
+    return CPTRow(node=key[0], parent_state=key[1], counts=counts)
+
+
+# --- the reads: nothing but the three evidence types ---------------------------
+
+
+async def test_infer_reads_one_fact_of_each_evidence_type_and_nothing_else() -> None:
+    """LOCATION, ACTIVITY and CALENDAR, one each — the service has no wider access."""
+    service, repository, _ = _service()
+    await service.infer(now=NOW)
+    assert repository.calls == [
+        (FactType.LOCATION, 1),
+        (FactType.ACTIVITY, 1),
+        (FactType.CALENDAR, 1),
+    ]
+
+
+# --- the online update: only fully observed learnable cells --------------------
+
+
+async def test_a_full_bundle_counts_every_fully_observed_learnable_cell() -> None:
+    """One `observe` per learnable node whose parents are all in the bundle.
+
+    The order is the structure's declared node order (`location`, then `activity`),
+    not the frozenset's iteration order, which differs between processes.
+    """
+    service, _, store = _service([_location("home"), _activity("coding")])
+    posterior = await service.infer(now=NOW)
+
+    assert posterior.evidence["location"] == "home"
+    assert posterior.evidence["activity"] == "focused"
+    assert store.observed == [
+        ("location", "day|weekday", "home"),
+        ("activity", "home|day", "focused"),
+    ]
+
+
+async def test_activity_is_not_counted_when_its_location_parent_is_unobserved() -> None:
+    """A half-observed cell cannot be keyed, so it is not learned."""
+    service, _, store = _service([_activity("coding")])
+    posterior = await service.infer(now=NOW)
+
+    assert "location" not in posterior.evidence
+    assert posterior.evidence["activity"] == "focused"
+    assert store.observed == []
+    assert "activity" not in {node for node, _, _ in store.observed}
+
+
+async def test_only_learnable_nodes_are_ever_observed() -> None:
+    """The union of counted nodes is exactly `LEARNABLE_NODES`; the latent is never asked.
+
+    Invariant 3: `user_state` has no label, so counting it would feed the model its
+    own posterior. The store refuses it too (`test_store.py`); the service must not
+    even ask.
+    """
+    service, _, store = _service([_location("home"), _activity("coding")])
+    posterior = await service.infer(now=NOW)
+
+    counted = {node for node, _, _ in store.observed}
+    assert counted == set(structure.LEARNABLE_NODES)
+    assert structure.LATENT not in counted
+    for node, parent_state, child in store.observed:
+        assert node in structure.LEARNABLE_NODES
+        assert node in structure.NODES
+        assert parent_state == structure.parent_state_of(node, posterior.evidence)
+        assert child in structure.NODES[node].values
+        assert child == posterior.evidence[node]
+
+
+# --- sparse data: below the threshold the row is invisible ---------------------
+
+
+async def test_nineteen_counts_are_indistinguishable_from_no_row_at_all() -> None:
+    """A cell one observation short of the threshold cannot move the posterior."""
+    sparse, _, _ = _service(rows={LOCATION_KEY: _row(LOCATION_KEY, {"outside": 19})})
+    absent, _, _ = _service()
+    assert (await sparse.infer(now=NOW)).distribution == pytest.approx(
+        (await absent.infer(now=NOW)).distribution, abs=1e-15
+    )
+
+
+async def test_twenty_counts_move_the_posterior() -> None:
+    """At the threshold the same row becomes visible and the answer changes."""
+    learned, _, _ = _service(rows={LOCATION_KEY: _row(LOCATION_KEY, {"outside": 20})})
+    absent, _, _ = _service()
+    before = (await learned.infer(now=NOW)).distribution
+    after = (await absent.infer(now=NOW)).distribution
+    assert any(abs(before[state] - after[state]) > 1e-15 for state in ContextState)
+
+
+# --- no evidence at all --------------------------------------------------------
+
+
+async def test_no_facts_still_answers_from_the_clock_and_the_prior() -> None:
+    """An empty repository is not an empty bundle: the clock is always observed.
+
+    `structure.LATENT_PRIOR` is the answer to a query with *nothing* observed, and
+    `test_network.py` pins that at the kernel. The service never asks it: the clock
+    and the absence of a calendar event are observations (invariant 7), so the
+    no-fact posterior is that prior conditioned on Wednesday-daytime — never a
+    uniform guess, and never `None`.
+    """
+    service, _, store = _service()
+    posterior = await service.infer(now=NOW)
+
+    assert posterior.evidence == {
+        "part_of_day": "day",
+        "day_type": "weekday",
+        "calendar": "free",
+    }
+    assert posterior.state is ContextState.WORKING
+    # No fact observed a place or an activity, so nothing was counted — and the
+    # `home|day|free` cell cannot wake up a sleeping state that is 0.00 there.
+    assert posterior.samples == {}
+    assert posterior.distribution[ContextState.SLEEPING] == 0.0
+    assert sum(posterior.distribution.values()) == pytest.approx(1.0, abs=1e-12)
+    assert [posterior.distribution[state] for state in ContextState] != pytest.approx(
+        structure.LATENT_PRIOR, abs=1e-9
+    )
+    assert store.observed == []
+
+
+# --- determinism ---------------------------------------------------------------
+
+
+async def test_two_inferences_with_the_same_facts_agree_on_the_posterior() -> None:
+    """Same facts and instant -> the same posterior; only the counts move.
+
+    The fake accumulates like the real UPSERT, which is the honest fake: a fake
+    that forgot the increment would pin a bug in which `samples` never move. The
+    counts are read *before* the update, so the second call reports what the first
+    one wrote — below the threshold the distribution itself is unchanged.
+    """
+    service, _, _ = _service([_location("home"), _activity("coding")])
+    first = await service.infer(now=NOW)
+    second = await service.infer(now=NOW)
+
+    assert first.state is second.state
+    assert first.distribution == second.distribution
+    assert first.evidence == second.evidence
+    assert first.samples == {"location": 0, "activity": 0}
+    assert second.samples == {"location": 1, "activity": 1}
+
+
+# --- the argmax tie-break ------------------------------------------------------
+
+
+async def test_a_tie_goes_to_the_first_state_in_the_declared_order() -> None:
+    """Two states at exactly 0.5 resolve to the earlier one in `ContextState`.
+
+    A fake cell — `user_state` never has a stored row in production — makes the
+    tie exact, so the answer is the declared order and not a float accident.
+    """
+    key: CellKey = ("user_state", "home|day|free")
+    tied = _row(key, {"resting": 10, "sleeping": 10})
+    service, _, _ = _service([_location("home")], rows={key: tied})
+    posterior: ContextPosterior = await service.infer(now=NOW)
+
+    assert list(ContextState)[0] is ContextState.WORKING
+    assert posterior.distribution[ContextState.RESTING] == 0.5
+    assert posterior.distribution[ContextState.SLEEPING] == 0.5
+    assert posterior.state is ContextState.RESTING

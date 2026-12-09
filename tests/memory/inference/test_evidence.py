@@ -189,7 +189,7 @@ def test_day_type_comes_from_the_weekday(now: datetime, expected: str) -> None:
     assert _bundle(now=now).values["day_type"] == expected
 
 
-# --- calendar: the meeting window, inclusive at both edges ---------------------
+# --- calendar: the meeting window, one-sided and inclusive at both edges -------
 
 
 @pytest.mark.parametrize(
@@ -199,16 +199,22 @@ def test_day_type_comes_from_the_weekday(now: datetime, expected: str) -> None:
         pytest.param(-MEETING_WINDOW, "meeting", id="window-start-inclusive"),
         pytest.param(-MEETING_WINDOW + ONE_SECOND, "meeting", id="just-inside-the-start"),
         pytest.param(timedelta(0), "meeting", id="now"),
-        pytest.param(MEETING_WINDOW - ONE_SECOND, "meeting", id="just-inside-the-end"),
-        pytest.param(MEETING_WINDOW, "meeting", id="window-end-inclusive"),
-        pytest.param(MEETING_WINDOW + ONE_SECOND, "free", id="one-second-after"),
+        pytest.param(ONE_SECOND, "free", id="one-second-after"),
     ],
 )
 def test_the_calendar_window_edges_are_inclusive(offset: timedelta, expected: str) -> None:
-    """Within `MEETING_WINDOW` of `now` either way is a meeting; one second past is not."""
+    """`[now - MEETING_WINDOW, now]` is a meeting; one second outside either edge is not."""
     start = (NOW + offset).isoformat()
     assert expected in structure.NODES["calendar"].values
     assert _bundle(_calendar(start)).values["calendar"] == expected
+
+
+def test_a_start_in_the_future_is_not_a_meeting() -> None:
+    """The window looks backwards only: a meeting that has not started is not in progress."""
+    future = (NOW + timedelta(minutes=55)).isoformat()
+    assert _bundle(_calendar(future)).values["calendar"] == "free"
+    # The near edge is `now` itself, and it is inclusive.
+    assert _bundle(_calendar(NOW.isoformat())).values["calendar"] == "meeting"
 
 
 def test_any_calendar_fact_in_the_window_is_a_meeting() -> None:
@@ -243,17 +249,17 @@ def test_a_missing_start_time_is_free() -> None:
 
 def test_a_naive_start_time_is_read_as_utc() -> None:
     """A naive timestamp has no zone to convert, so it is taken to be UTC."""
-    naive = (NOW + timedelta(minutes=30)).replace(tzinfo=None)
+    naive = (NOW - timedelta(minutes=30)).replace(tzinfo=None)
     assert naive.tzinfo is None
     assert _bundle(_calendar(naive.isoformat())).values["calendar"] == "meeting"
-    # Read as UTC, two hours ahead is outside the window; read as local it would not be.
-    later = (NOW + timedelta(hours=2)).replace(tzinfo=None)
-    assert _bundle(_calendar(later.isoformat())).values["calendar"] == "free"
+    # Read as UTC, two hours earlier is outside the window; read as local it would not be.
+    earlier = (NOW - timedelta(hours=2)).replace(tzinfo=None)
+    assert _bundle(_calendar(earlier.isoformat())).values["calendar"] == "free"
 
 
 def test_an_offset_aware_start_time_is_compared_as_an_instant() -> None:
     """`+02:00` is the same address as `UTC` after the conversion."""
-    start = (NOW + timedelta(minutes=15)).astimezone(timezone(timedelta(hours=2)))
+    start = (NOW - timedelta(minutes=15)).astimezone(timezone(timedelta(hours=2)))
     assert _bundle(_calendar(start.isoformat())).values["calendar"] == "meeting"
 
 
