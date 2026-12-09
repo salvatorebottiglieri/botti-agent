@@ -8,6 +8,7 @@ from typing import Any
 from cortex.config.safety import SafetySettings
 from cortex.safety.journal import SafetyStore
 from cortex.safety.shell_guard import classify
+from cortex.tools.constraints import ToolPrecondition
 from cortex.tools.interfaces import ToolErrorSeverity, ToolResult
 from cortex.tools.meta.base import BaseMetaTool
 
@@ -66,6 +67,15 @@ class ShellTool(BaseMetaTool):
     @property
     def tags(self) -> list[str]:
         return ["shell", "command", "system", "execute"]
+
+    @property
+    def preconditions(self) -> list[ToolPrecondition]:
+        return [
+            ToolPrecondition(
+                condition="shell.available",
+                description="An OS shell interpreter must be available",
+            )
+        ]
 
     @property
     def timeout_seconds(self) -> int:

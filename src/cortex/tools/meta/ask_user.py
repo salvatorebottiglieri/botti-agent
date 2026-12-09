@@ -9,6 +9,7 @@ text-marker convention with a structured tool call.
 
 from typing import Any
 
+from cortex.tools.constraints import ToolPrecondition
 from cortex.tools.interfaces import ToolErrorSeverity, ToolResult
 from cortex.tools.meta.base import BaseMetaTool
 
@@ -63,6 +64,15 @@ class AskUserTool(BaseMetaTool):
     @property
     def tags(self) -> list[str]:
         return ["clarification", "interaction", "control"]
+
+    @property
+    def preconditions(self) -> list[ToolPrecondition]:
+        return [
+            ToolPrecondition(
+                condition="session.present",
+                description="A session must exist to deliver the question",
+            )
+        ]
 
     async def execute(self, arguments: dict[str, Any]) -> ToolResult:
         question = arguments.get("question", "")

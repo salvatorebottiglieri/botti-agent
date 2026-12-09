@@ -1,14 +1,45 @@
 """Tests for ContextBuilder."""
 
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
 
+import cortex.tools.constraints as constraints
 from cortex.agentic.context_builder import ContextBuilder
 from cortex.agentic.models import Mode
 from cortex.sessions.models import Message, MessageRole
 from cortex.shared.bundle import AmbientContext, MemoryContext, PersonalityContext
+from cortex.tools import (
+    ConstraintGuard,
+    InMemoryToolRegistry,
+    ToolPrecondition,
+)
+from cortex.tools.interfaces import Tool, ToolDefinition, ToolResult
+
+
+class _GuardedTool(Tool):
+    """A tool whose only job is to carry a declarative precondition."""
+
+    def __init__(self, name: str, preconditions: list[ToolPrecondition]) -> None:
+        self._name = name
+        self._preconditions = preconditions
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    @property
+    def description(self) -> str:
+        return f"{self._name} tool"
+
+    @property
+    def preconditions(self) -> list[ToolPrecondition]:
+        return self._preconditions
+
+    async def execute(self, arguments: dict[str, Any]) -> ToolResult:
+        return ToolResult(tool_call_id="", tool_name=self.name, success=True)
 
 
 class TestContextBuilder:
@@ -44,6 +75,7 @@ class TestContextBuilder:
             session_repository=mock_session_repository,
             context_provider=mock_context_provider,
             tool_registry=mock_tool_registry,
+            constraint_guard=ConstraintGuard(mock_tool_registry),
         )
 
     @pytest.mark.asyncio
@@ -83,8 +115,15 @@ class TestContextBuilder:
     @pytest.mark.asyncio
     async def test_build_includes_tools(self, builder, mock_tool_registry):
         """Build should include available tools."""
-        tools = [{"name": "file_read", "description": "Read a file"}]
+        tools = [
+            ToolDefinition(
+                name="file_read",
+                description="Read a file",
+                input_schema={"type": "object"},
+            )
+        ]
         mock_tool_registry.get_schemas = MagicMock(return_value=tools)
+        mock_tool_registry.get = MagicMock(return_value=None)
 
         context = await builder.build(
             session_id=uuid4(),
@@ -93,6 +132,82 @@ class TestContextBuilder:
         )
 
         assert len(context.tools) == 1
+
+    @pytest.mark.asyncio
+    async def test_build_filters_tools_whose_precondition_is_false(
+        self,
+        mock_session_repository,
+        mock_context_provider,
+        monkeypatch,
+        tmp_path,
+    ):
+        """The LLM never sees a tool the guard has proved unusable."""
+        monkeypatch.setattr(
+            constraints, "_POSIX_SHELL", str(tmp_path / "missing-sh")
+        )
+        registry = InMemoryToolRegistry()
+        registry.register(
+            _GuardedTool(
+                "shell",
+                [ToolPrecondition("shell.available", description="Needs a shell")],
+            )
+        )
+        builder = ContextBuilder(
+            session_repository=mock_session_repository,
+            context_provider=mock_context_provider,
+            tool_registry=registry,
+            constraint_guard=ConstraintGuard(registry),
+        )
+
+        context = await builder.build(
+            session_id=uuid4(),
+            user_message="Run the tests",
+            mode=Mode.CHAT,
+        )
+
+        assert context.tools == []
+
+    @pytest.mark.asyncio
+    async def test_a_filtered_tool_reappears_on_the_next_build(
+        self,
+        mock_session_repository,
+        mock_context_provider,
+        monkeypatch,
+        tmp_path,
+    ):
+        """The guard re-runs every iteration, so recovery needs no loop state."""
+        shell = tmp_path / "sh"
+        shell.write_text("#!/bin/sh\n", encoding="utf-8")
+        shell.chmod(0o755)
+        monkeypatch.setattr(constraints, "_POSIX_SHELL", str(tmp_path / "missing-sh"))
+        registry = InMemoryToolRegistry()
+        registry.register(
+            _GuardedTool(
+                "shell",
+                [ToolPrecondition("shell.available", description="Needs a shell")],
+            )
+        )
+        builder = ContextBuilder(
+            session_repository=mock_session_repository,
+            context_provider=mock_context_provider,
+            tool_registry=registry,
+            constraint_guard=ConstraintGuard(registry),
+        )
+
+        first = await builder.build(
+            session_id=uuid4(),
+            user_message="Run the tests",
+            mode=Mode.CHAT,
+        )
+        monkeypatch.setattr(constraints, "_POSIX_SHELL", str(shell))
+        second = await builder.build(
+            session_id=uuid4(),
+            user_message="Run the tests",
+            mode=Mode.CHAT,
+        )
+
+        assert first.tools == []
+        assert [definition.name for definition in second.tools] == ["shell"]
 
     @pytest.mark.asyncio
     async def test_build_includes_personality(self, builder, mock_context_provider):
@@ -265,6 +380,7 @@ class TestContextBuilderEdgeCases:
             session_repository=mock_session_repository,
             context_provider=mock_context_provider,
             tool_registry=mock_tool_registry,
+            constraint_guard=ConstraintGuard(mock_tool_registry),
         )
 
         context = await builder.build(
@@ -286,6 +402,7 @@ class TestContextBuilderEdgeCases:
             session_repository=mock_session_repository,
             context_provider=mock_context_provider,
             tool_registry=mock_tool_registry,
+            constraint_guard=ConstraintGuard(mock_tool_registry),
         )
 
         # Should not raise, should return empty tools
@@ -311,6 +428,7 @@ class TestContextBuilderEdgeCases:
             session_repository=mock_session_repository,
             context_provider=mock_context_provider,
             tool_registry=MagicMock(),
+            constraint_guard=ConstraintGuard(MagicMock()),
         )
 
         context = await builder.build(

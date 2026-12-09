@@ -1,11 +1,16 @@
 """Tool registry interfaces and models."""
 
+from __future__ import annotations
+
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import Enum
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
+
+if TYPE_CHECKING:
+    from cortex.tools.constraints import ToolPrecondition
 
 
 class ToolErrorSeverity(Enum):
@@ -107,6 +112,15 @@ class Tool(ABC):
     def idempotent(self) -> bool:
         """Whether calling this tool multiple times with same args is safe."""
         return False
+
+    @property
+    def preconditions(self) -> list[ToolPrecondition]:
+        """Conditions that must hold before the model is offered this tool.
+
+        Empty by default. Preconditions are evaluated before the model chooses
+        arguments, so they may only inspect context and the environment.
+        """
+        return []
 
     @property
     def timeout_seconds(self) -> int:

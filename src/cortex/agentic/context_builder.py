@@ -16,7 +16,7 @@ from cortex.memory.models import FactType
 if TYPE_CHECKING:
     from cortex.memory.context_provider import ContextProvider
     from cortex.sessions.interfaces import SessionRepository
-    from cortex.tools.interfaces import ToolRegistry
+    from cortex.tools import ConstraintGuard, ToolRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -39,12 +39,14 @@ class ContextBuilder:
         session_repository: SessionRepository,
         context_provider: ContextProvider,
         tool_registry: ToolRegistry,
+        constraint_guard: ConstraintGuard,
         max_messages: int = 20,
         max_facts: int = 10,
     ):
         self._session_repository = session_repository
         self._context_provider = context_provider
         self._tool_registry = tool_registry
+        self._constraint_guard = constraint_guard
         self.max_messages = max_messages
         self.max_facts = max_facts
 
@@ -112,13 +114,15 @@ class ContextBuilder:
                 description="",  # Will be filled by reasoner
             )
 
-        return Context(
+        context = Context(
             session_id=session_id,
             conversation=messages,
             tools=tools,
             memory=memory_ctx,
             goal=goal,
         )
+        context.tools = self._constraint_guard.filter_tools(context.tools, context)
+        return context
 
     def _get_tools(self) -> list[Any]:
         """Get available tool schemas."""
@@ -151,8 +155,10 @@ class ContextBuilder:
         # Get tools
         tools = self._get_tools()
 
-        return Context(
+        context = Context(
             session_id=session_id,
             conversation=messages,
             tools=tools,
         )
+        context.tools = self._constraint_guard.filter_tools(context.tools, context)
+        return context

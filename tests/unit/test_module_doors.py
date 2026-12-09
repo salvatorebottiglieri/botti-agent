@@ -27,7 +27,7 @@ SURFACES = [
     (
         "cortex.tools",
         "cortex.tools.interfaces",
-        {"ASK_USER_CONTROL", "ASK_USER_TOOL_NAME", "AskUserTool"},
+        {"ASK_USER_CONTROL", "ASK_USER_TOOL_NAME", "AskUserTool", "ConstraintGuard", "ToolPrecondition"},
     ),
 ]
 
@@ -54,6 +54,8 @@ PUBLISHED = [
     ("cortex.tools", "ASK_USER_TOOL_NAME", "cortex.tools.meta.ask_user", "ASK_USER_TOOL_NAME"),
     ("cortex.tools", "ASK_USER_CONTROL", "cortex.tools.meta.ask_user", "ASK_USER_CONTROL"),
     ("cortex.tools", "AskUserTool", "cortex.tools.meta.ask_user", "AskUserTool"),
+    ("cortex.tools", "ConstraintGuard", "cortex.tools.constraints", "ConstraintGuard"),
+    ("cortex.tools", "ToolPrecondition", "cortex.tools.constraints", "ToolPrecondition"),
     (
         "cortex.memory",
         "SUPPORTED_EVENT_TYPES",
