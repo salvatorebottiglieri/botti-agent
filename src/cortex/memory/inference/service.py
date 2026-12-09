@@ -12,7 +12,6 @@ evidence behind the answer that was just given, not the evidence plus this call.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -31,8 +30,16 @@ if TYPE_CHECKING:
     from cortex.events.emitter import EventEmitter
     from cortex.memory.fact_store import FactStore
 
-# The evidence types, in the order they are read: one latest fact each.
-_EVIDENCE_TYPES = (FactType.LOCATION, FactType.ACTIVITY, FactType.CALENDAR)
+# The evidence types, in the order they are read, and how many rows each read
+# keeps. The latest LOCATION and ACTIVITY *are* the current observation, while the
+# calendar read is wider: `build_evidence` scans every calendar fact for one that
+# started inside the window, so a future event — which may well be the newest row —
+# must not hide the meeting the user is actually in.
+_EVIDENCE_READS = (
+    (FactType.LOCATION, 1),
+    (FactType.ACTIVITY, 1),
+    (FactType.CALENDAR, 10),
+)
 
 # The symbolic representation of the one posterior fact; the upsert key.
 _INFERRED_SYMBOL = "context.inferred"
@@ -59,8 +66,8 @@ class ContextInferenceService:
         reference = now if now is not None else datetime.now(UTC)
 
         facts: list[Fact] = []
-        for fact_type in _EVIDENCE_TYPES:
-            facts.extend(await self._fact_repository.get_by_type(fact_type, limit=1))
+        for fact_type, limit in _EVIDENCE_READS:
+            facts.extend(await self._fact_repository.get_by_type(fact_type, limit=limit))
         bundle = build_evidence(facts, now=reference)
 
         rows = await self._cpt_store.load()
@@ -81,7 +88,9 @@ class ContextInferenceService:
             and all(parent in bundle.values for parent in structure.NODES[node].parents)
         }
         posterior = ContextPosterior(
-            state=_argmax(distribution),
+            # A tie goes to the first state in `ContextState`'s declared order: `max`
+            # keeps the first maximum, and `distribution` is built in that order.
+            state=max(distribution, key=lambda state: distribution[state]),
             distribution=distribution,
             evidence=bundle.values,
             samples={
@@ -122,17 +131,3 @@ class ContextInferenceService:
         # A write failure propagates: the caller degrades the dimension rather
         # than the service hiding a posterior it could not publish.
         return posterior
-
-
-def _argmax(distribution: Mapping[ContextState, float]) -> ContextState:
-    """The most likely state; a tie goes to the first in `ContextState`'s declared order.
-
-    `>` rather than `>=` is the whole tie-break: the earlier declared state keeps
-    the win. Taking the first item of a dict instead would let the answer depend on
-    the order in which the distribution happened to be built.
-    """
-    winner = next(iter(ContextState))
-    for state in ContextState:
-        if distribution[state] > distribution[winner]:
-            winner = state
-    return winner

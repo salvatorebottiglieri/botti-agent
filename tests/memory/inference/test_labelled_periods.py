@@ -57,9 +57,7 @@ class FakeCPTStore:
         previous = self.rows.get((node, parent_state))
         counts = dict(previous.counts) if previous is not None else {}
         counts[child] = counts.get(child, 0) + 1
-        self.rows[(node, parent_state)] = CPTRow(
-            node=node, parent_state=parent_state, counts=counts
-        )
+        self.rows[(node, parent_state)] = CPTRow(counts=counts)
 
 
 def _fact(fact_type: FactType, symbolic_repr: str, **payload: object) -> Fact:

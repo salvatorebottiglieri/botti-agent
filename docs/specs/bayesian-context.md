@@ -79,7 +79,7 @@ sequenceDiagram
     Builder->>Provider: get_memory_context(session, query)
     Provider->>Service: infer(now)
     Service->>Repo: get_by_type(LOCATION | ACTIVITY | CALENDAR)
-    Repo-->>Service: the latest facts (created_at DESC, limit 1)
+    Repo-->>Service: the latest location and activity, and up to ten calendar facts
     Service->>Service: build EvidenceBundle from facts + clock
     Service->>CPT: rows for the learnable nodes (location, activity)
     CPT-->>Service: counts, or no row
@@ -102,13 +102,13 @@ sequenceDiagram
 
 ## System Architecture
 
-Module: `cortex.memory.inference` — a sub-package of `cortex.memory`, not a new top-level module. It adds one stored table (`bn_cpts`, migration 012), three published names on the memory door (`ContextInferenceService`, `ContextPosterior`, `render_context`), one field on the shared bundle and one event. The decision to put it inside Memory rather than Learning (the research doc's tentative `learning/bayes/`) is in ADR-0026: `learning` already imports `memory` (`learning/patterns/projection.py`), so a `memory → learning` edge would be a sibling cycle that `lint-imports` refuses, and the posterior *is* derived memory knowledge.
+Module: `cortex.memory.inference` — a sub-package of `cortex.memory`, not a new top-level module. It adds one stored table (`bn_cpts`, migration 012), one published name on the memory door (`render_context`; `ContextInferenceService` and `ContextPosterior` are reached from the sub-package by the composition root and by Memory's own `ContextProvider`), one field on the shared bundle and one event. The decision to put it inside Memory rather than Learning (the research doc's tentative `learning/bayes/`) is in ADR-0026: `learning` already imports `memory` (`learning/patterns/projection.py`), so a `memory → learning` edge would be a sibling cycle that `lint-imports` refuses, and the posterior *is* derived memory knowledge.
 
 ### Module map
 
 | Module | Bounded context (`CONTEXT.md`) | Published interface | Owns (stored data) | Depends on | Publishes events |
 |---|---|---|---|---|---|
-| memory | Memory — latent context inference | `ContextInferenceService.infer`, `ContextPosterior`, `render_context` (from `cortex.memory.inference`) | `bn_cpts`; the `context.inferred` Fact | db, events (`EventEmitter`), shared (bundle types) | `context.inferred` — new |
+| memory | Memory — latent context inference | `render_context` (from `cortex.memory`); `ContextInferenceService.infer` and `ContextPosterior` (from `cortex.memory.inference`, for the composition root and Memory itself) | `bn_cpts`; the `context.inferred` Fact | db, events (`EventEmitter`), shared (bundle types) | `context.inferred` — new |
 | shared | — | `MemoryContext.context` — a new field | — | nothing at runtime (ADR-0022) | — |
 | agentic | Agentic loop | — | — | memory (renders the posterior into the prompt) | — |
 | main / cli | composition root | — | — | memory (constructs the service) | — |
@@ -173,7 +173,7 @@ The campaign format: law → the negation, which becomes the test's query/predic
 - **Absence of evidence is marginalisation, not a third value.** There is no `unknown` state on any node: an unobserved node is summed out by variable elimination. A third value would need its own CPT and would claim to be an observation of the absence, which is a different and much stronger statement than "nobody told us".
 - **The confidence writer.** `FactStore.add_fact` hands every fact's confidence to the evidence engine (ADR-0013). That is right for a fact that records a proposition about the world and wrong for a posterior, whose confidence *is* the model's number: routing it through `update_rule` would map `P=0.9` to `0.71` and destroy the calibration the feature exists to provide. `FactStore.store_inferred` is the narrow seam that owns this exception, and it refuses every type but `CONTEXT` so the exception cannot spread (invariant 5).
 - **Where the online update happens.** `ContextInferenceService.infer()` observes the current evidence and, for each observed learnable node, increments that cell's counts. No scheduler and no bus subscription are added: `get_memory_context()` already runs once per reasoning step, so the CPTs learn at conversation rate. Consequence, stated rather than hidden: the counts are turn-weighted, not dwell-weighted — a place visited once but stayed at all day counts once per turn.
-- **Cost.** Six nodes, a 480-cell joint, one `SELECT` of at most 30 rows, sub-millisecond variable elimination, one upsert and one event per reasoning step. No LLM call and no reservoir retraining.
+- **Cost.** Six nodes, a 480-cell joint, three `SELECT`s (one row for `location`, one for `activity`, up to ten for `calendar`), sub-millisecond variable elimination, one upsert and one event per reasoning step. No LLM call and no reservoir retraining.
 - **Fail-open by construction.** The dimension is wrapped like the other four: a dead table or a corrupt cell degrades `context` and the turn proceeds without a posterior. A wrong-but-fresh posterior is worse than none.
 
 ## Tickets

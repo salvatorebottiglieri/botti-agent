@@ -28,10 +28,12 @@ class NodeSpec:
 
 @dataclass(frozen=True)
 class CPTRow:
-    """One stored cell: the Dirichlet counts of a node given its parents."""
+    """One stored cell: the Dirichlet counts of a node given its parents.
 
-    node: str
-    parent_state: str
+    The node and its parent state are the key the row is reached by, not fields of
+    the row: `samples_seen` and the derived distribution are all it carries.
+    """
+
     counts: dict[str, int]
 
     @property

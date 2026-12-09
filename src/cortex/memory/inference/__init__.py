@@ -6,7 +6,10 @@ structure is hand-crafted in v1 and lives in `structure.py`; the cells are
 learned online where every variable in the cell is observed. Mechanism:
 `docs/specs/bayesian-context.md`. Decision: `docs/adr/0026-bayesian-context-inference.md`.
 
-`models` stays open (vocabulary); every other submodule is private to Memory.
+The whole sub-package is private to Memory (ADR-0023): the composition root builds
+`ContextInferenceService` and Memory's own `context_provider` calls it from here,
+and the one name another module needs — `render_context` — is reached through
+`cortex.memory`.
 """
 
 from .models import ContextPosterior

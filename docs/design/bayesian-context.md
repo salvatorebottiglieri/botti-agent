@@ -169,9 +169,8 @@ the contracts off disk, so it must stay green with that one line.
             {"name": "DiscreteBayesNet.posterior", "note": "variable elimination",
              "children": []},
             {"name": "PostgresCPTStore.observe", "note": "online Dirichlet increment, observed learnable cells only",
-             "children": [
-               {"name": "parent_state_of", "note": "the cell key from the evidence"}
-             ]},
+             "children": []},
+            {"name": "parent_state_of", "note": "the cell key from the evidence, used as the samples key and the observe argument"},
             {"name": "FactStore.store_inferred", "note": "the Fact, confidence = max(distribution)"},
             {"name": "EventEmitter.emit", "note": "context.inferred, salience 0.3"}
           ]}
@@ -192,7 +191,7 @@ the contracts off disk, so it must stay green with that one line.
     {"kind": "mod", "path": "src/cortex/memory/models.py", "note": "FactType.CONTEXT"},
     {"kind": "mod", "path": "src/cortex/memory/fact_store.py", "note": "store_inferred"},
     {"kind": "mod", "path": "src/cortex/memory/context_provider.py", "note": "the fifth dimension"},
-    {"kind": "mod", "path": "src/cortex/memory/__init__.py", "note": "the door publishes the three names"},
+    {"kind": "mod", "path": "src/cortex/memory/__init__.py", "note": "the door publishes render_context"},
     {"kind": "mod", "path": "src/cortex/shared/bundle.py", "note": "MemoryContext.context (TYPE_CHECKING annotation)"},
     {"kind": "mod", "path": "src/cortex/events/types.py", "note": "EventTypes.CONTEXT_INFERRED"},
     {"kind": "mod", "path": "src/cortex/agentic/reasoner.py", "note": "one system message from render_context"},
@@ -213,7 +212,7 @@ the contracts off disk, so it must stay green with that one line.
   ],
   "signatures": [
     {"module": "src/cortex/memory/inference/models.py", "language": "python",
-     "code": "class ContextState(StrEnum):\n    WORKING = \"working\"\n    COMMUTING = \"commuting\"\n    RESTING = \"resting\"\n    SOCIALISING = \"socialising\"\n    SLEEPING = \"sleeping\"\n\n\n@dataclass(frozen=True)\nclass NodeSpec:\n    name: str\n    values: tuple[str, ...]\n    parents: tuple[str, ...] = ()\n\n\n@dataclass(frozen=True)\nclass CPTRow:\n    node: str\n    parent_state: str\n    counts: dict[str, int]\n\n    @property\n    def samples_seen(self) -> int: ...\n\n\n@dataclass(frozen=True)\nclass EvidenceBundle:\n    values: dict[str, str] = field(default_factory=dict)\n\n\n@dataclass(frozen=True)\nclass ContextPosterior:\n    state: ContextState\n    distribution: dict[ContextState, float]\n    evidence: dict[str, str] = field(default_factory=dict)\n    samples: dict[str, int] = field(default_factory=dict)\n\n    @property\n    def confidence(self) -> float: ...\n\n    def to_payload(self) -> dict[str, Any]: ..."},
+     "code": "class ContextState(StrEnum):\n    WORKING = \"working\"\n    COMMUTING = \"commuting\"\n    RESTING = \"resting\"\n    SOCIALISING = \"socialising\"\n    SLEEPING = \"sleeping\"\n\n\n@dataclass(frozen=True)\nclass NodeSpec:\n    name: str\n    values: tuple[str, ...]\n    parents: tuple[str, ...] = ()\n\n\n@dataclass(frozen=True)\nclass CPTRow:\n    counts: dict[str, int]\n\n    @property\n    def samples_seen(self) -> int: ...\n\n\n@dataclass(frozen=True)\nclass EvidenceBundle:\n    values: dict[str, str] = field(default_factory=dict)\n\n\n@dataclass(frozen=True)\nclass ContextPosterior:\n    state: ContextState\n    distribution: dict[ContextState, float]\n    evidence: dict[str, str] = field(default_factory=dict)\n    samples: dict[str, int] = field(default_factory=dict)\n\n    @property\n    def confidence(self) -> float: ...\n\n    def to_payload(self) -> dict[str, Any]: ..."},
     {"module": "src/cortex/memory/inference/structure.py", "language": "python",
      "code": "def cell_prior(node: str, parent_state: str) -> tuple[float, ...]: ...\n\ndef parent_state_of(node: str, evidence: Mapping[str, str]) -> str: ..."},
     {"module": "src/cortex/memory/inference/network.py", "language": "python",
@@ -267,7 +266,7 @@ the contracts off disk, so it must stay green with that one line.
       {"from": "service.ContextInferenceService.infer", "to": "fact_store.FactStore.store_inferred"},
       {"from": "service.ContextInferenceService.infer", "to": "events.EventEmitter.emit"},
       {"from": "network.resolve_cells", "to": "structure.cell_prior"},
-      {"from": "store.PostgresCPTStore.observe", "to": "structure.parent_state_of"},
+      {"from": "service.ContextInferenceService.infer", "to": "structure.parent_state_of"},
       {"from": "reasoner.Reasoner._build_prompt", "to": "render.render_context"}
     ]
   },
@@ -360,12 +359,12 @@ the contracts off disk, so it must stay green with that one line.
        {"kind": "raises", "type": "KeyError", "handled_at": "not caught: a structure with a hole must fail loudly, and the provider's except block degrades 'context' (invariant 9)"},
        {"kind": "effect", "type": "pure"}
      ]},
-    {"site": "store.PostgresCPTStore.observe",
+    {"site": "service.ContextInferenceService.infer",
      "callee": "structure.parent_state_of",
      "exits": [
-       {"kind": "returns", "type": "str", "handled_at": "src/cortex/memory/inference/store.py:observe uses it as the bn_cpts key"},
+       {"kind": "returns", "type": "str", "handled_at": "src/cortex/memory/inference/service.py:infer uses it as the key of `samples` and as the `parent_state` argument to PostgresCPTStore.observe"},
        {"kind": "absent", "type": "cannot be absent", "handled_at": "the empty string is the root key, so a node with no parent still has a key"},
-       {"kind": "raises", "type": "KeyError when a parent is missing from the evidence", "handled_at": "src/cortex/memory/inference/service.py:infer checks the parents are observed before calling observe, so the raise is unreachable from there"},
+       {"kind": "raises", "type": "KeyError when a parent is missing from the evidence", "handled_at": "unreachable from infer: the iteration filters on `all(parent in bundle.values for parent in NODES[node].parents)` before parent_state_of is called, so every parent is observed and no handler is written"},
        {"kind": "effect", "type": "pure"}
      ]},
     {"site": "reasoner.Reasoner._build_prompt",

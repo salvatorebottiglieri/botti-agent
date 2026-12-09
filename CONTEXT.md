@@ -100,8 +100,10 @@ _Avoid_: mood, situation, user mode
 **Posterior**:
 The distribution `P(latent context | evidence)` computed by variable elimination over
 the hand-crafted network, together with the evidence it came from. It is persisted as
-one `FactType.CONTEXT` Fact whose confidence is the distribution's maximum, refreshed
-every reasoning step — never a history (`ContextPosterior`).
+one `FactType.CONTEXT` Fact, refreshed every reasoning step — never a history
+(`ContextPosterior`). The *Confidence* entry applies — here the posterior probability
+of the named state — with the one difference that it is written by the model rather
+than by the evidence engine.
 _Avoid_: prediction, guess, score, best state
 
 **CPT cell**:
@@ -109,7 +111,7 @@ One `bn_cpts` row: the Dirichlet `counts` of a node given its parents. The condi
 distribution is derived at read time (`counts / sum(counts)`) and `samples_seen` is
 their sum — the sufficient statistic, never a stored normalisation. Only `location`
 and `activity` have cells; the diagnostic `user_state` table is hand-written.
-_Avoid_: probability table, weight, frequency, CPT row
+_Avoid_: probability table, weight, frequency
 
 **Prior fallback**:
 The rule that a cell below `SAMPLE_THRESHOLD` contributes exactly its hand-written

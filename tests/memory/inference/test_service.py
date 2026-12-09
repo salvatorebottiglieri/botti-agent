@@ -10,7 +10,7 @@ that). The fake accumulates every `observe`, exactly as the real UPSERT does.
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -59,9 +59,7 @@ class FakeCPTStore:
         previous = self.rows.get((node, parent_state))
         counts = dict(previous.counts) if previous is not None else {}
         counts[child] = counts.get(child, 0) + 1
-        self.rows[(node, parent_state)] = CPTRow(
-            node=node, parent_state=parent_state, counts=counts
-        )
+        self.rows[(node, parent_state)] = CPTRow(counts=counts)
 
 
 class FakeFactStore:
@@ -118,6 +116,16 @@ def _activity(name: str) -> Fact:
     return _fact(FactType.ACTIVITY, f"activity.{name}")
 
 
+def _calendar(start: datetime, *, created_at: datetime) -> Fact:
+    return Fact(
+        id=uuid.uuid4(),
+        type=FactType.CALENDAR,
+        symbolic_repr=f"calendar.{start.isoformat()}",
+        payload={"start_time": start.isoformat()},
+        created_at=created_at,
+    )
+
+
 def _service(
     facts: list[Fact] | None = None, rows: dict[CellKey, CPTRow] | None = None
 ) -> tuple[ContextInferenceService, FakeFactRepository, FakeCPTStore]:
@@ -141,22 +149,39 @@ def _wired(
     return service, fact_store, emitter
 
 
-def _row(key: CellKey, counts: dict[str, int]) -> CPTRow:
-    return CPTRow(node=key[0], parent_state=key[1], counts=counts)
+def _row(counts: dict[str, int]) -> CPTRow:
+    return CPTRow(counts=counts)
 
 
 # --- the reads: nothing but the three evidence types ---------------------------
 
 
-async def test_infer_reads_one_fact_of_each_evidence_type_and_nothing_else() -> None:
-    """LOCATION, ACTIVITY and CALENDAR, one each — the service has no wider access."""
+async def test_infer_reads_the_three_evidence_types_in_order_and_nothing_else() -> None:
+    """LOCATION, ACTIVITY then CALENDAR; the calendar read is the wider one."""
     service, repository, _ = _service()
     await service.infer(now=NOW)
     assert repository.calls == [
         (FactType.LOCATION, 1),
         (FactType.ACTIVITY, 1),
-        (FactType.CALENDAR, 1),
+        (FactType.CALENDAR, 10),
     ]
+
+
+async def test_a_future_calendar_fact_does_not_hide_an_in_progress_meeting() -> None:
+    """The calendar read is wider than one row: the newest fact may be a future event.
+
+    `build_evidence` treats any active calendar fact that started inside the
+    window as a meeting in progress, so reading one row would let a future event
+    hide the meeting the user is actually in.
+    """
+    in_progress = _calendar(NOW - timedelta(minutes=10), created_at=NOW - timedelta(hours=1))
+    future = _calendar(NOW + timedelta(hours=1), created_at=NOW)
+    service, _, _ = _service([future, in_progress, _location("work")])
+
+    posterior = await service.infer(now=NOW)
+
+    assert posterior.evidence["calendar"] == "meeting"
+    assert posterior.state is ContextState.WORKING
 
 
 # --- the online update: only fully observed learnable cells --------------------
@@ -216,7 +241,7 @@ async def test_only_learnable_nodes_are_ever_observed() -> None:
 
 async def test_nineteen_counts_are_indistinguishable_from_no_row_at_all() -> None:
     """A cell one observation short of the threshold cannot move the posterior."""
-    sparse, _, _ = _service(rows={LOCATION_KEY: _row(LOCATION_KEY, {"outside": 19})})
+    sparse, _, _ = _service(rows={LOCATION_KEY: _row({"outside": 19})})
     absent, _, _ = _service()
     assert (await sparse.infer(now=NOW)).distribution == pytest.approx(
         (await absent.infer(now=NOW)).distribution, abs=1e-15
@@ -225,7 +250,7 @@ async def test_nineteen_counts_are_indistinguishable_from_no_row_at_all() -> Non
 
 async def test_twenty_counts_move_the_posterior() -> None:
     """At the threshold the same row becomes visible and the answer changes."""
-    learned, _, _ = _service(rows={LOCATION_KEY: _row(LOCATION_KEY, {"outside": 20})})
+    learned, _, _ = _service(rows={LOCATION_KEY: _row({"outside": 20})})
     absent, _, _ = _service()
     before = (await learned.infer(now=NOW)).distribution
     after = (await absent.infer(now=NOW)).distribution
@@ -296,7 +321,7 @@ async def test_a_tie_goes_to_the_first_state_in_the_declared_order() -> None:
     tie exact, so the answer is the declared order and not a float accident.
     """
     key: CellKey = ("user_state", "home|day|free")
-    tied = _row(key, {"resting": 10, "sleeping": 10})
+    tied = _row({"resting": 10, "sleeping": 10})
     service, _, _ = _service([_location("home")], rows={key: tied})
     posterior: ContextPosterior = await service.infer(now=NOW)
 

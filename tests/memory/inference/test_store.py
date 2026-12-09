@@ -125,7 +125,7 @@ class TestLoad:
         session.fetch.assert_awaited_once()
         assert set(rows) == {("location", "day|weekday"), ("activity", "home|day")}
         assert rows[("location", "day|weekday")] == CPTRow(
-            node="location", parent_state="day|weekday", counts={"home": 12, "work": 8}
+            counts={"home": 12, "work": 8}
         )
         # `samples_seen` is the sum of the counts, never a stored column.
         assert rows[("location", "day|weekday")].samples_seen == 20

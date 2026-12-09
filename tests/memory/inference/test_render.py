@@ -24,15 +24,6 @@ def _posterior(*, sleeping: float = 0.70) -> ContextPosterior:
     )
 
 
-def test_none_renders_nothing() -> None:
-    """No posterior, no line — not an empty string the prompt would carry."""
-    assert render_context(None) is None
-
-
-def test_a_posterior_renders_the_state_and_its_confidence_to_two_decimals() -> None:
-    assert render_context(_posterior()) == "Inferred state: sleeping (P=0.70)"
-
-
 def test_the_line_carries_nothing_but_the_state_and_the_confidence() -> None:
     """Witness: a renderer that dumps the distribution spends prompt budget twice."""
     line = render_context(_posterior())

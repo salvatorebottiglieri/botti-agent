@@ -72,7 +72,7 @@ class PostgresCPTStore:
                 raise ValueError(
                     f"row {node!r}/{parent_state!r} counts unknown states: {sorted(unknown)}"
                 )
-            rows[(node, parent_state)] = CPTRow(node=node, parent_state=parent_state, counts=counts)
+            rows[(node, parent_state)] = CPTRow(counts=counts)
         return rows
 
     async def observe(self, node: str, parent_state: str, child: str) -> None:

@@ -133,5 +133,11 @@ genuinely owns.
 - Learning happens once per reasoning step (inside `infer`), not per sensor
   event: turn-weighted counts, not dwell-weighted. Accepted for v1 and stated in
   the spec's architecture notes rather than hidden.
+- The threshold is a discontinuity. A cell crossing `SAMPLE_THRESHOLD` jumps from
+  its hand-written prior to its empirical distribution with no blend, so the
+  posterior can move in one step. Accepted for v1 — the alternative is a
+  smoothing scheme whose prior weight is another number to tune. The mitigation
+  is the bounded `user_state` table (max 0.90), so no learned cell can hand the
+  latent layer a certainty.
 - No new dependency, no new module, no new scheduler, one new table, one new
   enum member, one new event, one new bundle field.

@@ -26,8 +26,6 @@ SURFACES = [
             "ContextProvider",
             "FactStore",
             "SUPPORTED_EVENT_TYPES",
-            "ContextInferenceService",
-            "ContextPosterior",
             "render_context",
         },
     ),
@@ -76,18 +74,6 @@ PUBLISHED = [
         "SUPPORTED_EVENT_TYPES",
         "cortex.memory.fact_extractor",
         "SUPPORTED_EVENT_TYPES",
-    ),
-    (
-        "cortex.memory",
-        "ContextInferenceService",
-        "cortex.memory.inference.service",
-        "ContextInferenceService",
-    ),
-    (
-        "cortex.memory",
-        "ContextPosterior",
-        "cortex.memory.inference.models",
-        "ContextPosterior",
     ),
     (
         "cortex.memory",

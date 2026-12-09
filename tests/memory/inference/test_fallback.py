@@ -22,8 +22,8 @@ KEY: CellKey = ("location", "day|weekday")
 EVIDENCE = {"part_of_day": "day", "day_type": "weekday", "calendar": "free"}
 
 
-def _row(counts: dict[str, int], key: CellKey = KEY) -> CPTRow:
-    return CPTRow(node=key[0], parent_state=key[1], counts=counts)
+def _row(counts: dict[str, int]) -> CPTRow:
+    return CPTRow(counts=counts)
 
 
 def _cells(rows: dict[CellKey, CPTRow]) -> dict[CellKey, np.ndarray]:
