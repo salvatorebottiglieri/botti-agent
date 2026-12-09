@@ -54,4 +54,4 @@ Model skipped — no flow, no interaction, no new lifecycle entity: a detector e
 
 ## Delivery
 
-- #122 — PR: <url> · Model: n/a — no new state machine or lifecycle entity · Mutation: <manifest>
+- #122 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/201 · Model: n/a — no new state machine or lifecycle entity · Mutation: none — no migration, no new table; the rules are files under `src/cortex/learning/patterns/rules/`
