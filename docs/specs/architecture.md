@@ -270,7 +270,7 @@ at runtime would have to move down with it.
 |---|---|---|
 | Event bus | `src/cortex/events/` | The River (above) |
 | LLM | `src/cortex/llm/` | Provider-agnostic `LLMClient`; `LLMClientFactory`; `CircuitBreaker` wrapper (ADR-0009) |
-| Tools | `src/cortex/tools/` | `ToolRegistry` / `ToolExecutor` interfaces, `InMemoryToolRegistry`; meta tools `file_read`, `file_write`, `grep`, `shell`, `ask_user`, registered deny-by-default from the `ToolsSettings` allow-list (`TOOLS_ALLOW`) |
+| Tools | `src/cortex/tools/` | `ToolRegistry` / `ToolExecutor` interfaces, `InMemoryToolRegistry`; the `ConstraintGuard` that filters tool schemas by declarative preconditions (ADR-0024); meta tools `file_read`, `file_write`, `grep`, `shell`, `ask_user`, registered deny-by-default from the `ToolsSettings` allow-list (`TOOLS_ALLOW`) |
 | DB | `src/cortex/db/` | asyncpg pool, `DbSession` context manager, migration runner |
 
 ### Group 6 — modules
@@ -338,7 +338,7 @@ because building the concretes is its job.
 |---|---|---|
 | `memory` | `ContextProvider`, `FactStore`, `SUPPORTED_EVENT_TYPES` | `context_provider`, `fact_store`, `fact_extractor`, `conversation_extractor`, `evidence_store`, `repository`, `backfill` |
 | `rules` | `RuleService`, `render_rules`, `enqueue_turn` | `service`, `queue`, `render`, `scoring`, `repository`, `attribution`, `conflicts`, `feedback`, `splits`, `constants` |
-| `tools` | 26 names — the `Tool` interfaces, the registry, the executor, the five meta tools and the two `ask_user` constants; `src/cortex/tools/__init__.py::__all__` is the list | `executor`, `registry`, `meta` |
+| `tools` | 28 names — the `Tool` interfaces, the registry, the executor, `ConstraintGuard` / `ToolPrecondition`, the five meta tools and the two `ask_user` constants; `src/cortex/tools/__init__.py::__all__` is the list | `executor`, `registry`, `constraints`, `meta` |
 | `goals` | `GoalRepository`, `InMemoryGoalRepository`, `PostgresGoalRepository` | `repository` |
 | `trace` | `TraceRepository`, `TraceEvent`, `PostgresTraceRepository` | `recorder`, `audit`, `repository`, `pseudonymizer` |
 

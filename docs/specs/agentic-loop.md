@@ -30,7 +30,10 @@ RECEIVE ─► CONTEXT ─► THINK ─► ACT ─► OBSERVE ─┐
 1. **Context** — `ContextBuilder.build()` assembles conversation history
    (last `max_messages - 1`, default window 20), relevant facts via
    `ContextProvider.get_memory_context()` (default `max_facts=10`), tool schemas,
-   personality, ambient signals, and — in goal mode — goal context.
+   personality, ambient signals, and — in goal mode — goal context. The
+   `ConstraintGuard` filters the assembled tool schemas by their declared
+   preconditions (ADR-0024) before the Reasoner sees them; the guard re-runs
+   every iteration, so a tool that becomes usable again reappears next turn.
 2. **Think** — `Reasoner.reason()` (or `reason_stream()`) turns LLM output into a
    typed `Decision`: `RESPOND` or `EXECUTE_TOOLS`. Malformed output fails loudly.
 3. **Act** — `LoopExecutor.execute_single()` runs each tool call, emits
@@ -44,7 +47,7 @@ RECEIVE ─► CONTEXT ─► THINK ─► ACT ─► OBSERVE ─┐
 | Component | File | Contract |
 |---|---|---|
 | `AgentLoop` | `loop.py` | `stream_chat()`, `run_chat()` (drain), `run_goal()`; iteration caps |
-| `ContextBuilder` | `context_builder.py` | `build(session_id, user_message, mode, *, goal_id, fact_types) -> Context` |
+| `ContextBuilder` | `context_builder.py` | `build(session_id, user_message, mode, *, goal_id, fact_types) -> Context`; filters `context.tools` through `ConstraintGuard` |
 | `Reasoner` | `reasoner.py` | `reason(context) -> Decision`; `reason_stream(context) -> AsyncIterator[str \| Decision]` |
 | `LoopExecutor` | `executor.py` | `execute_single(call)`, `execute_tools(calls, *, timeout, parallel)`; `max_parallel=5` |
 | `PromotionNotices` | `notices.py` | `handle(event)` for `rule.promoted` (ignores any other event); `take()` pops one line, FIFO, bounded at 20 (#173) |

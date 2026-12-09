@@ -54,6 +54,14 @@ _Avoid_: Stream adapter, SSE endpoint, chat stream
 **System Event**:
 An event published on the Cortex event bus for any module to consume (e.g. goal.created, concept.rejected). Distinct from LoopEvent: system events are system-wide domain information; LoopEvents are per-caller progress.
 _Avoid_: Domain event, bus event
+
+**Tool precondition**:
+A declarative condition a tool must satisfy to be offered to the model at all — a condition name, its parameters, and a why. Evaluated before the model chooses a call, so it can inspect the environment and context but never the call's arguments.
+_Avoid_: guard clause, requirement, capability check
+
+**Constraint guard**:
+The filter in `ContextBuilder.build()` that removes tool schemas whose tool precondition a checker proves false. Runs on every iteration, so a tool that becomes usable again reappears on the next one; a tool with no precondition, an unknown condition or an unknown tool is kept.
+_Avoid_: tool filter, permission layer, sandbox
 ## Memory
 
 **Fact**:
