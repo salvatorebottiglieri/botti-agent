@@ -241,7 +241,7 @@ async def test_the_root_guards_tools_before_the_reasoner_sees_them(wired_app):
     """#123: building the guard is not enough — the loop's builder must own it."""
     from cortex.tools import ConstraintGuard
 
-    cortex, _, _ = wired_app
+    cortex, *_ = wired_app
 
     loop = cortex.execution_module._agent_loop
     assert isinstance(loop._context_builder._constraint_guard, ConstraintGuard)
