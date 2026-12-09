@@ -72,6 +72,7 @@ mapping table.
 | `ToolStartEvent` | `tool_start` | tool name, call id |
 | `ToolResultEvent` | `tool_done` | success, output/error, execution time |
 | `AskUserEvent` | `ask_user` | question, suggested options |
+| `ConsentRequestedEvent` | `consent_requested` | tool name, call id, question, options |
 | `ResponseDoneEvent` | `done` | full message, tools used, iterations, usage, latency |
 | `ErrorEvent` | `error` | error text, code (`max_iterations` or `None`) |
 

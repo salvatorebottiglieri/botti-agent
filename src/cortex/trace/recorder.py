@@ -34,8 +34,9 @@ is ``seq`` 0, and later turns continue at the last persisted ``seq`` + 1
 (never restarting at 0). v1 assumption: one active stream per session.
 
 PII-bearing fields per spec: thinking.message, text.delta, done.message,
-tool_done output/error, and ask_user.question (it echoes conversation PII).
-tool_start fields and error.error are stored as-is per the spec field list.
+tool_done output/error, ask_user.question and consent_requested.question (both
+echo conversation PII). tool_start fields and error.error are stored as-is per
+the spec field list.
 """
 
 from __future__ import annotations
@@ -47,6 +48,7 @@ from uuid import UUID
 
 from cortex.shared.loop_events import (
     AskUserEvent,
+    ConsentRequestedEvent,
     LoopEvent,
     ResponseDoneEvent,
     TextDeltaEvent,
@@ -68,6 +70,7 @@ _PII_FIELDS: dict[type[LoopEvent], tuple[str, ...]] = {
     ToolResultEvent: ("output", "error"),
     ResponseDoneEvent: ("message",),
     AskUserEvent: ("question",),
+    ConsentRequestedEvent: ("question",),
 }
 
 

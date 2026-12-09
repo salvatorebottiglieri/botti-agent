@@ -9,6 +9,7 @@ import pytest
 from cortex.llm.models import UsageStats
 from cortex.shared.loop_events import (
     AskUserEvent,
+    ConsentRequestedEvent,
     ErrorEvent,
     LoopEvent,
     ResponseDoneEvent,
@@ -25,6 +26,7 @@ WIRE_NAMES = {
     ToolResultEvent: "tool_done",
     ResponseDoneEvent: "done",
     AskUserEvent: "ask_user",
+    ConsentRequestedEvent: "consent_requested",
     ErrorEvent: "error",
 }
 
@@ -55,6 +57,13 @@ def _sample_events(session_id: UUID) -> list[LoopEvent]:
             session_id=session_id,
             question="Which file did you mean?",
             options=["a.txt", "b.txt"],
+        ),
+        ConsentRequestedEvent(
+            session_id=session_id,
+            tool_name="shell",
+            tool_call_id="call_abc123",
+            question="Approve shell? rm -rf /tmp/x is outside the policy",
+            options=["approve", "approve for this session", "deny"],
         ),
         ErrorEvent(session_id=session_id, error="boom", code="max_iterations"),
     ]
@@ -95,7 +104,7 @@ class TestEventContract:
             with pytest.raises(TypeError):
                 event_cls()  # type: ignore[call-arg]
 
-    def test_wire_names_match_vocabulary(self):
+    def test_the_loop_event_vocabulary(self):
         assert {cls.event_type for cls in WIRE_NAMES} == {
             "thinking",
             "text",
@@ -103,6 +112,7 @@ class TestEventContract:
             "tool_done",
             "done",
             "ask_user",
+            "consent_requested",
             "error",
         }
         for cls, name in WIRE_NAMES.items():
@@ -368,6 +378,48 @@ class TestAskUserEvent:
         assert payload["event_type"] == "ask_user"
         assert payload["question"] == "Which file?"
         assert payload["options"] == ["a.txt", "b.txt"]
+        json.dumps(payload)  # JSON-ready
+
+
+class TestConsentRequestedEvent:
+    """Tests for ConsentRequestedEvent."""
+
+    def test_wire_name(self):
+        event = ConsentRequestedEvent(
+            session_id=uuid4(),
+            tool_name="shell",
+            tool_call_id="call_abc123",
+            question="Approve?",
+        )
+        assert event.event_type == "consent_requested"
+
+    def test_fields_required_for_a_consent_request(self):
+        with pytest.raises(TypeError):
+            ConsentRequestedEvent(session_id=uuid4())  # type: ignore[call-arg]
+
+    def test_options_default_empty(self):
+        event = ConsentRequestedEvent(
+            session_id=uuid4(),
+            tool_name="shell",
+            tool_call_id="call_abc123",
+            question="Approve?",
+        )
+        assert event.options == []
+
+    def test_options_carried_in_payload(self):
+        event = ConsentRequestedEvent(
+            session_id=uuid4(),
+            tool_name="shell",
+            tool_call_id="call_abc123",
+            question="Approve?",
+            options=["approve", "deny"],
+        )
+        payload = event.to_dict()
+        assert payload["event_type"] == "consent_requested"
+        assert payload["tool_name"] == "shell"
+        assert payload["tool_call_id"] == "call_abc123"
+        assert payload["question"] == "Approve?"
+        assert payload["options"] == ["approve", "deny"]
         json.dumps(payload)  # JSON-ready
 
 

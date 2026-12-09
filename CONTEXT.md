@@ -43,6 +43,10 @@ _Avoid_: Token event, streaming chunk
 The loop's final-response signal, emitted once per response after the last TextDeltaEvent. Carries the full response text, the tool names used, and the iteration count — the metadata a non-streaming consumer needs for its final result. It also carries the accumulated token usage (`usage`) and the response latency in milliseconds (`latency_ms`).
 _Avoid_: Done event, completion event, final event
 
+**ConsentRequestedEvent**:
+The loop's halt signal when a host call needs a human: the tool name, the call id, the question and the three answers (`approve`, `approve for this session`, `deny`). Terminal for the turn like `ask_user` but distinct from it: the pending call is re-issued verbatim on approval, whereas a clarifying question expects the model to ask again. Nothing of the halted round is persisted.
+_Avoid_: Approval prompt, permission event, consent dialog
+
 **Drain wrapper**:
 The consumer that takes the loop's streaming progress and reduces it to a single final response, discarding intermediate signals (thinking, tool activity). Uses the stream when progress matters; uses the drain when only the result matters. Loop errors surface unchanged — the drain never swallows or rewraps them.
 _Avoid_: Convenience wrapper, non-streaming call, response collector

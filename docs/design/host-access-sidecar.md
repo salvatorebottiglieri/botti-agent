@@ -225,7 +225,7 @@ class AgentLoop:
                  max_goal_iterations: int = 100, now: Callable[[], float] = time.monotonic,
                  notices: PromotionNotices | None = None,
                  consent_gate: ConsentGate | None = None) -> None: ...
-    async def _consent_turn(self, session_id: UUID, user_message: str) -> list[LoopEvent]: ...
+    async def _consent_turn(self, session_id: UUID, user_message: str, messages: list[Message] | None = None) -> list[LoopEvent]: ...
 
 # src/cortex/serverless/… — not applicable; the sidecar's argv lives in __main__.main
 def main(argv: Sequence[str] | None = None) -> int: ...   # src/cortex/hostaccess/__main__.py
@@ -427,7 +427,7 @@ socket, so no captured sample stands in for it.
     {
       "module": "src/cortex/agentic/loop.py",
       "language": "python",
-      "code": "class AgentLoop:\n    def __init__(self, context_builder: ContextBuilder, reasoner: Reasoner, executor: LoopExecutor, event_bus: EventBus | None = None, session_repository: SessionRepository | None = None, max_chat_iterations: int = 20, max_goal_iterations: int = 100, now: Callable[[], float] = time.monotonic, notices: PromotionNotices | None = None, consent_gate: ConsentGate | None = None) -> None: ...\n\n    async def _consent_turn(self, session_id: UUID, user_message: str) -> list[LoopEvent]: ...\n\n    async def stream_chat(self, session_id: UUID, user_message: str, *, max_iterations: int | None = None, stream: bool = False) -> AsyncGenerator[LoopEvent, None]: ..."
+      "code": "class AgentLoop:\n    def __init__(self, context_builder: ContextBuilder, reasoner: Reasoner, executor: LoopExecutor, event_bus: EventBus | None = None, session_repository: SessionRepository | None = None, max_chat_iterations: int = 20, max_goal_iterations: int = 100, now: Callable[[], float] = time.monotonic, notices: PromotionNotices | None = None, consent_gate: ConsentGate | None = None) -> None: ...\n\n    async def _consent_turn(self, session_id: UUID, user_message: str, messages: list[Message] | None = None) -> list[LoopEvent]: ...\n\n    async def stream_chat(self, session_id: UUID, user_message: str, *, max_iterations: int | None = None, stream: bool = False) -> AsyncGenerator[LoopEvent, None]: ..."
     }
   ],
   "data_flow": {
@@ -547,7 +547,7 @@ socket, so no captured sample stands in for it.
       "callee": "access_client.SidecarToolExecutor.resolve_consent",
       "exits": [
         {"kind": "returns", "type": "ToolResult | None", "handled_at": "src/cortex/agentic/loop.py: persisted and yielded as tool events, or ignored when None"},
-        {"kind": "absent", "type": "None (expired or unknown pending)", "handled_at": "src/cortex/agentic/loop.py: an expired pending is a denial, so absence is answered as a permission-denied result"},
+        {"kind": "absent", "type": "None (no pending consent at all)", "handled_at": "src/cortex/agentic/loop.py: _consent_turn returns an empty list and the turn is a normal one. An expired pending is not None: it answers the permission-denied result, and since there is no call to name, no tool round is persisted before the model runs"},
         {"kind": "raises", "type": "Exception", "handled_at": "src/cortex/agentic/loop.py: caught, turned into a failed ToolResult"},
         {"kind": "effect", "type": "the pending call is consumed", "handled_at": null}
       ],

@@ -19,6 +19,7 @@ from cortex.agentic.models import MaxIterationsError
 from cortex.execution.module import ExecutionModule
 from cortex.goals import InMemoryGoalRepository
 from cortex.shared.loop_events import (
+    ConsentRequestedEvent,
     ErrorEvent,
     LoopEvent,
     ResponseDoneEvent,
@@ -105,6 +106,48 @@ class TestStreamChatTraceWiring:
         blob = "".join(str(r.payload) for r in rows)
         assert EMAIL_SEED not in blob and CF_SEED not in blob
         assert len(pz.calls) == 3  # one /analyze per PII-bearing field
+
+    @pytest.mark.asyncio
+    async def test_a_consent_requested_turn_is_still_recorded(self):
+        """The new event flows through the generic recorder path: the turn is
+        stored, and its question is pseudonymized like ask_user's."""
+        session_id = uuid4()
+        scripted = [
+            ThinkingEvent(session_id, message="needs consent"),
+            ConsentRequestedEvent(
+                session_id,
+                tool_name="shell",
+                tool_call_id="call_1",
+                question=f"Approve the call for {EMAIL_SEED}?",
+                options=["approve", "approve for this session", "deny"],
+            ),
+            ResponseDoneEvent(
+                session_id,
+                message=f"Approve the call for {EMAIL_SEED}?",
+                tools_used=["shell"],
+                iterations=0,
+            ),
+        ]
+        module, loop, repo, pz = traced_module(scripted)
+
+        seen = [e async for e in module.stream_chat(session_id, "hi", trace_enabled=True)]
+
+        assert seen == scripted
+        rows = await repo.list_events(session_id)
+        assert [r.event_type for r in rows] == [
+            "thinking",
+            "consent_requested",
+            "done",
+        ]
+        consent = next(r for r in rows if r.event_type == "consent_requested")
+        assert consent.payload["question"] == "Approve the call for [TAG_1]?"
+        assert consent.payload["options"] == [
+            "approve",
+            "approve for this session",
+            "deny",
+        ]
+        assert EMAIL_SEED not in str(rows)
+        assert len(pz.calls) >= 1
 
     @pytest.mark.asyncio
     async def test_untraced_stream_persists_nothing(self):

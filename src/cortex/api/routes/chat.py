@@ -21,6 +21,7 @@ from cortex.api.schemas import ChatRequest, ChatResponse, ErrorResponse
 from cortex.rules import enqueue_turn
 from cortex.shared.loop_events import (
     AskUserEvent,
+    ConsentRequestedEvent,
     ErrorEvent,
     ResponseDoneEvent,
     TextDeltaEvent,
@@ -210,6 +211,19 @@ async def chat_stream(
                         yield _sse_event(
                             "ask_user",
                             {
+                                "question": event.question,
+                                "options": event.options,
+                            },
+                        )
+                    case ConsentRequestedEvent():
+                        # The loop paused until the user approves or denies a
+                        # host call; carry the question and the three answers.
+                        # A `done` frame still follows to close the turn.
+                        yield _sse_event(
+                            "consent_requested",
+                            {
+                                "tool_name": event.tool_name,
+                                "tool_call_id": event.tool_call_id,
                                 "question": event.question,
                                 "options": event.options,
                             },

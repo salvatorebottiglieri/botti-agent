@@ -25,6 +25,7 @@ from cortex.rules.models import Rule
 from cortex.sessions.models import Session, SessionState
 from cortex.shared.loop_events import (
     AskUserEvent,
+    ConsentRequestedEvent,
     ErrorEvent,
     ResponseDoneEvent,
     TextDeltaEvent,
@@ -224,6 +225,56 @@ class TestChatStreamSSE:
                 "iterations": 0,
             }),
         ]
+
+    def test_consent_requested_frame_carries_the_question_and_options(self):
+        """A ConsentRequestedEvent maps to a `consent_requested` frame with
+        the tool, call id, question and options, followed by terminal `done`."""
+        session_id = uuid4()
+        fake_exec = FakeExecutionModule([
+            ToolStartEvent(
+                session_id=session_id, tool_name="shell", tool_call_id="call_1"
+            ),
+            ToolResultEvent(
+                session_id=session_id,
+                tool_name="shell",
+                tool_call_id="call_1",
+                success=False,
+                error="outside the policy",
+            ),
+            ConsentRequestedEvent(
+                session_id=session_id,
+                tool_name="shell",
+                tool_call_id="call_1",
+                question="Approve shell? rm -rf /tmp/x is outside the policy",
+                options=["approve", "approve for this session", "deny"],
+            ),
+            ResponseDoneEvent(
+                session_id=session_id,
+                message="Approve shell? rm -rf /tmp/x is outside the policy",
+                tools_used=["shell"],
+                iterations=0,
+            ),
+        ])
+        fake_interaction = FakeInteractionService(existing_session=Session(id=session_id))
+        client = build_client(fake_exec, fake_interaction)
+
+        response = client.post(
+            "/chat/stream",
+            json={"message": "delete it", "session_id": str(session_id)},
+            headers=AUTH_HEADERS,
+        )
+
+        frames = parse_sse(response.text)
+        assert frames[2] == (
+            "consent_requested",
+            {
+                "tool_name": "shell",
+                "tool_call_id": "call_1",
+                "question": "Approve shell? rm -rf /tmp/x is outside the policy",
+                "options": ["approve", "approve for this session", "deny"],
+            },
+        )
+        assert frames[-1][0] == "done"
 
     def test_ask_user_frame_options_default_empty(self):
         """An ask_user with no options serializes options as an empty list."""
