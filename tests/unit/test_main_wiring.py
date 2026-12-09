@@ -170,6 +170,16 @@ async def test_the_notices_handler_is_subscribed_to_rule_promoted(wired_app):
     assert handler.__self__ is cortex.promotion_notices
 
 
+async def test_the_root_guards_tools_before_the_reasoner_sees_them(wired_app):
+    """#123: building the guard is not enough — the loop's builder must own it."""
+    from cortex.tools import ConstraintGuard
+
+    cortex, _, _ = wired_app
+
+    loop = cortex.execution_module._agent_loop
+    assert isinstance(loop._context_builder._constraint_guard, ConstraintGuard)
+
+
 class FakeServer:
     """Stands in for uvicorn's server: ``serve`` returns without binding a socket."""
 

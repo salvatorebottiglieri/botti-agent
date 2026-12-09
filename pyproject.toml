@@ -171,6 +171,7 @@ type = "protected"
 protected_modules = [
     "cortex.tools.executor",
     "cortex.tools.registry",
+    "cortex.tools.constraints",
     "cortex.tools.meta",
 ]
 allowed_importers = ["cortex.tools", "cortex.main", "cortex.cli"]

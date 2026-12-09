@@ -266,6 +266,7 @@ async def initialize_app() -> CortexApp:
     )
 
     # 5e. Create tool registry and executor
+    from cortex.tools import ConstraintGuard
     from cortex.tools.executor import DefaultToolExecutor
     from cortex.tools.interfaces import ToolRegistry
     from cortex.tools.meta import register_meta_tools
@@ -276,6 +277,7 @@ async def initialize_app() -> CortexApp:
         tool_registry, allowed=settings.tools.allow, safety=settings.safety
     )
     logger.info(f"Registered meta tools: {registered_tools}")
+    constraint_guard = ConstraintGuard(tool_registry)
     base_executor: ToolExecutor = DefaultToolExecutor(registry=tool_registry)
     tool_executor_service = ToolExecutorService(
         base_executor=base_executor,
@@ -324,6 +326,7 @@ async def initialize_app() -> CortexApp:
         session_repository=cortex.session_repository,
         context_provider=cortex.context_provider,
         tool_registry=tool_registry,
+        constraint_guard=constraint_guard,
     )
 
     reasoner = Reasoner(

@@ -36,7 +36,7 @@ from cortex.sessions.interfaces import SessionRepository
 from cortex.sessions.models import Message, MessageRole, Session, SessionState
 from cortex.shared.bundle import MemoryContext
 from cortex.shared.loop_events import AskUserEvent, LoopEvent, TextDeltaEvent
-from cortex.tools import DefaultToolExecutor, InMemoryToolRegistry
+from cortex.tools import ConstraintGuard, DefaultToolExecutor, InMemoryToolRegistry
 
 if TYPE_CHECKING:
     from cortex.eval.judge import JudgeVerdict
@@ -364,6 +364,7 @@ def _build_loop(
         session_repository=session_repository,
         context_provider=context_provider,
         tool_registry=registry,
+        constraint_guard=ConstraintGuard(registry),
     )
     reasoner = Reasoner(llm_client=llm_client, tool_registry=registry)
 

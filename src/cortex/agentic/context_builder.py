@@ -12,11 +12,13 @@ from cortex.agentic.models import (
     Mode,
 )
 from cortex.memory.models import FactType
+from cortex.tools import ConstraintContext
 
 if TYPE_CHECKING:
     from cortex.memory.context_provider import ContextProvider
     from cortex.sessions.interfaces import SessionRepository
-    from cortex.tools.interfaces import ToolRegistry
+    from cortex.tools import ConstraintGuard, ToolRegistry
+    from cortex.tools.interfaces import ToolDefinition
 
 logger = logging.getLogger(__name__)
 
@@ -39,12 +41,14 @@ class ContextBuilder:
         session_repository: SessionRepository,
         context_provider: ContextProvider,
         tool_registry: ToolRegistry,
+        constraint_guard: ConstraintGuard,
         max_messages: int = 20,
         max_facts: int = 10,
     ):
         self._session_repository = session_repository
         self._context_provider = context_provider
         self._tool_registry = tool_registry
+        self._constraint_guard = constraint_guard
         self.max_messages = max_messages
         self.max_facts = max_facts
 
@@ -88,8 +92,8 @@ class ContextBuilder:
         # 3. Enforce the limit (should never exceed max_messages)
         messages = messages[-self.max_messages:]
 
-        # 3. Get tools
-        tools = self._get_tools()
+        # 3. Get tools, keeping only those whose preconditions hold now
+        tools = self._satisfiable_tools(session_id)
 
         # 4. Get everything Memory contributes in one call
         types = [FactType(t) for t in fact_types] if fact_types else None
@@ -120,13 +124,20 @@ class ContextBuilder:
             goal=goal,
         )
 
-    def _get_tools(self) -> list[Any]:
+    def _get_tools(self) -> list[ToolDefinition]:
         """Get available tool schemas."""
         try:
             return self._tool_registry.get_schemas()
         except Exception as e:
             logger.warning(f"Failed to get tool schemas: {e}")
             return []
+
+    def _satisfiable_tools(self, session_id: UUID) -> list[ToolDefinition]:
+        """Get tool schemas whose preconditions hold for this session."""
+        return self._constraint_guard.filter_tools(
+            self._get_tools(),
+            ConstraintContext(session_id=session_id),
+        )
 
     async def build_quick(
         self,
@@ -148,8 +159,8 @@ class ContextBuilder:
             content=user_message,
         ))
 
-        # Get tools
-        tools = self._get_tools()
+        # Get tools, keeping only those whose preconditions hold now
+        tools = self._satisfiable_tools(session_id)
 
         return Context(
             session_id=session_id,
