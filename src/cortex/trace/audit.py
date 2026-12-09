@@ -5,7 +5,7 @@ The read-side counterpart of the T2 capture pipeline. ``audit_session``
 
 1. reconstructs the typed LoopEvent sequence from the stored pseudonymized
    ``loop_events`` payloads (seq order; ``event_type`` dispatch over all
-   seven event classes, incl. usage/latency round-trip),
+   eight event classes, incl. usage/latency round-trip),
 2. describes the session to the judge with its FIRST user turn — fetched via
    the injected SessionRepository and pseudonymized through the same
    Pseudonymizer sidecar the recorder uses,
@@ -40,6 +40,7 @@ from cortex.llm.models import UsageStats
 from cortex.sessions.models import MessageRole
 from cortex.shared.loop_events import (
     AskUserEvent,
+    ConsentRequestedEvent,
     ErrorEvent,
     LoopEvent,
     ResponseDoneEvent,
@@ -60,9 +61,9 @@ if TYPE_CHECKING:
 
 __all__ = ["TraceAuditError", "audit_session", "reconstruct_event"]
 
-#: Dispatch of the stored wire ``event_type`` → typed event class: the seven
+#: Dispatch of the stored wire ``event_type`` → typed event class: the eight
 #: event classes the recorder captures (ADR-0002's one vocabulary, no mapping
-#: table).
+#: table; ``consent_requested`` joined it in #204).
 _EVENT_CLASSES: dict[str, type[LoopEvent]] = {
     ThinkingEvent.event_type: ThinkingEvent,
     TextDeltaEvent.event_type: TextDeltaEvent,
@@ -70,6 +71,7 @@ _EVENT_CLASSES: dict[str, type[LoopEvent]] = {
     ToolResultEvent.event_type: ToolResultEvent,
     ResponseDoneEvent.event_type: ResponseDoneEvent,
     AskUserEvent.event_type: AskUserEvent,
+    ConsentRequestedEvent.event_type: ConsentRequestedEvent,
     ErrorEvent.event_type: ErrorEvent,
 }
 

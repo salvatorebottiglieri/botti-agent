@@ -11,17 +11,19 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from cortex.agentic.consent import CONSENT_OPTIONS
 from cortex.agentic.loop import AgentLoop
 from cortex.agentic.models import Context, Decision
+from cortex.eval.runner import _drive_turn
 from cortex.sessions.models import MessageRole
 from cortex.shared.access import (
     CONSENT_CONTROL,
+    CONSENT_OPTIONS,
     ConsentDecision,
     parse_consent_reply,
 )
 from cortex.shared.loop_events import (
     ConsentRequestedEvent,
+    LoopEvent,
     ResponseDoneEvent,
     TextDeltaEvent,
     ThinkingEvent,
@@ -42,15 +44,19 @@ class FakeGate:
         pending: PendingConsent | None = None,
         result: ToolResult | None = None,
         error: Exception | None = None,
+        pending_error: Exception | None = None,
     ) -> None:
         self.pending = pending
         self.result = result
         self.error = error
+        self.pending_error = pending_error
         self.pending_calls: list[UUID] = []
         self.resolve_calls: list[tuple[UUID, ConsentDecision]] = []
 
     def pending_consent(self, session_id: UUID) -> PendingConsent | None:
         self.pending_calls.append(session_id)
+        if self.pending_error is not None:
+            raise self.pending_error
         return self.pending
 
     async def resolve_consent(
@@ -187,6 +193,62 @@ class TestConsentHalt:
         assert gate.resolve_calls == []
 
     @pytest.mark.asyncio
+    async def test_run_chat_returns_the_consent_question(self) -> None:
+        """The drain (`run_chat`) makes the consent question the turn's
+        message — no text delta carries it, as with ask_user."""
+        session_id = uuid4()
+        call = ToolCall(id="call_1", name="shell", arguments={"command": "rm"})
+        reasoner = MagicMock()
+        reasoner.reason = AsyncMock(return_value=Decision.execute_tools([call]))
+        executor = MagicMock()
+        executor.execute_single = AsyncMock(return_value=consent_result(call))
+        loop, _, _ = make_loop(
+            gate=FakeGate(), reasoner=reasoner, executor=executor, repo=make_repo()
+        )
+
+        response = await loop.run_chat(session_id, "delete it")
+
+        assert response.message == QUESTION
+
+    @pytest.mark.asyncio
+    async def test_the_eval_drain_keeps_the_consent_question(self) -> None:
+        """The eval runner's per-turn drain must not lose a consent halt."""
+        session_id = uuid4()
+        call = ToolCall(id="call_1", name="shell", arguments={"command": "rm"})
+        reasoner = MagicMock()
+        reasoner.reason = AsyncMock(return_value=Decision.execute_tools([call]))
+        executor = MagicMock()
+        executor.execute_single = AsyncMock(return_value=consent_result(call))
+        loop, _, _ = make_loop(
+            gate=FakeGate(), reasoner=reasoner, executor=executor, repo=make_repo()
+        )
+        events: list[LoopEvent] = []
+
+        final_text = await _drive_turn(loop, session_id, "delete it", events)
+
+        assert any(isinstance(e, ConsentRequestedEvent) for e in events)
+        assert final_text == QUESTION
+
+    @pytest.mark.asyncio
+    async def test_the_halted_call_is_not_reported_as_used(self) -> None:
+        """`done` must not name a call that never ran: the halt re-issues it."""
+        session_id = uuid4()
+        call = ToolCall(id="call_1", name="shell", arguments={"command": "rm"})
+        reasoner = MagicMock()
+        reasoner.reason = AsyncMock(return_value=Decision.execute_tools([call]))
+        executor = MagicMock()
+        executor.execute_single = AsyncMock(return_value=consent_result(call))
+        loop, _, _ = make_loop(
+            gate=FakeGate(), reasoner=reasoner, executor=executor, repo=make_repo()
+        )
+
+        events = [e async for e in loop.stream_chat(session_id, "delete it")]
+
+        done = events[-1]
+        assert isinstance(done, ResponseDoneEvent)
+        assert done.tools_used == []
+
+    @pytest.mark.asyncio
     async def test_a_halt_persists_nothing_from_the_earlier_calls(self) -> None:
         """A round that halts on its second call stores nothing of its first
         either: the resume re-issues the whole round, never a partial one."""
@@ -227,6 +289,10 @@ class TestConsentHalt:
         assert [c.args[1] for c in calls] == [MessageRole.USER, MessageRole.ASSISTANT]
         assert all(c.args[1] != MessageRole.TOOL_RESULT for c in calls)
         assert all(c.kwargs.get("tool_calls") is None for c in calls)
+        # The calls that did run stay reported; only the halted one is dropped.
+        done = events[-1]
+        assert isinstance(done, ResponseDoneEvent)
+        assert done.tools_used == ["file_read"]
 
     @pytest.mark.asyncio
     async def test_the_consent_question_falls_back_to_the_error(self) -> None:
@@ -514,6 +580,27 @@ class TestConsentResume:
         assert gate.pending is pending
         executor.execute_single.assert_not_awaited()
         assert [e.event_type for e in events] == ["thinking", "text", "done"]
+
+    @pytest.mark.asyncio
+    async def test_a_gate_that_raises_reading_the_pending_is_a_failed_result(
+        self,
+    ) -> None:
+        """The gate read is inside the try: no gate exception reaches the loop."""
+        session_id = uuid4()
+        gate = FakeGate(pending_error=RuntimeError("gate gone"))
+        reasoner = MagicMock()
+        reasoner.reason = AsyncMock(return_value=Decision.respond("It failed."))
+        repo = make_repo()
+        loop, _, _ = make_loop(gate=gate, reasoner=reasoner, repo=repo)
+
+        events = [e async for e in loop.stream_chat(session_id, "approve")]
+
+        assert gate.resolve_calls == []
+        result_event = next(e for e in events if isinstance(e, ToolResultEvent))
+        assert result_event.success is False
+        assert "gate gone" in (result_event.error or "")
+        assert isinstance(events[-1], ResponseDoneEvent)
+        assert events[-1].message == "It failed."
 
     @pytest.mark.asyncio
     async def test_a_raising_gate_becomes_a_failed_result(self) -> None:

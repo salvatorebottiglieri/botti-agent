@@ -140,6 +140,8 @@ class AccessResponse:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "AccessResponse": ...
 
+CONSENT_OPTIONS: tuple[str, ...] = ("approve", "approve for this session", "deny")
+
 def parse_consent_reply(text: str) -> ConsentDecision | None: ...
 
 # src/cortex/hostaccess/policy.py
@@ -387,7 +389,7 @@ socket, so no captured sample stands in for it.
     {
       "module": "src/cortex/shared/access.py",
       "language": "python",
-      "code": "PROTOCOL_VERSION: int = 1\nACCESS_TOOLS: tuple[str, ...] = (\"file_read\", \"file_write\", \"grep\", \"shell\")\nCONSENT_CONTROL: str = \"consent_required\"\n\nclass AccessStatus(StrEnum):\n    OK = \"ok\"\n    DENIED = \"denied\"\n    CONSENT_REQUIRED = \"consent_required\"\n    ERROR = \"error\"\n\nclass ConsentScope(StrEnum):\n    CALL = \"call\"\n    SESSION = \"session\"\n\nclass ConsentDecision(StrEnum):\n    APPROVE = \"approve\"\n    DENY = \"deny\"\n    APPROVE_SESSION = \"approve_session\"\n\n@dataclass(frozen=True, slots=True)\nclass ConsentGrant:\n    scope: ConsentScope\n    call_id: str\n\n@dataclass(frozen=True, slots=True)\nclass AccessRequest:\n    session_id: str\n    tool: str\n    call_id: str\n    args: dict[str, Any] = field(default_factory=dict)\n    consent: ConsentGrant | None = None\n    version: int = PROTOCOL_VERSION\n\n    def to_dict(self) -> dict[str, Any]: ...\n\n    @classmethod\n    def from_dict(cls, data: dict[str, Any]) -> \"AccessRequest\": ...\n\n@dataclass(frozen=True, slots=True)\nclass AccessResponse:\n    status: AccessStatus\n    output: str | None = None\n    reason: str | None = None\n    execution_time_ms: float | None = None\n\n    def to_dict(self) -> dict[str, Any]: ...\n\n    @classmethod\n    def from_dict(cls, data: dict[str, Any]) -> \"AccessResponse\": ...\n\ndef parse_consent_reply(text: str) -> ConsentDecision | None: ..."
+      "code": "PROTOCOL_VERSION: int = 1\nACCESS_TOOLS: tuple[str, ...] = (\"file_read\", \"file_write\", \"grep\", \"shell\")\nCONSENT_CONTROL: str = \"consent_required\"\n\nclass AccessStatus(StrEnum):\n    OK = \"ok\"\n    DENIED = \"denied\"\n    CONSENT_REQUIRED = \"consent_required\"\n    ERROR = \"error\"\n\nclass ConsentScope(StrEnum):\n    CALL = \"call\"\n    SESSION = \"session\"\n\nclass ConsentDecision(StrEnum):\n    APPROVE = \"approve\"\n    DENY = \"deny\"\n    APPROVE_SESSION = \"approve_session\"\n\n@dataclass(frozen=True, slots=True)\nclass ConsentGrant:\n    scope: ConsentScope\n    call_id: str\n\n@dataclass(frozen=True, slots=True)\nclass AccessRequest:\n    session_id: str\n    tool: str\n    call_id: str\n    args: dict[str, Any] = field(default_factory=dict)\n    consent: ConsentGrant | None = None\n    version: int = PROTOCOL_VERSION\n\n    def to_dict(self) -> dict[str, Any]: ...\n\n    @classmethod\n    def from_dict(cls, data: dict[str, Any]) -> \"AccessRequest\": ...\n\n@dataclass(frozen=True, slots=True)\nclass AccessResponse:\n    status: AccessStatus\n    output: str | None = None\n    reason: str | None = None\n    execution_time_ms: float | None = None\n\n    def to_dict(self) -> dict[str, Any]: ...\n\n    @classmethod\n    def from_dict(cls, data: dict[str, Any]) -> \"AccessResponse\": ...\n\nCONSENT_OPTIONS: tuple[str, ...] = (\"approve\", \"approve for this session\", \"deny\")\n\ndef parse_consent_reply(text: str) -> ConsentDecision | None: ..."
     },
     {
       "module": "src/cortex/hostaccess/policy.py",

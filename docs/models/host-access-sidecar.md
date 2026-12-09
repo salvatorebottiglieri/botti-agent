@@ -1,7 +1,7 @@
 ---
 feature: host-access-sidecar
 area: hostaccess
-entities: [PendingCall]
+entities: [PendingConsent]
 issue: https://github.com/salvatorebottiglieri/botti-agent/issues/205
 ---
 
@@ -9,7 +9,8 @@ issue: https://github.com/salvatorebottiglieri/botti-agent/issues/205
 
 A tool call the model made, and what has to happen before it reaches the user's
 filesystem. The feature is #120; this model is the one its lifecycle inventory
-asks for — the **pending tool call** — plus the records around it. Spec:
+asks for — `PendingConsent`, the record of the call awaiting an answer, and the
+lifecycle of that pending tool call — plus the records around it. Spec:
 `docs/specs/host-access-sidecar.md`; design: `docs/design/host-access-sidecar.md`;
 decision: [ADR-0025](../adr/0025-host-access-sidecar.md).
 
@@ -17,12 +18,12 @@ decision: [ADR-0025](../adr/0025-host-access-sidecar.md).
 
 | Entity | Moves in time? | Statechart |
 |---|---|---|
-| Pending tool call | yes — policy-allowed → executing → done; consent-required → approved → executing, or denied / expired; sidecar-unreachable → error | required, see [Pending tool call](#pending-tool-call) |
+| `PendingConsent` | yes — policy-allowed → executing → done; consent-required → approved → executing, or denied / superseded / expired; policy-denied → denied; sidecar-unreachable → error | required, see [PendingConsent](#pendingconsent) |
 | `AccessPolicy` | no — read from disk per request, immutable once parsed; it is a value, not a thing with states | — |
 | `AccessRequest` | no — one frozen envelope, built and sent | — |
 | `AccessResponse` | no — one frozen answer, decoded and mapped to a `ToolResult` | — |
 | `ConsentGrant` | no — the human's decision, carried on one re-issued request | — |
-| `PendingConsent` | no — a record of the exact call awaiting an answer (its TTL is read, never transitioned); the movement belongs to the pending tool call above | — |
+| `AccessService._grants` (the remembered session grant) | no — a set of `(session, tool, canonical target)` keys: a grant is added by an `approve for this session` and read on every later request, and it is only ever cleared by the sidecar restarting, which is not a transition of the grant | — |
 
 ## Elements
 
@@ -30,7 +31,7 @@ decision: [ADR-0025](../adr/0025-host-access-sidecar.md).
 |---|---|---|---|
 | Loop | module | src.cortex.agentic.loop | `src/cortex/agentic/loop.py` |
 | Executor | symbol | src.cortex.tools.access_client.SidecarToolExecutor.execute | `src/cortex/tools/access_client.py` |
-| PendingCall | entity | PendingConsent | `src/cortex/tools/access_client.py` |
+| PendingConsent | entity | PendingConsent | `src/cortex/tools/access_client.py` |
 | ConsentTurn | symbol | src.cortex.agentic.loop.AgentLoop._consent_turn | `src/cortex/agentic/loop.py` |
 | Event | entity | ConsentRequestedEvent | `src/cortex/shared/loop_events.py` |
 | Chat | route | src.cortex.api.routes.chat.chat_stream | `src/cortex/api/routes/chat.py` |
@@ -61,9 +62,10 @@ flowchart LR
   HostTool --> Response[Response: AccessResponse]
   Response --> Executor
   Service -->|consent_required, still 200| Response
+  Service -->|denied, still 200| Response
   Executor -->|policy allowed or consented| Loop
-  Executor --> PendingCall[PendingCall: the exact call armed with a TTL]
-  PendingCall -->|control=consent_required| Event[Event: ConsentRequestedEvent]
+  Executor --> PendingConsent[PendingConsent: the exact call armed with a TTL]
+  PendingConsent -->|control=consent_required| Event[Event: ConsentRequestedEvent]
   Event --> Chat[Chat: the consent_requested SSE frame]
   Chat -->|the human answers| ConsentTurn[ConsentTurn]
   ConsentTurn --> Reply[Reply: parse_consent_reply]
@@ -87,7 +89,7 @@ sequenceDiagram
   S->>S: LoadPolicy, then Policy: not in shell_allowlist
   S->>S: Audit: consent-required
   S-->>E: Response(status: consent_required, reason)
-  E->>E: PendingCall armed (PendingConsent, 900 s)
+  E->>E: PendingConsent armed (900 s TTL)
   E-->>L: ToolResult(control=consent_required)
   L->>H: Event (ConsentRequestedEvent)
   Note over L: the turn halts, nothing of that round is persisted
@@ -103,23 +105,27 @@ sequenceDiagram
 
 ## State machines
 
-### Pending tool call
+### PendingConsent
 
-One call, from the model's `ToolCall` to a `ToolResult` (or a halt). The first
-three transitions are exclusive: `Policy.decide` answers allowed, consent needed,
-or the request never arrives at all.
+`PendingConsent` is the record; the state chart follows the **pending tool
+call** it belongs to — one call, from the model's `ToolCall` to a `ToolResult`
+(or a halt). The first four transitions are exclusive: `Policy.decide` answers
+allowed, consent needed, or a denial, or the request never arrives at all.
 
 ```mermaid
 stateDiagram-v2
-  %% Pending tool call
+  %% PendingConsent
   [*] --> PolicyAllowed : Policy says an allowed root, or an allowlisted simple command
   [*] --> ConsentRequired : Policy needs a human (write, delete, shell-other)
+  [*] --> Denied : Policy says outside every root, or a write into a read-only root
   [*] --> Unreachable : no socket, no token, or the policy file answers 503
   PolicyAllowed --> Executing : the host runs the tool as the user
   ConsentRequired --> Approved : the human approves (this call or the session)
   ConsentRequired --> Denied : the human denies
-  ConsentRequired --> Expired : the TTL passes with no answer
+  ConsentRequired --> ConsentRequired : a second consent_required for the session replaces this one; the newer call is the answerable one
+  ConsentRequired --> Expired : an answer arrives after the TTL, which is read then, not by a timer
   Approved --> Executing : the same call_id and args re-issued with a Grant
+  Approved --> Error : the host refuses the re-issued grant (policy gone, tool fails)
   Executing --> Done : ToolResult success, output and execution_time_ms
   Executing --> Error : the host tool failed
   Denied --> [*] : a permission denied ToolResult, nothing executes
@@ -129,23 +135,41 @@ stateDiagram-v2
   Error --> [*]
 ```
 
+`Denied` is reachable straight from the policy decision, not only from
+`ConsentRequired`: a call outside every root, or a write into a read-only root,
+is refused before any human is asked (L1/L2), and it ends in the same terminal
+state as a human's denial. `Error` is reachable from `Executing` (the host tool
+failed) and from `Approved` (the host refuses the re-issued grant — the policy
+may have changed between the question and the answer). The
+`ConsentRequired --> ConsentRequired` self-edge is the superseded pending: a
+second `consent_required` for the same session overwrites the first, and only
+the newer call can be answered. `Expired` is not a timer: nothing wakes up at
+900 s, the TTL is read when an answer arrives, and a late answer is that
+denial.
+
 ## Model changes
 
 | # | Element | Change | Why | Approval |
 |---|---|---|---|---|
-| 1 | Pending tool call | + | #202 builds the host half: a call is decided by a host-owned policy and every decision is audited, so a call now has a policy state before it executes | https://github.com/salvatorebottiglieri/botti-agent/issues/202 |
-| 2 | Pending tool call | ~ | #203 replaces the local executor for the four filesystem tools: the call leaves the container as a `Request` and returns as a `Response`, and an absent sidecar becomes an `Error`, never an exception | https://github.com/salvatorebottiglieri/botti-agent/issues/203 |
-| 3 | Pending tool call | + | #204 adds the consent states: a `consent_required` answer halts the turn, approval re-issues the exact call, denial and expiry are denials | https://github.com/salvatorebottiglieri/botti-agent/issues/204 |
-| 4 | Pending tool call | ~ | #205 runs the deployment the states assume (non-root, read-only rootfs, the socket and token mounted read-only) and writes the model down; no new state, the machine is the one #202–#204 built | https://github.com/salvatorebottiglieri/botti-agent/issues/205 |
+| 1 | `PendingConsent` | + | #202 builds the host half: a call is decided by a host-owned policy and every decision is audited, so a call now has a policy state before it executes | https://github.com/salvatorebottiglieri/botti-agent/issues/202 |
+| 2 | `PendingConsent` | ~ | #203 replaces the local executor for the four filesystem tools: the call leaves the container as a `Request` and returns as a `Response`, and an absent sidecar becomes an `Error`, never an exception | https://github.com/salvatorebottiglieri/botti-agent/issues/203 |
+| 3 | `PendingConsent` | + | #204 adds the consent states: a `consent_required` answer halts the turn, approval re-issues the exact call, denial and expiry are denials | https://github.com/salvatorebottiglieri/botti-agent/issues/204 |
+| 4 | `PendingConsent` | ~ | #205 runs the deployment the states assume (non-root, read-only rootfs, the socket and token mounted read-only) and writes the model down; no new state, the machine is the one #202–#204 built | https://github.com/salvatorebottiglieri/botti-agent/issues/205 |
 
 ## Notes
 
 The records in the inventory have no lifecycle because the feature keeps them
 immutable on purpose: the policy is re-read rather than mutated, and an
-`AccessRequest`/`AccessResponse` pair is one exchange. The `PendingConsent`
-record is the one that looks stateful — it carries an `expires_at` — but its TTL
-is a read at answer time, and the transition it gates (`Expired`) belongs to the
-pending tool call, which is why only that one has a statechart here.
+`AccessRequest`/`AccessResponse` pair is one exchange. `PendingConsent` is the
+one that looks stateful — it carries an `expires_at` — but its TTL is a read at
+answer time, never a timer, and the transition it gates (`Expired`) belongs to
+the pending tool call, which is why only that one has a statechart here.
+`AccessService._grants` is the second near-miss: it is a plain set of remembered
+session grants, read on every request and written once when an
+`approve for this session` arrives. It has no lifecycle because nothing
+transitions it — a session grant is either remembered until the sidecar restarts
+or absent; revoking one means restarting the sidecar, not moving it to another
+state.
 
 A `consent_required` answer is `200` on the wire: it is an answer, not a
 transport failure. That is what makes the halt a loop event rather than an error,

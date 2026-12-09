@@ -257,7 +257,7 @@ inverse.
 | Piece | Path | Role |
 |---|---|---|
 | The bundle | `src/cortex/shared/bundle.py` | `MemoryContext` (facts, personality, ambient, rules, `degraded_dimensions`), `PersonalityContext`, `AmbientContext` — what the Memory Module contributes to a reasoning step |
-| The loop's events | `src/cortex/shared/loop_events.py` | `LoopEvent` and its seven subclasses (`thinking`, `text`, `tool_start`, `tool_done`, `done`, `ask_user`, `error`); `event_type` is the wire name, `to_dict()` the JSON form |
+| The loop's events | `src/cortex/shared/loop_events.py` | `LoopEvent` and its eight subclasses (`thinking`, `text`, `tool_start`, `tool_done`, `done`, `ask_user`, `consent_requested`, `error`); `event_type` is the wire name, `to_dict()` the JSON form |
 | The access wire | `src/cortex/shared/access.py` | `AccessRequest` / `AccessResponse` / `AccessStatus`, the consent vocabulary and `CONSENT_CONTROL` — the envelope the container's executor and the host sidecar both speak (#120, ADR-0025); it carries no path, no policy and no secret |
 
 `shared` imports nothing from `cortex` at runtime: its only `cortex` imports
@@ -599,20 +599,27 @@ the host, running with their identity, serving `POST /v1/execute` and
 token in `~/.config/cortex/access-token`
 ([ADR-0025](adr/0025-host-access-sidecar.md)). It is used only when
 `ACCESS_ENABLED=true`; off, the four filesystem tools execute in the container as
-before. Compose mounts exactly two host paths into the app, both read-only:
+before. Compose gives the app five mounts — one named volume and four host
+paths — and only one of the host paths is readable **and writable**:
 
-| Mount | Carries |
-|---|---|
-| `${XDG_RUNTIME_DIR:-/run/user/1000}/cortex:/run/cortex:ro` | the socket, and nothing else in that directory |
-| `${HOME}/.config/cortex/access-token:/run/cortex/access-token:ro` | the bearer token |
+| Mount | Mode | Carries |
+|---|---|---|
+| `mosquitto_config` (named volume) | `rw` | the broker's `passwd.conf` (minion tokens) |
+| `./src/cortex/api/static` | `ro` | the static assets |
+| `${HOME}/.local/share/cortex` | `rw` | the safety store: backups, snapshots, journal |
+| `${XDG_RUNTIME_DIR:-/run/user/1000}/cortex` | `ro` | the sidecar's socket, and nothing else in that directory |
+| `${HOME}/.config/cortex/access-token` | `ro` | the sidecar's bearer token |
 
-The policy (`~/.config/cortex/access-policy.yaml`) is never mounted: the
-container holds no host path authority, so a policy decision cannot be made or
-read where a prompt injection could reach it (spec L6). The sidecar reads the
-policy per request, writes its audit trail to
-`~/.local/state/cortex/access-audit.jsonl` on the host, and adds no OS
-confinement — an allowlisted program or an approved call runs with the user's own
-rights ([host-access-sidecar.md](host-access-sidecar.md) § Architecture notes).
+The one read-write host path is the safety store, and that is why the sidecar's
+audit trail lives outside it, at `~/.local/state/cortex/access-audit.jsonl` on
+the host: a trail inside the store the container may write would be a trail the
+untrusted side could append to, truncate or replace, so it would not be the
+host's evidence (L9). The policy (`~/.config/cortex/access-policy.yaml`) is
+never mounted at all: the container holds no host path authority, so a policy
+decision cannot be made or read where a prompt injection could reach it (spec
+L6). The sidecar reads the policy per request, adds no OS confinement — an
+allowlisted program or an approved call runs with the user's own rights
+([host-access-sidecar.md](host-access-sidecar.md) § Architecture notes).
 
 ## Configuration
 

@@ -8,7 +8,7 @@ from collections.abc import AsyncGenerator, Callable
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
-from cortex.agentic.consent import CONSENT_OPTIONS, ConsentGate
+from cortex.agentic.consent import ConsentGate
 from cortex.agentic.models import (
     ChatResponse,
     Decision,
@@ -19,7 +19,7 @@ from cortex.agentic.models import (
 )
 from cortex.events import EventEmitter
 from cortex.sessions.models import Message, MessageRole, SessionState
-from cortex.shared.access import CONSENT_CONTROL, parse_consent_reply
+from cortex.shared.access import CONSENT_CONTROL, CONSENT_OPTIONS, parse_consent_reply
 from cortex.shared.loop_events import (
     AskUserEvent,
     ConsentRequestedEvent,
@@ -127,9 +127,12 @@ class AgentLoop:
             match event:
                 case TextDeltaEvent(delta=delta):
                     response_text += delta
-                case AskUserEvent(question=question):
-                    # A clarifying question is the turn's response text — no
-                    # TextDeltaEvent is emitted for it, so pick it up here.
+                case AskUserEvent(question=question) | ConsentRequestedEvent(
+                    question=question
+                ):
+                    # A clarifying question and a consent request are the
+                    # turn's response text — no TextDeltaEvent is emitted for
+                    # either, so pick them up here.
                     response_text += question
                 case ResponseDoneEvent(tools_used=used, iterations=iters):
                     tools_used, iterations = used, iters
@@ -364,9 +367,6 @@ class AgentLoop:
                             halted: ToolResult | None = None
 
                             for call in decision.tool_calls:
-                                # Track tools used
-                                tools_used.append(call.name)
-
                                 yield ToolStartEvent(
                                     session_id,
                                     tool_name=call.name,
@@ -392,6 +392,10 @@ class AgentLoop:
                                 if result.control == CONSENT_CONTROL:
                                     halted = result
                                     break
+                                # Only a call that actually ran counts as
+                                # used: the halted call is re-issued next
+                                # turn, so this turn must not name it.
+                                tools_used.append(call.name)
 
                             if halted is not None:
                                 # Consent halts the turn. Persist only the
@@ -425,60 +429,10 @@ class AgentLoop:
                                 )
                                 return
 
-                            # Record the assistant's tool-call decision in the
-                            # conversation (internal shape — the LLM provider
-                            # translates to its own wire format). Providers
-                            # require an assistant message with the tool calls
-                            # to precede the tool messages that answer them.
-                            tool_calls_payload: list[dict[str, Any]] = [
-                                {
-                                    "id": call.id,
-                                    "name": call.name,
-                                    "arguments": call.arguments,
-                                }
-                                for call, _ in executed
-                            ]
-                            messages.append(Message(
-                                session_id=session_id,
-                                role=MessageRole.ASSISTANT,
-                                content="",
-                                tool_calls=tool_calls_payload,
-                            ))
-
-                            # Persist the assistant tool-call message before the
-                            # tool messages that answer them (same shape as run_goal).
-                            if self._session_repository is not None:
-                                await self._session_repository.add_message(
-                                    session_id,
-                                    MessageRole.ASSISTANT,
-                                    "",
-                                    tool_calls=tool_calls_payload,
-                                )
-
-                            for call, result in executed:
-                                content = (
-                                    result.output or ""
-                                    if result.success
-                                    else f"Error: {result.error}"
-                                )
-
-                                # Persist the tool result, linked to its call,
-                                # so the next context build sees it.
-                                if self._session_repository is not None:
-                                    await self._session_repository.add_message(
-                                        session_id,
-                                        MessageRole.TOOL_RESULT,
-                                        content,
-                                        tool_call_id=call.id,
-                                    )
-
-                                # 4. Observe - add tool result to conversation
-                                messages.append(Message(
-                                    session_id=session_id,
-                                    role=MessageRole.TOOL_RESULT,
-                                    content=content,
-                                    tool_call_id=call.id,
-                                ))
+                            # 4. Observe - the round joins the conversation and
+                            # the session store, in one place shared with the
+                            # consent-resume path.
+                            await self._persist_round(session_id, executed, messages)
 
                             iterations += 1
                         else:
@@ -532,10 +486,12 @@ class AgentLoop:
             return []
 
         # The read-only view is None for an expired pending, but the resolve
-        # still owes that denial, so it names the call to persist, never guards.
-        pending = gate.pending_consent(session_id)
-        call = pending.call if pending is not None else None
+        # still owes that denial — and the read itself may raise. Both are
+        # inside the try: the loop never sees a gate exception (design residual).
+        call: ToolCall | None = None
         try:
+            pending = gate.pending_consent(session_id)
+            call = pending.call if pending is not None else None
             result = await gate.resolve_consent(session_id, decision)
         except Exception as exc:
             # A gate may raise anything; consent failure is a failed tool
@@ -550,38 +506,7 @@ class AgentLoop:
             return []
 
         if call is not None:
-            tool_calls_payload: list[dict[str, Any]] = [
-                {"id": call.id, "name": call.name, "arguments": call.arguments}
-            ]
-            content = (
-                result.output or "" if result.success else f"Error: {result.error}"
-            )
-            if self._session_repository is not None:
-                await self._session_repository.add_message(
-                    session_id,
-                    MessageRole.ASSISTANT,
-                    "",
-                    tool_calls=tool_calls_payload,
-                )
-                await self._session_repository.add_message(
-                    session_id,
-                    MessageRole.TOOL_RESULT,
-                    content,
-                    tool_call_id=call.id,
-                )
-            if messages is not None:
-                messages.append(Message(
-                    session_id=session_id,
-                    role=MessageRole.ASSISTANT,
-                    content="",
-                    tool_calls=tool_calls_payload,
-                ))
-                messages.append(Message(
-                    session_id=session_id,
-                    role=MessageRole.TOOL_RESULT,
-                    content=content,
-                    tool_call_id=call.id,
-                ))
+            await self._persist_round(session_id, [(call, result)], messages)
         # An expired approval has no pending call to name, and a TOOL_RESULT
         # must answer a tool-call message, so it persists no tool round: only
         # the failed tool events reach the human.
@@ -602,6 +527,61 @@ class AgentLoop:
                 execution_time_ms=result.execution_time_ms,
             ),
         ]
+
+    async def _persist_round(
+        self,
+        session_id: UUID,
+        executed: list[tuple[ToolCall, ToolResult]],
+        messages: list[Message] | None,
+    ) -> None:
+        """Store one completed tool round: the assistant tool-call message
+        first, then one TOOL_RESULT per call, in order.
+
+        Providers require an assistant message carrying the tool calls to
+        precede the tool messages that answer them, so the order is part of
+        the contract. The round goes to the session repository (when wired)
+        and to the in-memory ``messages`` conversation (when given); the
+        consent-resume path passes one entry and may omit the conversation.
+        """
+        tool_calls_payload: list[dict[str, Any]] = [
+            {"id": call.id, "name": call.name, "arguments": call.arguments}
+            for call, _ in executed
+        ]
+        if self._session_repository is not None:
+            await self._session_repository.add_message(
+                session_id,
+                MessageRole.ASSISTANT,
+                "",
+                tool_calls=tool_calls_payload,
+            )
+        if messages is not None:
+            messages.append(Message(
+                session_id=session_id,
+                role=MessageRole.ASSISTANT,
+                content="",
+                tool_calls=tool_calls_payload,
+            ))
+
+        for call, result in executed:
+            content = (
+                result.output or ""
+                if result.success
+                else f"Error: {result.error}"
+            )
+            if self._session_repository is not None:
+                await self._session_repository.add_message(
+                    session_id,
+                    MessageRole.TOOL_RESULT,
+                    content,
+                    tool_call_id=call.id,
+                )
+            if messages is not None:
+                messages.append(Message(
+                    session_id=session_id,
+                    role=MessageRole.TOOL_RESULT,
+                    content=content,
+                    tool_call_id=call.id,
+                ))
 
     async def run_goal(
         self,

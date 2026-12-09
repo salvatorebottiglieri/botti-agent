@@ -1,13 +1,13 @@
-"""The loop's consent seam: the gate it asks, and the answers it offers.
+"""The loop's consent seam: the gate it asks.
 
 The loop knows nothing about sockets or policies. It asks a `ConsentGate` for
 the session's pending consent and hands it the human's decision; the gate (the
 sidecar executor in production) owns the call, its TTL and the wire request.
 That keeps the halt testable with a fake gate.
 
-`CONSENT_OPTIONS` is the answer vocabulary the loop offers the UI. Every option
-must parse back through `parse_consent_reply`, so the wire labels and the loop's
-parser cannot drift apart.
+The answer vocabulary (`CONSENT_OPTIONS`) lives in `cortex.shared.access`, next
+to `parse_consent_reply`: the labels the UI offers and the parser the loop uses
+must agree, so they are one module.
 """
 
 from __future__ import annotations
@@ -18,13 +18,6 @@ from uuid import UUID
 from cortex.shared.access import ConsentDecision
 from cortex.tools import PendingConsent
 from cortex.tools.interfaces import ToolResult
-
-#: The three answers the loop offers for a consent request, in UI order.
-CONSENT_OPTIONS: tuple[str, ...] = (
-    "approve",
-    "approve for this session",
-    "deny",
-)
 
 
 class ConsentGate(Protocol):

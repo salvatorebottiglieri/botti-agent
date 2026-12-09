@@ -35,7 +35,12 @@ from cortex.rules.models import Rule
 from cortex.sessions.interfaces import SessionRepository
 from cortex.sessions.models import Message, MessageRole, Session, SessionState
 from cortex.shared.bundle import MemoryContext
-from cortex.shared.loop_events import AskUserEvent, LoopEvent, TextDeltaEvent
+from cortex.shared.loop_events import (
+    AskUserEvent,
+    ConsentRequestedEvent,
+    LoopEvent,
+    TextDeltaEvent,
+)
 from cortex.tools import ConstraintGuard, DefaultToolExecutor, InMemoryToolRegistry
 
 if TYPE_CHECKING:
@@ -386,15 +391,16 @@ async def _drive_turn(
     """Run one scripted user turn, recording the transcript.
 
     Returns the final response text, accumulated from TextDeltaEvent deltas
-    in order — consumers must never assume chunk size. A clarifying
-    ``AskUserEvent`` (no text deltas) contributes its question as the response.
+    in order — consumers must never assume chunk size. A halting turn — a
+    clarifying ``AskUserEvent`` or a ``ConsentRequestedEvent`` — carries no
+    text deltas, so its question is the response.
     """
     final_text = ""
     async for event in loop.stream_chat(session_id, turn):
         events.append(event)
         if isinstance(event, TextDeltaEvent):
             final_text += event.delta
-        elif isinstance(event, AskUserEvent):
+        elif isinstance(event, (AskUserEvent, ConsentRequestedEvent)):
             final_text += event.question
     return final_text
 

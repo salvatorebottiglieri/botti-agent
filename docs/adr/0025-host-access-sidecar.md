@@ -204,3 +204,27 @@ running with the user's identity, on the host, outside the container's reach.
   (per-call OS sandboxing), not a bigger policy file.
 - **The policy has no CLI or UI in v1.** Hand-edited YAML, versioned additively,
   validated per request; a typo is a `PolicyError`, not a wider grant.
+
+## Amendments
+
+Append-only: the records below stand as accepted. This section names the
+statements this work extends, instead of editing them in place.
+
+- **ADR-0022 §1** — "Nine groups, `shared` at the bottom" is now **ten**
+  groups: `hostaccess` is a group of its own at 6 (above the `tools` it drives,
+  below `services`), because the host process is a separate deployable and no
+  container module may import it. The order is carried by
+  `docs/specs/architecture.md` § The enforced order and by the `layers`
+  contract in `pyproject.toml`.
+- **ADR-0023 §3** — "One `protected` contract per module, `memory`, `rules`,
+  `tools`, `goals` and `trace`" is now **six** modules: `hostaccess` joins
+  them, with `policy`, `service`, `audit`, `server` and `__main__` as its
+  protected submodules. The measurement in that record ("five per-module
+  `protected`", ten contracts kept) is extended accordingly: twelve contracts
+  kept today.
+- **ADR-0018 § Event vocabulary (current)** — the list `thinking`, `text`,
+  `tool_start`, `tool_done`, `ask_user`, `done`, `error` is extended by
+  `consent_requested` (#204), the halt that waits for a human's decision on a
+  host call. The `run_chat` drain accumulates its question as the turn's
+  message, exactly as it already did for `ask_user`; `trace` capture and
+  audit know the event too (#204, #205).

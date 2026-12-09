@@ -14,8 +14,9 @@
 ## What a trace is
 
 The persisted, opt-in record of one session's LoopEvent stream (`thinking`,
-`text`, `tool_start`, `tool_done`, `ask_user`, `done` + usage/latency, `error`),
-stored **pseudonymized** so it carries no real PII. Distinct from:
+`text`, `tool_start`, `tool_done`, `ask_user`, `consent_requested`, `done` +
+usage/latency, `error`), stored **pseudonymized** so it carries no real PII.
+Distinct from:
 
 - the **conversation** (`messages` table), which feeds the context builder and
   keeps real data;
@@ -81,8 +82,8 @@ supports retention.
 `trace/audit.py` is the read side (`audit_session`):
 
 1. reconstructs the typed `LoopEvent` sequence from stored payloads (seq order,
-   `event_type` dispatch over all seven event classes, including usage/latency
-   round-trip);
+   `event_type` dispatch over all eight event classes, including usage/latency
+   and consent-request round-trip);
 2. describes the session to the Trajectory Judge using its FIRST user turn
    (fetched via `SessionRepository` and pseudonymized through the same sidecar);
 3. re-pseudonymizes stored-raw `ErrorEvent.error` text, so no real PII reaches the

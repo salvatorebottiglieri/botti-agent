@@ -203,6 +203,15 @@ def _parse_consent(raw: Any) -> ConsentGrant | None:
     return ConsentGrant(scope=parsed_scope, call_id=call_id)
 
 
+#: The three answers the loop offers for a consent request, in UI order. Every
+#: option parses back through `parse_consent_reply` below, so the labels the UI
+#: shows and the loop's parser cannot drift apart.
+CONSENT_OPTIONS: tuple[str, ...] = (
+    "approve",
+    "approve for this session",
+    "deny",
+)
+
 _APPROVE = frozenset({"approve", "yes", "ok", "y", "allow"})
 _APPROVE_SESSION = frozenset(
     {"approve_session", "approve for this session", "allow for this session", "always", "allow always"}
