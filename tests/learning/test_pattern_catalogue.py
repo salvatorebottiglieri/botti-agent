@@ -102,7 +102,7 @@ def test_a_rule_outside_the_strict_grammar_is_refused(tmp_path: Path):
 
 
 def test_a_head_layout_without_room_for_a_fact_id_is_refused(tmp_path: Path):
-    """A rule that cannot cite a fact is not explainable, so it is not a detector."""
+    """A rule that cannot cite a fact is not explainable, so it is refused."""
     header = HEADER.replace("# output: merchant, amount", "# output: merchant, amount, first, second")
     clause = (
         "two_payments(Merchant, Amount, First, Second) <= "

@@ -82,7 +82,7 @@ validation path does not change behaviour. A second PyDatalog wrapper in
    the clause is the rest of the file. The clause is validated against the
    engine's grammar, its body predicates against the projectors, and its head
    layout against `output`. A malformed file raises `RuleCatalogueError` at
-   load: a detector that silently does not exist looks exactly like a pattern
+   load: a rule that silently never fires looks exactly like a pattern
    that was never there.
 3. **The head layout is `output names…, fact ids…`.** `output` names the head's
    leading arguments (the pattern's values); the rest are supporting fact ids.
@@ -153,9 +153,11 @@ validation path does not change behaviour. A second PyDatalog wrapper in
   arithmetic, no negation. A pattern that needs them needs a projector change,
   which is code review, tests and a spec update — visible, unlike a rule that
   quietly executes.
-- **The catalogue is bounded by the scan, and the scan by `get_recent`.** A rule
-  whose window is longer than the recent-fact horizon sees fewer facts than it
-  asked for. The limit (500) is a constant in `main.py`, not a promise.
+- **The catalogue is bounded by the scan, and the scan by its horizon.** The loop
+  reads the most recent 500 active facts *of each projected fact type*, so no
+  type can crowd another out and a rule whose window is longer than that horizon
+  still sees fewer facts than it asked for. Both numbers are constants in
+  `main.py`, not promises.
 - **A detector failure costs an hour.** The scan loop catches, logs and waits
   for the next interval, exactly like the evidence sweep and the feedback drain;
   a pattern is not urgent.

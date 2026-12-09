@@ -485,6 +485,8 @@ flowchart TB
     Rul --> LLM
     Learn --> Conf
     Learn --> Events
+    Learn --> Mem
+    Learn --> Val
     DB --> Conf
     LLM --> Conf
     LLM --> Tools
@@ -508,8 +510,10 @@ sessions → goals → trace → memory → rules → LLM factory → validation
 tool registry → `ToolExecutorService` → `ContextBuilder`/`Reasoner`/`LoopExecutor`/`AgentLoop`
 → `ExecutionModule` → `InteractionService` → optional `MinionService`. The
 `ContextProvider` receives the `ConceptDerivationService` (validated concept
-storage). Repositories and services are injected; the agentic core constructs
-nothing itself.
+storage). The pattern detector is built before the tool registry (`PatternDetector` over
+`builtin_catalogue()`, one `LogicEngine`, an emitter on the bus) and its hourly scan over the
+recent facts of each projected type is a background task cancelled on shutdown. Repositories and
+services are injected; the agentic core constructs nothing itself.
 
 ## Persistence
 

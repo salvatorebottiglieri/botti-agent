@@ -1,4 +1,4 @@
-"""Pattern rule catalogues: one `.dl` file is one declarative detector.
+"""Pattern rule catalogues: one `.dl` file is one pattern rule.
 
 The format — header keys, the accepted Datalog subset, and why the catalogue is
 data rather than code — is specified in `docs/specs/datalog-detectors.md`; the
@@ -22,12 +22,12 @@ RULES_DIRECTORY = Path(__file__).parent / "rules"
 
 
 class RuleCatalogueError(ValueError):
-    """A catalogue file that cannot be trusted as a detector."""
+    """A catalogue file that cannot be trusted as a pattern rule."""
 
 
 @dataclass(frozen=True)
 class PatternRule:
-    """One declarative detector.
+    """One pattern rule.
 
     ``clause`` is the rule text; ``output`` names its head's leading arguments,
     so the head's remaining arguments are the supporting fact ids. The whole
@@ -45,8 +45,8 @@ class PatternRule:
 def load_catalogue(directory: Path) -> tuple[PatternRule, ...]:
     """Load every ``.dl`` file in ``directory``, in file-name order.
 
-    A malformed file raises instead of being skipped: a detector that silently
-    does not exist looks exactly like a pattern that was never there.
+    A malformed file raises instead of being skipped: a rule that silently never
+    fires looks exactly like a pattern that was never there.
     """
     engine = LogicEngine()
     return tuple(_load_file(path, engine) for path in sorted(directory.glob("*.dl")))

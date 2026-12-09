@@ -98,7 +98,7 @@ project_facts(facts: Sequence[Fact]) -> list[str]
   exits: ok | ok with skipped facts (no merchant, non-numeric amount, no place)
   pure, no I/O; the fact id is always the atom's last argument
 
-evaluate_rule(facts: Sequence[str], rule: str) -> list[tuple[str, ...]]
+evaluate_rule(facts: list[str], rule: str) -> list[tuple[str, ...]]
   in:    ground atoms (as ground_atom produces) and one rule clause
   out:   the ground answers of the rule's head, sorted and duplicate-free
   exits: ok | ok empty | ValueError — a fact not ground, a rule outside the grammar, a head
@@ -220,11 +220,11 @@ sequenceDiagram
 _CLASSIFY: feature — new package, new functions, a new data format and event schema, new
 background control flow._
 
-The machine part of the design — call stack, file tree, signatures, data flow, one contract per
-call with its four exits, the premises and the owner-signed decisions — lives on the branch at
-`docs/design/datalog-detectors.md`. `python3 guards/check_design.py docs/design/datalog-detectors.md .`
-exits **0**: 11 signatures `compatible`, coherence clean, every dispatchable exit placed, no
-external frontier.
+The design file is `docs/design/datalog-detectors.md`: it carries the machine part (signatures,
+data flow, one contract per call with its four exits), the premises and the four load-bearing
+choices as owner-signed `## Decision` sections. The same section was posted on issue #122.
+`python3 guards/check_design.py docs/design/datalog-detectors.md .` exits **0** (11 signatures
+`compatible`, coherence clean, every dispatchable exit placed, no external frontier).
 
 ### Call-stack tree
 
@@ -298,106 +298,10 @@ class LogicEngine:
 async def _pattern_scan_loop(detector: Any, fact_repository: Any) -> None
 ```
 
-### Contracts and their exits
-
-| Contract | Four exits |
-|---|---|
-| `load_catalogue` → `validate_rule` | returns the rules · no `.dl` file → empty tuple (the root wires a detector with no rule) · `RuleCatalogueError` prefixed per file, startup fails · no effect |
-| `validate_rule` → `rule_shape` | returns `RuleShape` · cannot be absent (parses or raises) · `RuleCatalogueError` wraps the engine's `ValueError` · no effect |
-| `validate_rule` → `evaluate_rule` | empty answers over no facts (a load check) · cannot be absent · `RuleCatalogueError` · asserts and clears the global PyDatalog session |
-| `PatternDetector.__init__` → `validate_rule` | returns `None` per rule · cannot be absent (no rule skipped) · `RuleCatalogueError` fails startup · no effect |
-| `scan_and_emit` → `scan` | returns matches · empty list = nothing matched · cannot raise (rules validated at construction) · pure |
-| `scan` → `project_facts` | returns atoms · a fact without merchant/amount/place is skipped · cannot raise (sanitised formatting) · pure |
-| `scan` → `evaluate_rule` | returns ground answers · empty list = no match · cannot raise (validated rule) · clears the session |
-| `scan_and_emit` → `EventEmitter.emit` | returns `None` · no bus → still returns the match · publish failure swallowed and logged · publishes `pattern.detected` |
-| `_pattern_scan_loop` → `FactRepository.get_by_type` | returns facts · empty list · database exception caught by the loop's `except`, one interval lost · one SELECT per type |
-| `_pattern_scan_loop` → `scan_and_emit` | returns matches (discarded: events are the output) · empty list = nothing new · any exception caught, one interval lost · publishes |
-
-### Premises
-
-- PyDatalog is process-global and not re-entrant → **confirmed**
-  (`src/cortex/validation/logic_engine.py:36`, one lock, session cleared per call).
-- `FactRepository` exposes a per-type, limited, active-only read → **confirmed**
-  (`src/cortex/memory/interfaces.py:135`).
-- A bounded scan is cheap enough to run hourly → **confirmed** (measured 2026-12-09: 500 synthetic
-  facts, 54 matches, 194 ms).
-- Publishing cannot fail the scan: the bus tolerates no subscriber, the emitter swallows errors →
-  **confirmed** (`src/cortex/events/emitter.py:47`).
-
-## Decision — The detectors live in `learning/patterns`, not in `cortex.rules`
-
-- **Choice**: `src/cortex/learning/patterns/` with the rule files under `patterns/rules/`; no new
-  top-level module, no new `protected` contract. `cortex.rules` stays the learned-rule system
-  (ADR-0020).
-- **Alternatives rejected**: `cortex.rules` — two concepts under one module name, and the
-  learned-rule module is scored, staged, user-approved state, not a query; a new `cortex.patterns`
-  module — a layer entry, a `protected` contract and a module-map row for a subsystem whose only
-  producer and consumer are in `learning`; `learning/rules/` (the issue's illustrative path) — a
-  second thing called "rules" in the tree.
-- **Consequences**: `learning` gains two downward edges (`⇒ validation`, `⇒ memory`, both legal
-  and acyclic in ADR-0022's group 6), publishes five names through its door, and remains outside
-  ADR-0023's five protected modules (a `learning` contract is its own ticket).
-- **Owner sign-off**: 2026-12-09 — "Name collision, decide and document: `src/cortex/rules` is the
-  learned-rule system (ADR-0020, LLM-derived rules) — this issue's detectors are a different
-  concern (symbolic pattern detectors deriving patterns from facts). Put them where the module
-  boundaries allow (ADR-0022/0023, the import-linter contracts in pyproject.toml) and record the
-  decision in the commit message / a short note; do not duplicate or fork the LogicEngine."
-
-## Decision — A rule is a `.dl` file in the strict grammar, evaluated by the existing engine
-
-- **Choice**: one rule per `.dl` file — a `# key: value` header (`name`, `description`,
-  `window_days`, `output`) and one Datalog clause in the subset `LogicEngine` already parses; the
-  engine gains `evaluate_rule`/`rule_shape`/`ground_atom` rather than a second wrapper.
-- **Alternatives rejected**: full Prolog handed to `pyParser` (aggregations and comparisons, as
-  the research note sketches) — a data file becomes executable Python, the failure ADR-0007's
-  strict parser exists to prevent; a forked PyDatalog engine in `learning` — two parsers, two
-  sanitisation rules; rules in code — the issue requires adding a rule to need no loop change.
-- **Consequences**: a rule cannot compare, negate or aggregate; the missing power is one projector
-  row (Python) per fact type, which is reviewable code. Adding a rule over a projected predicate
-  is one file; a rule over a new fact type needs a projector.
-- **Owner sign-off**: 2026-12-09 — "Scope to the issue's acceptance criteria: one real detector
-  proving the shape, rules as data (adding a rule needs no change to the detector loop),
-  explainable `pattern.detected` payloads with supporting fact ids, no detection outside the rule
-  window. No new dependency (pydatalog is already there). No drive-by refactors."
-
-## Decision — The `pattern.detected` payload is the feature's wire contract
-
-- **Choice**: `rule`, `description`, `values` (output names; an amount is `amount_band`),
-  `confidence` (min of the cited facts), `window_days`, `fact_ids`, `facts` (id, type, natural
-  language, confidence), `derivation` (the clause), `detected_at`; published with
-  `source_module="learning"`, `session_id=None`, `salience=confidence`.
-- **Alternatives rejected**: only a score (the reservoir's readout already does that, and the
-  issue exists because it is unexplainable); only the fact ids (a consumer would rebuild the
-  values, a second matching implementation); a `Fact` or `Concept` per pattern instead of an event
-  — the scan would then read its own output, and no consumer writes patterns to memory.
-- **Consequences**: adding, renaming or removing a field is a wire change; the event is published
-  after the scan, best effort, no transaction, no outbox; a consumer that needs the pattern in
-  memory would have to subscribe.
-- **Owner sign-off**: 2026-12-09 — "explainable `pattern.detected` payloads with supporting fact
-  ids, no detection outside the rule window".
-
-## Decision — The scan is periodic and bounded per projected fact type
-
-- **Choice**: an hourly background task (`PATTERN_SCAN_INTERVAL_SECONDS = 3600`, the evidence
-  sweep's cadence) reads the most recent `PATTERN_SCAN_FACT_LIMIT = 500` active facts **of each
-  projected type**, then each rule narrows to its own window.
-- **Alternatives rejected**: evaluate the whole catalogue on every fact write — the fact store
-  writes on every sensory event, and a full evaluation per write is the cost the research note
-  warns about; one `get_recent` across all types — a high-volume type (activity, conversation
-  facts) would evict the payments, so `recurring_payment` could never fire in production; an
-  on-demand scan only when someone asks — `pattern.detected` would then be a request's side
-  effect, and nothing asks yet.
-- **Consequences**: a pattern is news up to an hour late; a fact older than the horizon (500 of
-  its type) is invisible even inside its rule's window; a failure costs one interval and is not
-  retried sooner; the announced set is in memory, so a restart re-announces.
-- **Owner sign-off**: 2026-12-09 — "Wire it into the production composition root
-  (src/cortex/main.py) or the module's published interface so it is reachable, not a library
-  nobody calls."
-
-## External fixtures
-
-None: the tests build `Fact` objects in code and call the PyDatalog library directly; no fixture
-stands in for a system the repo does not own.
+The four load-bearing choices (module placement, `.dl` format, `pattern.detected` payload,
+periodic bounded scan) are recorded with their rejected alternatives, consequences and the
+owner's dated, verbatim sign-off in `docs/design/datalog-detectors.md` — `## Decision`
+sections; the ADR (`docs/adr/0025-datalog-pattern-detectors.md`) keeps the reasoning.
 
 ---
 

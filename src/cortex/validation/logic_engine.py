@@ -68,7 +68,6 @@ class _Atom:
 class RuleShape:
     """What a rule catalogue needs to know about a clause before it runs it."""
 
-    predicate: str
     arity: int
     body_predicates: tuple[str, ...]
 
@@ -346,25 +345,20 @@ class LogicEngine:
             finally:
                 pyDatalog.clear()
 
-        if answer is None:
-            return []
-        answers = getattr(answer, "answers", None)
-        if not answers:
-            return []
+        answers = getattr(answer, "answers", None) or ()
         return sorted({tuple(str(term) for term in values) for values in answers})
 
     def rule_shape(self, rule: str) -> RuleShape:
-        """Return the head predicate, the head arity and the body's predicates.
+        """Return the head arity and the body's predicates.
 
-        A catalogue needs all three before it runs a rule: the arity to check
-        that its ``output`` names the head's leading arguments and the rest are
-        fact ids, and the body predicates to check that some projector emits
-        them. Raises ``ValueError`` for a rule outside the accepted grammar.
+        A catalogue needs both before it runs a rule: the arity to check that its
+        ``output`` names the head's leading arguments and the rest are fact ids,
+        and the body predicates to check that some projector emits them. Raises
+        ``ValueError`` for a rule outside the accepted grammar.
         """
         with _ENGINE_LOCK:
             clause = self._parse_detector_rule(rule)
         return RuleShape(
-            predicate=clause.head.predicate,
             arity=len(clause.head.arguments),
             body_predicates=tuple(sorted({atom.predicate for atom in clause.body})),
         )

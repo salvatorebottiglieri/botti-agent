@@ -8,13 +8,11 @@ code, and it reaches `projection.py`, not this loop.
 
 from __future__ import annotations
 
-import json
 import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import UUID
 
 from cortex.events.emitter import EventEmitter
 from cortex.events.types import EventTypes
@@ -49,18 +47,13 @@ class PatternMatch:
     derivation: str
     detected_at: datetime
 
-    @property
-    def fact_ids(self) -> tuple[UUID, ...]:
-        """The ids of the supporting facts, in derivation order."""
-        return tuple(fact.id for fact in self.facts)
-
-    def signature(self) -> str:
+    def signature(self) -> tuple[str, tuple[tuple[str, str], ...]]:
         """What makes this pattern "the same pattern" across scans.
 
         The facts are not in it: the next payment of a known subscription is not
         a new pattern, so the signature is the rule and the values it bound.
         """
-        return json.dumps({"rule": self.rule, "values": self.values}, sort_keys=True)
+        return self.rule, tuple(sorted(self.values.items()))
 
     def to_payload(self) -> dict[str, Any]:
         """The explainable `pattern.detected` payload: rule, values, facts, derivation."""
@@ -105,7 +98,7 @@ class PatternDetector:
         self._engine = engine
         self._emitter = emitter
         self._clock = clock
-        self._announced: set[str] = set()
+        self._announced: set[tuple[str, tuple[tuple[str, str], ...]]] = set()
         for rule in self._rules:
             # The catalogue validates its own files; a hand-built rule gets the
             # same check here, so a detector cannot be constructed around a rule
@@ -172,7 +165,7 @@ class PatternDetector:
         scan produced without listening on the bus.
         """
         previous = self._announced
-        alive: set[str] = set()
+        alive: set[tuple[str, tuple[tuple[str, str], ...]]] = set()
         fresh: list[PatternMatch] = []
         for match in self.scan(facts):
             signature = match.signature()

@@ -5,7 +5,7 @@ and the engine is the same PyDatalog session the concept validator uses. See
 `docs/specs/datalog-detectors.md` and ADR-0025.
 
 Not to be confused with ``cortex.rules``: those are the *learned* rules (ADR-0020),
-prescriptions scored by their uses. These are declarative detectors over facts.
+prescriptions scored by their uses. These are declarative rules over facts.
 """
 
 from cortex.learning.patterns.catalogue import (

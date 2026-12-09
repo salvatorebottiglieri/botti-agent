@@ -29,6 +29,9 @@ from cortex.validation import ground_atom
 #: Quantisation of an amount used as a matching band.
 AMOUNT_PRECISION = 1
 
+#: The placeholders the sensory extractor writes when it has no real value.
+_MISSING_VALUES = frozenset({"unknown", "current"})
+
 def project_facts(facts: Sequence[Fact]) -> list[str]:
     """Return the ground Datalog atoms for ``facts``, one atom per projectable fact."""
     return [
@@ -63,7 +66,7 @@ def _grouped_atoms(
 
 def _payment_key(fact: Fact) -> tuple[str, ...] | None:
     """``(merchant, amount_band)``; a payment without either is not projectable."""
-    merchant = _payload_text(fact, "merchant_name", "merchant") or _symbolic_suffix(fact)
+    merchant = _known(_payload_text(fact, "merchant_name", "merchant") or _symbolic_suffix(fact))
     band = amount_band(fact.payload.get("amount"))
     if not merchant or band is None:
         return None
@@ -72,7 +75,7 @@ def _payment_key(fact: Fact) -> tuple[str, ...] | None:
 
 def _location_key(fact: Fact) -> tuple[str, ...] | None:
     """``(place,)``; a location fact without a place is not projectable."""
-    place = _payload_text(fact, "place") or _symbolic_suffix(fact)
+    place = _known(_payload_text(fact, "place") or _symbolic_suffix(fact))
     return (place,) if place else None
 
 
@@ -103,6 +106,11 @@ def amount_band(amount: object) -> str | None:
     if not math.isfinite(value):
         return None
     return f"{round(value, AMOUNT_PRECISION):.{AMOUNT_PRECISION}f}"
+
+
+def _known(value: str) -> str:
+    """Return ``value``, or "" when it is the extractor's placeholder for "no value"."""
+    return "" if value.strip().lower() in _MISSING_VALUES else value.strip()
 
 
 def _payload_text(fact: Fact, *keys: str) -> str:

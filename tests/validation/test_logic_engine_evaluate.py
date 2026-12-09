@@ -76,17 +76,13 @@ def test_a_head_variable_the_body_cannot_bind_is_refused():
         engine.evaluate_rule([], "target(X, Unbound) <= source(X, 'a')")
 
 
-def test_the_rule_shape_is_the_head_and_the_body_predicates():
+def test_the_rule_shape_is_the_head_arity_and_the_body_predicates():
     """The catalogue checks its output names and its projectors against this."""
     engine = LogicEngine()
 
     shape = engine.rule_shape(PAYMENT_RULE)
 
-    assert (shape.predicate, shape.arity, shape.body_predicates) == (
-        "recurring_payment",
-        5,
-        ("payment",),
-    )
+    assert (shape.arity, shape.body_predicates) == (5, ("payment",))
     with pytest.raises(ValueError):
         engine.rule_shape("not a rule")
 

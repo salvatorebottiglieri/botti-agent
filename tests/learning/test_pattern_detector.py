@@ -17,6 +17,7 @@ from uuid import uuid4
 import pytest
 
 from cortex.events.bus import EventBus
+from cortex.events.emitter import EventEmitter
 from cortex.events.types import EventTypes
 from cortex.learning.patterns import (
     PatternDetector,
@@ -69,15 +70,9 @@ def make_detector(
     return PatternDetector(
         rules if rules is not None else builtin_catalogue(),
         LogicEngine(),
-        emitter=_emitter(bus) if bus is not None else None,
+        emitter=EventEmitter(bus, "learning") if bus is not None else None,
         clock=lambda: NOW,
     )
-
-
-def _emitter(bus: EventBus):
-    from cortex.events.emitter import EventEmitter
-
-    return EventEmitter(bus, "learning")
 
 
 def subscriptions() -> list[Fact]:
@@ -99,7 +94,7 @@ def test_a_recurring_payment_is_detected_and_cites_its_facts():
     match = matches[0]
     assert match.rule == "recurring_payment"
     assert match.values == {"merchant": "netflix", "amount_band": "13.0"}
-    assert match.fact_ids == tuple(fact.id for fact in facts)
+    assert [fact.id for fact in match.facts] == [fact.id for fact in facts]
     assert match.window_days == 90
 
 
@@ -141,6 +136,35 @@ def test_different_merchants_or_amounts_do_not_add_up():
 
     assert detector.scan(other_merchant) == []
     assert detector.scan(other_amount) == []
+
+
+def test_a_placeholder_merchant_or_place_is_not_a_value():
+    """`payment.unknown` and `location.current` are the extractor saying "no value"."""
+    unknown_payments = [
+        Fact(
+            type=FactType.PAYMENT,
+            symbolic_repr="payment.unknown",
+            natural_lang_repr="Paid at unknown",
+            payload={"amount": 12.99},
+            created_at=NOW,
+        )
+        for _ in range(3)
+    ]
+    current_places = [
+        Fact(
+            type=FactType.LOCATION,
+            symbolic_repr="location.current",
+            natural_lang_repr="At current location",
+            payload={},
+            created_at=NOW,
+        )
+        for _ in range(3)
+    ]
+
+    detector = make_detector()
+
+    assert detector.scan(unknown_payments) == []
+    assert detector.scan(current_places) == []
 
 
 def test_a_retracted_fact_is_not_evidence():
@@ -270,23 +294,19 @@ async def test_a_pattern_that_disappears_and_returns_is_news_again():
 
 
 def test_a_new_rule_file_is_a_new_pattern_with_no_loop_change(tmp_path: Path):
-    """The whole point: adding a `.dl` over the projected facts adds a detector."""
+    """The whole point: adding a `.dl` over the projected facts adds a pattern."""
     for path in (Path(__file__).parents[2] / "src/cortex/learning/patterns/rules").glob("*.dl"):
         (tmp_path / path.name).write_text(path.read_text())
-    (tmp_path / "two_payments.dl").write_text(
-        "# name: two_payments\n"
-        "# description: The same merchant charges twice in the window.\n"
+    (tmp_path / "single_payment.dl").write_text(
+        "# name: single_payment\n"
+        "# description: One charge of the window.\n"
         "# window_days: 45\n"
-        "# output: merchant, amount_band\n"
-        "two_payments(Merchant, Amount, First, Second) <= "
-        "payment(Merchant, Amount, 1, First) & payment(Merchant, Amount, 2, Second)\n"
+        "# output: merchant\n"
+        "single_payment(Merchant, Id) <= payment(Merchant, Amount, 1, Id)\n"
     )
-    facts = [
-        payment_fact("netflix", 12.99, days_ago=30),
-        payment_fact("netflix", 12.99, days_ago=3),
-    ]
+    facts = [payment_fact("netflix", 12.99, days_ago=3)]
 
     matches = make_detector(load_catalogue(tmp_path)).scan(facts)
 
-    assert [match.rule for match in matches] == ["two_payments"]
-    assert matches[0].fact_ids == tuple(fact.id for fact in facts)
+    assert [match.rule for match in matches] == ["single_payment"]
+    assert [fact.id for fact in matches[0].facts] == [fact.id for fact in facts]
