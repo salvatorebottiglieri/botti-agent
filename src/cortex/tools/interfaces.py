@@ -1,13 +1,11 @@
 """Tool registry interfaces and models."""
 
-from __future__ import annotations
-
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import Enum
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 
 class ToolErrorSeverity(Enum):
@@ -37,6 +35,13 @@ class ToolPrecondition:
     condition: str
     params: dict[str, str] = field(default_factory=dict)
     description: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class ConstraintContext:
+    """The context a precondition may inspect, independent of the loop's model."""
+
+    session_id: UUID | None = None
 
 
 @dataclass

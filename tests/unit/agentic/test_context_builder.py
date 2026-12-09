@@ -1,6 +1,5 @@
 """Tests for ContextBuilder."""
 
-from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
@@ -16,30 +15,8 @@ from cortex.tools import (
     InMemoryToolRegistry,
     ToolPrecondition,
 )
-from cortex.tools.interfaces import Tool, ToolDefinition, ToolResult
-
-
-class _GuardedTool(Tool):
-    """A tool whose only job is to carry a declarative precondition."""
-
-    def __init__(self, name: str, preconditions: list[ToolPrecondition]) -> None:
-        self._name = name
-        self._preconditions = preconditions
-
-    @property
-    def name(self) -> str:
-        return self._name
-
-    @property
-    def description(self) -> str:
-        return f"{self._name} tool"
-
-    @property
-    def preconditions(self) -> list[ToolPrecondition]:
-        return self._preconditions
-
-    async def execute(self, arguments: dict[str, Any]) -> ToolResult:
-        return ToolResult(tool_call_id="", tool_name=self.name, success=True)
+from cortex.tools.interfaces import ToolDefinition
+from tests.guarded_tool import GuardedTool
 
 
 class TestContextBuilder:
@@ -134,40 +111,6 @@ class TestContextBuilder:
         assert len(context.tools) == 1
 
     @pytest.mark.asyncio
-    async def test_build_filters_tools_whose_precondition_is_false(
-        self,
-        mock_session_repository,
-        mock_context_provider,
-        monkeypatch,
-        tmp_path,
-    ):
-        """The LLM never sees a tool the guard has proved unusable."""
-        monkeypatch.setattr(
-            constraints, "_POSIX_SHELL", str(tmp_path / "missing-sh")
-        )
-        registry = InMemoryToolRegistry()
-        registry.register(
-            _GuardedTool(
-                "shell",
-                [ToolPrecondition("shell.available", description="Needs a shell")],
-            )
-        )
-        builder = ContextBuilder(
-            session_repository=mock_session_repository,
-            context_provider=mock_context_provider,
-            tool_registry=registry,
-            constraint_guard=ConstraintGuard(registry),
-        )
-
-        context = await builder.build(
-            session_id=uuid4(),
-            user_message="Run the tests",
-            mode=Mode.CHAT,
-        )
-
-        assert context.tools == []
-
-    @pytest.mark.asyncio
     async def test_a_filtered_tool_reappears_on_the_next_build(
         self,
         mock_session_repository,
@@ -182,7 +125,7 @@ class TestContextBuilder:
         monkeypatch.setattr(constraints, "_POSIX_SHELL", str(tmp_path / "missing-sh"))
         registry = InMemoryToolRegistry()
         registry.register(
-            _GuardedTool(
+            GuardedTool(
                 "shell",
                 [ToolPrecondition("shell.available", description="Needs a shell")],
             )

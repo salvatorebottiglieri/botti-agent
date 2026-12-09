@@ -1,13 +1,13 @@
 """The constraint guard removes only tools a checker proves unusable (#123).
 
 Seam: `ConstraintGuard.filter_tools()` over the tool schemas the registry
-publishes. The tests use the public `cortex.tools` door and real registries;
-the only fake is a tool whose precondition the test can make true or false.
+publishes. Tests use the public `cortex.tools` door plus the protected module
+to substitute the shell path and one checker; the tool fake is shared from
+`tests.guarded_tool`.
 """
 
 from __future__ import annotations
 
-from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -22,34 +22,8 @@ from cortex.tools import (
     ToolPrecondition,
     register_meta_tools,
 )
-from cortex.tools.interfaces import Tool, ToolDefinition, ToolResult
-
-
-class _GuardedTool(Tool):
-    """A tool with declarative preconditions and no behaviour of its own."""
-
-    def __init__(
-        self,
-        name: str,
-        preconditions: list[ToolPrecondition] | None = None,
-    ) -> None:
-        self._name = name
-        self._preconditions = preconditions or []
-
-    @property
-    def name(self) -> str:
-        return self._name
-
-    @property
-    def description(self) -> str:
-        return f"{self._name} tool"
-
-    @property
-    def preconditions(self) -> list[ToolPrecondition]:
-        return self._preconditions
-
-    async def execute(self, arguments: dict[str, Any]) -> ToolResult:
-        return ToolResult(tool_call_id="", tool_name=self.name, success=True)
+from cortex.tools.interfaces import Tool, ToolDefinition
+from tests.guarded_tool import GuardedTool
 
 
 def _registry(*tools: Tool) -> InMemoryToolRegistry:
@@ -86,7 +60,7 @@ def shell_present(monkeypatch, tmp_path):
 
 def test_a_false_precondition_removes_the_tool(shell_missing):
     registry = _registry(
-        _GuardedTool(
+        GuardedTool(
             "shell",
             [ToolPrecondition("shell.available", description="Needs a shell")],
         )
@@ -98,7 +72,7 @@ def test_a_false_precondition_removes_the_tool(shell_missing):
 
 def test_a_true_precondition_keeps_the_tool(shell_present):
     registry = _registry(
-        _GuardedTool(
+        GuardedTool(
             "shell",
             [ToolPrecondition("shell.available", description="Needs a shell")],
         )
@@ -109,7 +83,7 @@ def test_a_true_precondition_keeps_the_tool(shell_present):
 
 
 def test_a_tool_without_preconditions_is_never_filtered():
-    registry = _registry(_GuardedTool("grep"))
+    registry = _registry(GuardedTool("grep"))
     guard = ConstraintGuard(registry)
 
     assert _names(guard.filter_tools(registry.get_schemas(), _context())) == ["grep"]
@@ -118,7 +92,7 @@ def test_a_tool_without_preconditions_is_never_filtered():
 def test_an_unknown_condition_keeps_the_tool():
     """A missing checker is a gap, not a rejection: fail open."""
     registry = _registry(
-        _GuardedTool(
+        GuardedTool(
             "future_tool",
             [ToolPrecondition("future.condition", description="Not implemented yet")],
         )
@@ -144,7 +118,7 @@ def test_a_schema_missing_from_the_registry_is_kept():
 
 def test_session_present_keeps_the_tool_and_a_missing_session_removes_it():
     registry = _registry(
-        _GuardedTool(
+        GuardedTool(
             "ask_user",
             [ToolPrecondition("session.present", description="Needs a session")],
         )
@@ -158,7 +132,7 @@ def test_session_present_keeps_the_tool_and_a_missing_session_removes_it():
 
 def test_any_false_precondition_removes_a_tool_with_several(shell_missing):
     registry = _registry(
-        _GuardedTool(
+        GuardedTool(
             "shell",
             [
                 ToolPrecondition("session.present", description="Needs a session"),
@@ -173,12 +147,12 @@ def test_any_false_precondition_removes_a_tool_with_several(shell_missing):
 
 def test_the_filter_is_deterministic_and_preserves_order(shell_missing):
     registry = _registry(
-        _GuardedTool("alpha"),
-        _GuardedTool(
+        GuardedTool("alpha"),
+        GuardedTool(
             "beta",
             [ToolPrecondition("shell.available", description="Needs a shell")],
         ),
-        _GuardedTool("gamma"),
+        GuardedTool("gamma"),
     )
     guard = ConstraintGuard(registry)
     definitions = registry.get_schemas()
@@ -201,7 +175,7 @@ def test_the_real_meta_tools_are_not_over_filtered(shell_present):
 
 def test_filesystem_accessible_keeps_an_existing_directory(tmp_path):
     registry = _registry(
-        _GuardedTool(
+        GuardedTool(
             "reader",
             [
                 ToolPrecondition(
@@ -221,7 +195,7 @@ def test_filesystem_accessible_removes_a_file_or_a_missing_path(tmp_path):
     target = tmp_path / "notes.txt"
     target.write_text("content", encoding="utf-8")
     registry = _registry(
-        _GuardedTool(
+        GuardedTool(
             "file",
             [
                 ToolPrecondition(
@@ -231,7 +205,7 @@ def test_filesystem_accessible_removes_a_file_or_a_missing_path(tmp_path):
                 )
             ],
         ),
-        _GuardedTool(
+        GuardedTool(
             "missing",
             [
                 ToolPrecondition(
@@ -249,7 +223,7 @@ def test_filesystem_accessible_removes_a_file_or_a_missing_path(tmp_path):
 
 def test_a_raising_checker_keeps_the_tool():
     registry = _registry(
-        _GuardedTool(
+        GuardedTool(
             "fragile",
             [ToolPrecondition("test.explodes", description="Raises")],
         )
@@ -265,7 +239,7 @@ def test_a_raising_checker_keeps_the_tool():
 
 
 def test_a_raising_precondition_property_keeps_the_tool():
-    class _BrokenTool(_GuardedTool):
+    class _BrokenTool(GuardedTool):
         @property
         def preconditions(self):
             raise RuntimeError("property bug")
@@ -285,7 +259,7 @@ def test_real_tools_declare_their_environment_preconditions():
 
 
 def test_a_raising_registry_keeps_the_tool(monkeypatch):
-    registry = _registry(_GuardedTool("unreachable"))
+    registry = _registry(GuardedTool("unreachable"))
     guard = ConstraintGuard(registry)
 
     def fail(_name):
@@ -296,3 +270,27 @@ def test_a_raising_registry_keeps_the_tool(monkeypatch):
     assert _names(guard.filter_tools(registry.get_schemas(), _context())) == [
         "unreachable"
     ]
+
+
+def test_filesystem_accessible_without_a_path_keeps_the_tool():
+    registry = _registry(
+        GuardedTool(
+            "reader",
+            [
+                ToolPrecondition(
+                    "filesystem.accessible",
+                    description="A missing parameter is not evidence",
+                )
+            ],
+        )
+    )
+    guard = ConstraintGuard(registry)
+
+    assert _names(guard.filter_tools(registry.get_schemas(), _context())) == ["reader"]
+
+
+def test_malformed_preconditions_keep_the_tool():
+    registry = _registry(GuardedTool("broken", [object()]))
+    guard = ConstraintGuard(registry)
+
+    assert _names(guard.filter_tools(registry.get_schemas(), _context())) == ["broken"]

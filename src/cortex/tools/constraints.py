@@ -3,8 +3,8 @@
 A tool declares preconditions it needs; :class:`ConstraintGuard` removes its
 schema from the list the reasoner advertises only when a checker *proves* one
 precondition false. The filter is synchronous, deterministic and runs on every
-`ContextBuilder.build()`, so a temporarily unavailable tool reappears on the
-next iteration. See ADR-0024.
+`ContextBuilder.build()` and `build_quick()`, so a temporarily unavailable tool
+reappears on the next iteration. See ADR-0024.
 """
 
 from __future__ import annotations
@@ -12,23 +12,19 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Callable
-from dataclasses import dataclass
-from uuid import UUID
 
-from cortex.tools.interfaces import ToolDefinition, ToolPrecondition, ToolRegistry
+from cortex.tools.interfaces import (
+    ConstraintContext,
+    ToolDefinition,
+    ToolPrecondition,
+    ToolRegistry,
+)
 
 logger = logging.getLogger(__name__)
 
 #: The interpreter ``asyncio.create_subprocess_shell`` uses when no executable
 #: is given on POSIX (Windows uses ``COMSPEC`` instead).
 _POSIX_SHELL = "/bin/sh"
-
-
-@dataclass(frozen=True, slots=True)
-class ConstraintContext:
-    """The context a precondition may inspect, independent of the loop's model."""
-
-    session_id: UUID | None = None
 
 
 Checker = Callable[[ToolPrecondition, ConstraintContext], bool]
@@ -62,11 +58,7 @@ class ConstraintGuard:
             try:
                 tool = self._registry.get(definition.name)
             except Exception:
-                logger.warning(
-                    "Could not look up tool %r; keeping it",
-                    definition.name,
-                    exc_info=True,
-                )
+                self._keep(definition, "Could not look up tool")
                 passed.append(definition)
                 continue
             if tool is None:
@@ -76,15 +68,15 @@ class ConstraintGuard:
             try:
                 preconditions = tool.preconditions
             except Exception:
-                logger.warning(
-                    "Could not read preconditions of tool %r; keeping it",
-                    definition.name,
-                    exc_info=True,
-                )
+                self._keep(definition, "Could not read preconditions of")
                 passed.append(definition)
                 continue
 
-            failed = self._failed_precondition(preconditions, context)
+            try:
+                failed = self._failed_precondition(preconditions, context)
+            except Exception:
+                self._keep(definition, "Could not evaluate a precondition of")
+                failed = None
             if failed is None:
                 passed.append(definition)
             else:
@@ -94,6 +86,9 @@ class ConstraintGuard:
                     failed.description or failed.condition,
                 )
         return passed
+
+    def _keep(self, definition: ToolDefinition, reason: str) -> None:
+        logger.warning("%s %r; keeping it", reason, definition.name, exc_info=True)
 
     def _failed_precondition(
         self,
@@ -127,7 +122,10 @@ class ConstraintGuard:
         precondition: ToolPrecondition,
         _context: ConstraintContext,
     ) -> bool:
-        path = precondition.params.get("path", ".")
+        path = precondition.params.get("path")
+        if path is None:
+            logger.debug("Constraint %r has no path; keeping the tool", precondition.condition)
+            return True
         return os.path.isdir(path) and os.access(path, os.X_OK)
 
     def _shell_available(

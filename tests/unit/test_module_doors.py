@@ -61,7 +61,7 @@ PUBLISHED = [
     ("cortex.tools", "ASK_USER_TOOL_NAME", "cortex.tools.meta.ask_user", "ASK_USER_TOOL_NAME"),
     ("cortex.tools", "ASK_USER_CONTROL", "cortex.tools.meta.ask_user", "ASK_USER_CONTROL"),
     ("cortex.tools", "AskUserTool", "cortex.tools.meta.ask_user", "AskUserTool"),
-    ("cortex.tools", "ConstraintContext", "cortex.tools.constraints", "ConstraintContext"),
+    ("cortex.tools", "ConstraintContext", "cortex.tools.interfaces", "ConstraintContext"),
     ("cortex.tools", "ConstraintGuard", "cortex.tools.constraints", "ConstraintGuard"),
     ("cortex.tools", "ToolPrecondition", "cortex.tools.interfaces", "ToolPrecondition"),
     (

@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from cortex.memory.context_provider import ContextProvider
     from cortex.sessions.interfaces import SessionRepository
     from cortex.tools import ConstraintGuard, ToolRegistry
+    from cortex.tools.interfaces import ToolDefinition
 
 logger = logging.getLogger(__name__)
 
@@ -123,7 +124,7 @@ class ContextBuilder:
             goal=goal,
         )
 
-    def _get_tools(self) -> list[Any]:
+    def _get_tools(self) -> list[ToolDefinition]:
         """Get available tool schemas."""
         try:
             return self._tool_registry.get_schemas()
@@ -131,7 +132,7 @@ class ContextBuilder:
             logger.warning(f"Failed to get tool schemas: {e}")
             return []
 
-    def _satisfiable_tools(self, session_id: UUID) -> list[Any]:
+    def _satisfiable_tools(self, session_id: UUID) -> list[ToolDefinition]:
         """Get tool schemas whose preconditions hold for this session."""
         return self._constraint_guard.filter_tools(
             self._get_tools(),

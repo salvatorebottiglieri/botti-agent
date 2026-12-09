@@ -34,6 +34,8 @@ RECEIVE ─► CONTEXT ─► THINK ─► ACT ─► OBSERVE ─┐
    `ConstraintGuard` filters the assembled tool schemas by their declared
    preconditions (ADR-0024) before the Reasoner sees them; the guard re-runs
    every iteration, so a tool that becomes usable again reappears next turn.
+   It fails open: a tool is kept when the registry, its precondition property
+   or a checker cannot prove the condition false.
 2. **Think** — `Reasoner.reason()` (or `reason_stream()`) turns LLM output into a
    typed `Decision`: `RESPOND` or `EXECUTE_TOOLS`. Malformed output fails loudly.
 3. **Act** — `LoopExecutor.execute_single()` runs each tool call, emits
