@@ -182,6 +182,39 @@ attribution is decided after. Definitive Rules are silent — only the use
 attribution records them.
 _Avoid_: announcement, notice, trace
 
+## Patterns
+
+Term definitions for the symbolic pattern detectors. The format and invariants
+are in [`docs/specs/pattern-detectors.md`](docs/specs/pattern-detectors.md); the
+decision in ADR-0024. Distinct from the learned-rule system above: a Rule is a
+prescription scored by its uses, a Pattern rule is a query that fires over facts.
+
+**Pattern rule**:
+A declarative Datalog clause stored as a `.dl` file with a name, a window and
+the output names of its head, evaluated over the projection of the facts inside
+that window. It fires or it does not, and every firing cites the fact ids that
+support it. Adding one is adding a file, not a code path.
+_Avoid_: rule (bare — that is a learned Rule), detector, heuristic
+
+**Pattern detector**:
+The loop that evaluates a pattern catalogue over the facts, enforces each rule's
+window, turns an answer into a Pattern match with its provenance and publishes
+`pattern.detected` for patterns not already announced. One loop for every rule.
+_Avoid_: rule engine, analyzer, classifier
+
+**Fact projection**:
+The step that turns a `Fact` into ground Datalog atoms, carrying what the rule
+language cannot: the fact's occurrence order inside its group and its value band
+(an amount at 0.1 precision). One projector per fact type, and the fact id is
+always the atom's last argument.
+_Avoid_: atomizer, encoder, featurizer
+
+**Pattern match**:
+One ground answer of a pattern rule: the rule, the values it bound, the
+supporting facts in derivation order, and the confidence the detector derives
+from them (the weakest cited fact).
+_Avoid_: detection, hit, finding
+
 ## Evaluation
 
 Term definitions for the eval system. The suites, harness, grading, judge and

@@ -5,7 +5,8 @@
 > Subsystems with their own spec: [agentic-loop.md](agentic-loop.md),
 > [evidence-system.md](evidence-system.md), [minion-protocol.md](minion-protocol.md),
 > [eval-system.md](eval-system.md), [trace-system.md](trace-system.md),
-> [rule-system.md](rule-system.md), [safety-net.md](safety-net.md).
+> [rule-system.md](rule-system.md), [safety-net.md](safety-net.md),
+> [pattern-detectors.md](pattern-detectors.md).
 
 ## Sources of truth
 
@@ -69,7 +70,7 @@ flowchart TB
         Validation[validation<br/>LogicEngine / ConceptValidation / Derivation]
         Goals[goals]
         MinionsMod[minions gateway]
-        Learning[learning<br/>ESN reservoir]
+        Learning[learning<br/>ESN reservoir / pattern detectors]
         Rules[rules<br/>RuleService]
     end
 
@@ -130,6 +131,7 @@ flowchart TB
     MinionSvc --> Memory
     MinionSvc --> River
     Learning --> River
+    Learning --> Memory
     Laptop --> Protocol
 
     Memory --> Shared
@@ -279,11 +281,11 @@ at runtime would have to move down with it.
 |---|---|---|
 | Sessions | `src/cortex/sessions/` | `SessionRepository`; lifecycle free functions in `policy.py` (`create_session`, `resume_session`, `add_user_message`, `end_session`, `get_or_create_session`, ADR-0011) |
 | Memory | `src/cortex/memory/` | `FactStore` (CRUD + dedup; records each observation through `PostgresEvidenceStore`, which owns `facts.confidence`, ADR-0013), `EvidenceStore` (synchronous in-memory E1 contract), `ContextProvider` (the bundle seam, personality/ambient; the bundle types it returns live in `shared`), `FactExtractor` (ingestion); split from `MemoryService` per ADR-0003 |
-| Validation | `src/cortex/validation/` | LogicEngine (strict Datalog parser + PyDatalog), ConceptValidationService (ADR-0007) and ConceptDerivationService (LLM revision loop, `concept.validated`/`concept.rejected` events, #28/#29); `ContextProvider.store_concept` stores only validated concepts |
+| Validation | `src/cortex/validation/` | LogicEngine (strict Datalog parser + PyDatalog, and the general `evaluate_rule` seam the pattern detectors use), ConceptValidationService (ADR-0007) and ConceptDerivationService (LLM revision loop, `concept.validated`/`concept.rejected` events, #28/#29); `ContextProvider.store_concept` stores only validated concepts |
 | Goals | `src/cortex/goals/` | `Goal`, `GoalStep`, `GoalStatus` (`models.py`), `GoalRepository`, persistent/resumable goals (ADR-0004) |
 | Minions | `src/cortex/minions/` | `MinionGateway`, `MinionRegistry`, `MinionEventHandler`; `MinionMQTTClient`. See [minion-protocol.md](minion-protocol.md) |
 | Rules | `src/cortex/rules/` | `RuleRepository`, `RuleService` (create / record_use / sweep / archive / split / merge), the pure score in `scoring.py`, `render_rules`; the feedback queue (`FeedbackQueue`, `enqueue_turn`, `FeedbackDrain`) and the attribution seam the chat endpoints import (`AttributionRun`, #168-#172). See [rule-system.md](rule-system.md) |
-| Learning | `src/cortex/learning/` | Echo State Network (`reservoir.py`), per-target readouts, `encoding.py`, `module.py` (ADR-0001) |
+| Learning | `src/cortex/learning/` | Echo State Network (`reservoir.py`), per-target readouts, `encoding.py`, `module.py` (ADR-0001); the symbolic pattern detectors in `patterns/` — a `.dl` rule catalogue over facts, evaluated by the validation `LogicEngine` and emitted as `pattern.detected` (ADR-0024, [pattern-detectors.md](pattern-detectors.md)) |
 
 ### Group 5 — services
 
