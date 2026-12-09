@@ -180,7 +180,7 @@ the contracts off disk, so it must stay green with that one line.
   "file_tree": [
     {"kind": "add", "path": "src/cortex/memory/inference/__init__.py", "note": "the sub-package door: ContextInferenceService, ContextPosterior, render_context"},
     {"kind": "add", "path": "src/cortex/memory/inference/models.py", "note": "NodeSpec, CPTRow, EvidenceBundle, ContextPosterior, ContextState"},
-    {"kind": "add", "path": "src/cortex/memory/inference/constants.py", "note": "SAMPLE_THRESHOLD, CONTEXT_SALIENCE, MEETING_WINDOW — the only magic numbers"},
+    {"kind": "add", "path": "src/cortex/memory/inference/constants.py", "note": "SAMPLE_THRESHOLD, CONTEXT_SALIENCE, MEETING_WINDOW — the inference's calibration; clock bounds live in evidence.py, read widths in service.py"},
     {"kind": "add", "path": "src/cortex/memory/inference/structure.py", "note": "the hand-crafted DAG as data: nodes, prior cells, LATENT_PRIOR, LEARNABLE_NODES"},
     {"kind": "add", "path": "src/cortex/memory/inference/network.py", "note": "factors, resolve_cells, variable elimination"},
     {"kind": "add", "path": "src/cortex/memory/inference/evidence.py", "note": "facts + clock -> EvidenceBundle; the keyword tables"},

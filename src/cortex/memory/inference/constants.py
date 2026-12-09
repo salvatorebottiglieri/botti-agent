@@ -1,4 +1,7 @@
-"""The numeric constants of latent-context inference — the only home of magic numbers."""
+"""The inference's calibration: the three numbers that decide when the model trusts data and how loudly it speaks.
+
+Not the sub-package's only magic numbers: the clock's boundaries live with the mapping that reads them (`evidence.py`), and the read widths with the service that reads them (`service.py`).
+"""
 
 from datetime import timedelta
 

@@ -52,12 +52,14 @@ Approved: 2026-12-09, owner in chat — "voglio che tu faccia da orchestratore a
 
 ```mermaid
 flowchart LR
-    A[facts: location, activity, calendar, device] --> B[evidence → node states]
+    A[facts: location, activity, calendar] --> B[evidence → node states]
+    T[clock: part of day, day type] --> B
+    D[(bn_cpts: node, parent_state, counts)] --> B
     B --> C{Bayes net: variable elimination}
-    D[(bn_cpts: node, parent_state, distribution, samples_seen)] --> C
-    C -->|samples_seen < N| E[prior fallback]
+    D -->|sum counts < N| E[prior fallback]
+    E --> C
     C --> F[posterior: P(state)]
-    F --> G[context bundle: memory context]
+    F --> G[context bundle: MemoryContext.context]
     F --> H[context.inferred event]
     A --> I[CPT update: Dirichlet counts]
     I --> D
