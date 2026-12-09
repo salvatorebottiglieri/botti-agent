@@ -165,6 +165,7 @@ module laws ADR-0023 defers to review (it keeps `tests/` outside the contracts).
 | Invariant (law) | Negation → the check that fails | Verified in |
 |---|---|---|
 | A rule never sees a fact older than its own `window_days` | three charges at 100/95/91 days with a 90-day window still produce a match | `tests/learning/test_pattern_detector.py::test_a_rule_does_not_see_a_fact_outside_its_window` |
+| A placeholder the extractor writes for "no value" (`payment.unknown`, `location.current`) is not a merchant or a place: it can neither start a subscription nor a routine | three anonymous payments or three "current location" facts produce a pattern | `tests/learning/test_pattern_detector.py::test_a_placeholder_merchant_or_place_is_not_a_value` |
 | Every emitted pattern cites at least one active, in-window fact; a rule with no room for a fact id is refused at load, and a head argument outside `output` must name a fact | a match is emitted whose head value is not a fact id (a mis-declared `output`), or a rule with `output` covering the whole head loads | `tests/learning/test_pattern_detector.py::test_a_recurring_payment_is_detected_and_cites_its_facts`, `tests/learning/test_pattern_catalogue.py::test_a_head_layout_without_room_for_a_fact_id_is_refused` |
 | A rule is data, never code: only the strict Datalog subset loads | a clause naming a Python builtin, a comparison or arithmetic is accepted | `tests/learning/test_pattern_catalogue.py::test_a_rule_outside_the_strict_grammar_is_refused`, `tests/validation/test_logic_engine_evaluate.py::test_a_rule_outside_the_strict_grammar_is_refused` |
 | A rule body names only predicates a projector emits | a rule over an unprojected predicate loads and silently never fires | `tests/learning/test_pattern_catalogue.py::test_a_body_predicate_no_projector_emits_is_refused` |
@@ -376,7 +377,9 @@ fact type; a rule over a fact type that has no projector cannot see it.
 
 - The detector passes only active facts inside the rule's window; the projection does not
   re-filter.
-- A fact that cannot produce its columns (no merchant, no numeric amount, no place) is skipped.
+- A fact that cannot produce its columns (no merchant, no numeric amount, no place) is skipped, and
+  the placeholders the sensory extractor writes for "no value" (`unknown`, `current`) are not
+  values.
 - Values are sanitised by `ground_atom`; the fact id is always the last argument, which is what
   makes the answer self-explaining.
 - **Occurrence order is the whole trick.** "At least three times" is written as three conjuncts
