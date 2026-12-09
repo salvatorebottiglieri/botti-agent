@@ -42,7 +42,7 @@ class AuditLog:
         self._path = path
 
     def record(self, record: AuditRecord) -> None:
-        """Append one line; an unreadable path is logged, never raised."""
+        """Append one line; any write failure is logged, never raised."""
         if self._path is None:
             return
 
@@ -58,5 +58,5 @@ class AuditLog:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             with self._path.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
-        except OSError as exc:
+        except Exception as exc:  # the trail is evidence, never a failure mode
             logger.warning("could not write the host access audit trail: %s", exc)

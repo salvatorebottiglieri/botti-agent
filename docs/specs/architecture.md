@@ -63,7 +63,11 @@ flowchart TB
         MinionSvc[MinionService]
     end
 
-    subgraph G6["G6 modules"]
+    subgraph G6["G6 host access"]
+        HostAccess[cortex.hostaccess<br/>policy / service / server]
+    end
+
+    subgraph G7["G7 modules"]
         Sessions[sessions]
         Memory[memory<br/>FactStore / EvidenceStore / ContextProvider / FactExtractor]
         Validation[validation<br/>LogicEngine / ConceptValidation / Derivation]
@@ -73,20 +77,20 @@ flowchart TB
         Rules[rules<br/>RuleService]
     end
 
-    subgraph G7["G7 primitives"]
+    subgraph G8["G8 primitives"]
         River[(events - The River)]
         LLM[llm]
         Tools[tools]
         DB[db]
     end
 
-    subgraph G8["G8 foundation"]
+    subgraph G9["G9 foundation"]
         Config[config]
         Logging[logging]
         Safety[safety<br/>backup / journal / shell guard]
     end
 
-    subgraph G9["G9 shared"]
+    subgraph G10["G10 shared"]
         Shared[shared<br/>bundle / loop events]
     end
 
@@ -140,6 +144,8 @@ flowchart TB
     Sessions --> DB
     Goals --> DB
     MinionsMod --> River
+    HostAccess --> Tools
+    HostAccess --> Shared
     DB --> Safety
     DB --> PG
 ```
@@ -230,10 +236,11 @@ in the table, bottom-up in the sections that follow it:
 | 3 | consumers | `eval`, `trace` |
 | 4 | agentic core | `agentic` |
 | 5 | services | `services` |
-| 6 | modules | `sessions`, `memory`, `validation`, `goals`, `minions`, `rules`, `learning` |
-| 7 | primitives | `events`, `llm`, `tools`, `db` |
-| 8 | foundation | `config`, `logging`, `safety` |
-| 9 | shared | `shared` |
+| 6 | host access | `hostaccess` |
+| 7 | modules | `sessions`, `memory`, `validation`, `goals`, `minions`, `rules`, `learning` |
+| 8 | primitives | `events`, `llm`, `tools`, `db` |
+| 9 | foundation | `config`, `logging`, `safety` |
+| 10 | shared | `shared` |
 
 The scale follows **who drives whom**, not the folder names. The one place
 where this inverts the older L0–L6 numbering this document used is `eval` and
@@ -245,7 +252,7 @@ emits — and a consumer below what it drives would have to be imported by it.
 The diagram at the top already drew `Eval --> Loop`; the numbers said the
 inverse.
 
-### Group 9 — shared
+### Group 10 — shared
 
 | Piece | Path | Role |
 |---|---|---|
@@ -256,7 +263,7 @@ inverse.
 are `Fact`, `Rule` and `UsageStats` under `if TYPE_CHECKING:`. A type it needs
 at runtime would have to move down with it.
 
-### Group 8 — foundation
+### Group 9 — foundation
 
 | Component | Path | Role |
 |---|---|---|
@@ -264,7 +271,7 @@ at runtime would have to move down with it.
 | Logging | `src/cortex/logging/` | structlog setup, `trace_id` propagation |
 | Safety | `src/cortex/safety/` | `backup.py` (PostgreSQL dumps, the external store), `journal.py` (snapshots, journal, undo), `shell_guard.py` (deny-list). See [safety-net.md](safety-net.md), ADR-0021 |
 
-### Group 7 — primitives
+### Group 8 — primitives
 
 | Component | Path | Role |
 |---|---|---|
@@ -273,7 +280,7 @@ at runtime would have to move down with it.
 | Tools | `src/cortex/tools/` | `ToolRegistry` / `ToolExecutor` interfaces, `InMemoryToolRegistry`; the `ConstraintGuard` that filters tool schemas by declarative preconditions (ADR-0024); meta tools `file_read`, `file_write`, `grep`, `shell`, `ask_user`, registered deny-by-default from the `ToolsSettings` allow-list (`TOOLS_ALLOW`) |
 | DB | `src/cortex/db/` | asyncpg pool, `DbSession` context manager, migration runner |
 
-### Group 6 — modules
+### Group 7 — modules
 
 | Module | Path | Public seam |
 |---|---|---|
@@ -284,6 +291,16 @@ at runtime would have to move down with it.
 | Minions | `src/cortex/minions/` | `MinionGateway`, `MinionRegistry`, `MinionEventHandler`; `MinionMQTTClient`. See [minion-protocol.md](minion-protocol.md) |
 | Rules | `src/cortex/rules/` | `RuleRepository`, `RuleService` (create / record_use / sweep / archive / split / merge), the pure score in `scoring.py`, `render_rules`; the feedback queue (`FeedbackQueue`, `enqueue_turn`, `FeedbackDrain`) and the attribution seam the chat endpoints import (`AttributionRun`, #168-#172). See [rule-system.md](rule-system.md) |
 | Learning | `src/cortex/learning/` | Echo State Network (`reservoir.py`), per-target readouts, `encoding.py`, `module.py` (ADR-0001) |
+
+### Group 6 — host access
+
+`src/cortex/hostaccess/` — the host process behind `cortex-host-access`
+([host-access-sidecar.md](host-access-sidecar.md)): `policy.py` (load,
+canonicalise, decide), `service.py` (policy → consent → execute → audit),
+`audit.py` (the JSONL trail), `server.py` (FastAPI on a Unix socket) and
+`__main__` (the argv). It is a separate deployable that runs with the user's
+identity, so it sits above the group whose tools it executes and no container
+module may import it. It owns no table and publishes no bus event.
 
 ### Group 5 — services
 
@@ -326,7 +343,7 @@ Full contract in [agentic-loop.md](agentic-loop.md).
 
 ### The published interface (the door)
 
-The five modules below offer one surface each. The door is the package
+The six modules below offer one surface each. The door is the package
 `__init__.py`: `from cortex.memory import ContextProvider` is how another module
 enters, and every other submodule is private to the module that owns it
 (ADR-0023, long form in [module-api.md](module-api.md)). `interfaces` and
@@ -341,6 +358,7 @@ because building the concretes is its job.
 | `tools` | 29 names — the `Tool` interfaces, the registry, the executor, `ConstraintContext` / `ConstraintGuard` / `ToolPrecondition`, the five meta tools and the two `ask_user` constants; `src/cortex/tools/__init__.py::__all__` is the list | `executor`, `registry`, `constraints`, `meta` |
 | `goals` | `GoalRepository`, `InMemoryGoalRepository`, `PostgresGoalRepository` | `repository` |
 | `trace` | `TraceRepository`, `TraceEvent`, `PostgresTraceRepository` | `recorder`, `audit`, `repository`, `pseudonymizer` |
+| `hostaccess` | `AccessPolicy`, `AccessService`, `AuditLog`, `AuditRecord`, `PolicyDecision`, `PolicyError`, `create_access_app`, `decide`, `load_policy` | `policy`, `service`, `audit`, `server`, `__main__` |
 
 The `protected` contracts in `pyproject.toml` — `<module> internals are private
 to <module>`, one per module — name the private submodules fully qualified
@@ -348,9 +366,10 @@ to <module>`, one per module — name the private submodules fully qualified
 view of them, not a second list to maintain. The door publishes
 **names, not namespaces**: `from cortex.rules import render` is an edge on the
 protected submodule, so `rules` publishes the function `render_rules` instead.
-The other four group-6 modules (`sessions`, `validation`, `minions`,
-`learning`) are outside the five: their internals are untouched and unprotected
-today.
+The other four modules (`sessions`, `validation`, `minions`, `learning`) are
+outside the six: their internals are untouched and unprotected today. The
+container never enters `hostaccess` at all — a `forbidden` contract, not just
+the door, keeps `main`/`cli` out (L6).
 
 ### The laws of the module map
 
@@ -400,7 +419,11 @@ flowchart TB
         Sv[services]
     end
 
-    subgraph G6[G6 modules]
+    subgraph G6[G6 host access]
+        HostAcc[hostaccess]
+    end
+
+    subgraph G7[G7 modules]
         Mem[memory]
         Val[validation]
         Sess[sessions]
@@ -410,20 +433,20 @@ flowchart TB
         Learn[learning]
     end
 
-    subgraph G7[G7 primitives]
+    subgraph G8[G8 primitives]
         Events[events]
         LLM[llm]
         Tools[tools]
         DB[db]
     end
 
-    subgraph G8[G8 foundation]
+    subgraph G9[G9 foundation]
         Conf[config]
         Log[logging]
         Safe[safety]
     end
 
-    subgraph G9[G9 shared]
+    subgraph G10[G10 shared]
         Shared[shared]
     end
 
@@ -466,6 +489,8 @@ flowchart TB
     Sv --> Mem
     Sv --> Min
     Sv --> Tools
+    HostAcc --> Tools
+    HostAcc --> Shared
     Mem --> DB
     Mem --> Events
     Mem --> LLM
@@ -490,7 +515,7 @@ flowchart TB
     Log --> Conf
 ```
 
-Every arrow points down the nine groups and there is no cycle between two
+Every arrow points down the ten groups and there is no cycle between two
 modules (ADR-0022). `memory` and `agentic` both take the bundle and the loop's
 events from `shared` instead of from each other, so the only edge between them
 is `agentic → memory` (the loop renders the bundle). Consumers reach Memory
@@ -607,12 +632,13 @@ CI: `.github/workflows/ci.yml` (lint + unit + boundaries),
 `[tool.importlinter]` in `pyproject.toml` is the fitness function for the
 module map above (ADR-0022, ADR-0023, issues #167 and #187):
 
-- a `layers` contract over the nine groups, in the order of the table;
+- a `layers` contract over the ten groups, in the order of the table;
 - an `acyclic_siblings` contract over the same groups, so a same-group import
   is legal only while it closes no cycle;
 - one `protected` contract per module whose surface is declared (`memory`,
-  `rules`, `tools`, `goals`, `trace`), plus one `forbidden` contract that keeps
-  `shared` a kernel;
+  `rules`, `tools`, `goals`, `trace`, `hostaccess`), plus one `forbidden`
+  contract that keeps `shared` a kernel and one that keeps the container off
+  `cortex.hostaccess`;
 - `exclude_type_checking_imports = true`, set once under `[tool.importlinter]`
   as a session option, so a `TYPE_CHECKING` alias is not a runtime edge;
 - **zero `ignore_imports`.** An exception list would turn design debt into a
@@ -620,9 +646,10 @@ module map above (ADR-0022, ADR-0023, issues #167 and #187):
   whole-map contract grows one.
 
 The `Boundaries` job in `.github/workflows/ci.yml` runs `uv run lint-imports`:
-ten contracts kept — the two whole-map ones, the five per-module `protected`
-ones, one `forbidden` for `cortex.shared`, and the two legacy `rules`
-`protected` ones that keep `cortex.rules.repository` and `cortex.rules.scoring`
+twelve contracts kept — the two whole-map ones, the six per-module `protected`
+ones, one `forbidden` for `cortex.shared`, one `forbidden` keeping the container
+off `cortex.hostaccess`, and the two legacy `rules` `protected` ones that keep
+`cortex.rules.repository` and `cortex.rules.scoring`
 private to `rules` — none broken. The legacy pair stays because it is stricter,
 not because it is older: the `scoring` contract admits `cortex.rules` only, no
 composition root, so consolidating it into the per-module contract would relax

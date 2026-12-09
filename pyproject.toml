@@ -251,6 +251,9 @@ source_modules = [
 ]
 forbidden_modules = ["cortex.hostaccess"]
 
+# `cortex.main`/`cortex.cli` are listed below only because the module-contract shape
+# requires the composition root; the `forbidden` contract above is what keeps them out.
+
 [[tool.importlinter.contracts]]
 name = "hostaccess internals are private to hostaccess"
 type = "protected"

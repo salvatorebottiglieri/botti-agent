@@ -23,7 +23,6 @@ from cortex.tools import FileReadTool, FileWriteTool, GrepTool, ShellTool
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8787
 AUDIT_DISABLED = "-"
 
@@ -52,9 +51,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--tcp",
         action="store_true",
-        help="serve on --host/--port instead of a Unix socket",
+        help="serve on 127.0.0.1:--port instead of a Unix socket",
     )
-    parser.add_argument("--host", default=DEFAULT_HOST, help="TCP host (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="TCP port (default: 8787)")
     parser.add_argument(
         "--policy",
@@ -130,9 +128,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     app = create_access_app(service, token)
 
     if args.tcp:
-        config = uvicorn.Config(
-            app, host=args.host, port=args.port, log_level="info"
-        )
+        # The address is pinned by the spec; only the port is an option.
+        config = uvicorn.Config(app, host="127.0.0.1", port=args.port, log_level="info")
     else:
         socket_path = Path(args.socket).expanduser()
         _remove_stale_socket(socket_path)

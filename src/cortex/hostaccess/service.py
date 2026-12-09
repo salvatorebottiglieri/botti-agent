@@ -75,23 +75,17 @@ class AccessService:
     ) -> AccessResponse:
         """A consent question, an approval for this call, or a remembered grant."""
         grant = request.consent
-        key = self._grant_key(request, decision)
+        key: GrantKey = (request.session_id, request.tool, decision.target)
 
         if grant is not None and grant.call_id != request.call_id:
             # L4: a grant names one call; an envelope carrying another call's
             # approval is not consent for this one.
-            self._record(
-                request,
-                decision,
-                DENIED,
-                reason=f"the consent names another call ({grant.call_id}), "
-                f"not this call ({request.call_id})",
+            reason = (
+                f"the consent names another call ({grant.call_id}), "
+                f"not this call ({request.call_id})"
             )
-            return AccessResponse(
-                status=AccessStatus.DENIED,
-                reason=f"the consent names another call ({grant.call_id}), "
-                f"not this call ({request.call_id})",
-            )
+            self._record(request, decision, DENIED, reason=reason)
+            return AccessResponse(status=AccessStatus.DENIED, reason=reason)
 
         if grant is not None:
             if grant.scope is ConsentScope.SESSION:
@@ -140,10 +134,6 @@ class AccessService:
             output=result.output,
             execution_time_ms=execution_time_ms,
         )
-
-    def _grant_key(self, request: AccessRequest, decision: PolicyDecision) -> GrantKey:
-        """A session grant covers `(session, tool, canonical target)` and nothing else."""
-        return (request.session_id, request.tool, decision.target)
 
     def _record(
         self,

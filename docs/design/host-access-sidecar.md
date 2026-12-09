@@ -273,7 +273,9 @@ def main(argv: Sequence[str] | None = None) -> int: ...   # src/cortex/hostacces
 
 - **Choice**: `version`, `roots: [{path, read_only}]`, `shell_allowlist`, `require_consent` with the
   categories `write`, `delete`, `shell-other`. `delete` gates a shell command whose program is
-  destructive (`rm`, `rmdir`, `shred`, `truncate`) even when the program is allowlisted.
+  destructive (`rm`, `rmdir`, `shred`, `truncate`) even when the program is allowlisted. `shell_allowlist` authorises a **simple command only**: a string
+  with a live metacharacter (`;` `&` `|` `$` backtick `<` `>` `(` `)` `{` `}` or a newline) is never
+  allowed by it — it falls to the `shell-other` question, or to a denial when that category is off.
 - **Alternatives rejected**: dropping `delete` because no tool deletes — the schema is the owner's
   and a hand-edited file that accepts a key it silently ignores is a trap; making every root
   explicit `read_only: false` — noisy for the common case.
@@ -466,7 +468,7 @@ socket, so no captured sample stands in for it.
       "callee": "policy.load_policy",
       "exits": [
         {"kind": "returns", "type": "AccessPolicy", "handled_at": "src/cortex/hostaccess/service.py: from_dict on the loaded YAML"},
-        {"kind": "absent", "type": "PolicyError", "handled_at": "src/cortex/hostaccess/service.py: a missing or unreadable policy becomes AccessResponse(status=error) and the route answers 503"},
+        {"kind": "absent", "type": "PolicyError", "handled_at": "src/cortex/hostaccess/server.py: the route catches PolicyError and answers 503 with {status: error, reason}"},
         {"kind": "raises", "type": "PolicyError on an unknown key or a relative root", "handled_at": "src/cortex/hostaccess/service.py: same 503 path, nothing executes"},
         {"kind": "effect", "type": "reads the policy file on every request", "handled_at": null}
       ],
@@ -492,7 +494,7 @@ socket, so no captured sample stands in for it.
         {"kind": "raises", "type": "OSError", "handled_at": "src/cortex/hostaccess/audit.py: record swallows and logs it, the decision still answers"},
         {"kind": "effect", "type": "appends one JSONL line", "handled_at": null}
       ],
-      "residual": "an unforeseen write failure escapes record as whatever the OS raised; handle already runs inside its own try and answers status=error rather than executing"
+      "residual": "an unforeseen write failure is caught by record and logged (widened to Exception), so a failure of the trail cannot turn a decision into a 500"
     },
     {
       "site": "access_client.SidecarToolExecutor.execute",

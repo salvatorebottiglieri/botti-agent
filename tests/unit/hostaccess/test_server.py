@@ -21,52 +21,21 @@ from fastapi import FastAPI
 from cortex.hostaccess.audit import AuditLog
 from cortex.hostaccess.server import create_access_app
 from cortex.hostaccess.service import AccessService
-from cortex.tools.interfaces import Tool, ToolResult
+from tests.unit.hostaccess.conftest import FakeTool, write_policy
 
 TOKEN = "0" * 64
-
-
-class FakeTool(Tool):
-    """A `Tool` that answers with a fixed output and counts its calls."""
-
-    def __init__(self, name: str, *, output: str = "fake-output") -> None:
-        self._name = name
-        self._output = output
-        self.calls: list[dict[str, Any]] = []
-
-    @property
-    def name(self) -> str:
-        return self._name
-
-    @property
-    def description(self) -> str:
-        return f"fake {self._name}"
-
-    async def execute(self, arguments: dict[str, Any]) -> ToolResult:
-        self.calls.append(dict(arguments))
-        return ToolResult(
-            tool_call_id="",
-            tool_name=self._name,
-            success=True,
-            output=self._output,
-            execution_time_ms=2.0,
-        )
 
 
 def _policy(tmp_path: Path) -> Path:
     root = tmp_path / "project"
     root.mkdir()
     (root / "notes.txt").write_text("hello")
-    path = tmp_path / "policy.yaml"
-    path.write_text(
-        f"""version: 1
-roots:
-  - path: {root}
-shell_allowlist: [ls]
-require_consent: [delete, shell-other]
-"""
+    return write_policy(
+        tmp_path / "policy.yaml",
+        [root],
+        shell_allowlist="[ls]",
+        require_consent="[delete, shell-other]",
     )
-    return path
 
 
 def _app(

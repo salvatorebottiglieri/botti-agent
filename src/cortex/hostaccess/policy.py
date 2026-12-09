@@ -7,6 +7,12 @@ nor a symlink can smuggle a target outside an allowed root (L1).
 
 A read-only root is a denial, never a consent question: a grant cannot widen
 a grant that was never given (L2).
+
+The shell allowlist authorises a *simple* command only. A string carrying a
+live shell metacharacter is a compound command (`cat a && rm b`; a backtick or
+`$(…)` inside double quotes still expands), so the allowlist never allows it:
+it becomes the `shell-other` consent question, or a denial when that category
+is off (L3).
 """
 
 from __future__ import annotations
@@ -27,6 +33,14 @@ DELETE_PROGRAMS: frozenset[str] = frozenset({"rm", "rmdir", "shred", "truncate"}
 
 #: The categories `require_consent` may name; anything else is a typo.
 CONSENT_CATEGORIES: frozenset[str] = frozenset({"write", "delete", "shell-other"})
+
+#: Unquoted characters that make a shell command compound; the allowlist sees
+#: one simple command or nothing.
+_SHELL_METACHARACTERS: frozenset[str] = frozenset(";&|$`<>(){}\n")
+
+#: Inside double quotes the shell still expands these two, so they stay live
+#: there; a backslash escapes the character that follows it.
+_DOUBLE_QUOTE_SPECIALS: frozenset[str] = frozenset("$`")
 
 _POLICY_KEYS: frozenset[str] = frozenset(
     {"version", "roots", "shell_allowlist", "require_consent"}
@@ -171,12 +185,7 @@ def decide(policy: AccessPolicy, tool: str, args: Mapping[str, Any]) -> PolicyDe
         return _decide_path(policy, tool, _mapping(args), write=True)
     if tool == "shell":
         return _decide_shell(policy, _mapping(args))
-    return PolicyDecision(
-        allowed=False,
-        needs_consent=False,
-        reason=f"unknown tool: {tool}",
-        target="",
-    )
+    return _deny(f"unknown tool: {tool}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -188,6 +197,11 @@ class PolicyDecision:
     reason: str
     target: str
     category: str | None = None
+
+
+def _deny(reason: str, target: str = "") -> PolicyDecision:
+    """One refusal: no consent offered, the reason and target named."""
+    return PolicyDecision(allowed=False, needs_consent=False, reason=reason, target=target)
 
 
 def _mapping(args: Any) -> Mapping[str, Any]:
@@ -206,49 +220,28 @@ def _decide_path(
     """Judge a file path argument against the roots (L1, L2)."""
     raw = args.get("path")
     if not isinstance(raw, str) or not raw.strip():
-        return PolicyDecision(
-            allowed=False,
-            needs_consent=False,
-            reason=f"{tool} needs an absolute `path` argument",
-            target="",
-        )
+        return _deny(f"{tool} needs an absolute `path` argument")
     if not Path(raw).is_absolute():
-        return PolicyDecision(
-            allowed=False,
-            needs_consent=False,
-            reason=f"{tool} path must be absolute: {raw}",
-            target=raw,
-        )
+        return _deny(f"{tool} path must be absolute: {raw}", raw)
 
     try:
         target = Path(raw).resolve()
     except (OSError, RuntimeError, ValueError) as exc:
-        return PolicyDecision(
-            allowed=False,
-            needs_consent=False,
-            reason=f"{tool} path cannot be resolved: {exc}",
-            target=raw,
-        )
+        return _deny(f"{tool} path cannot be resolved: {exc}", raw)
 
     matches = [root for root in policy.roots if _inside(target, root)]
     if not matches:
-        return PolicyDecision(
-            allowed=False,
-            needs_consent=False,
-            reason=f"{tool} path {target} is outside every allowed root",
-            target=str(target),
-        )
+        return _deny(f"{tool} path {target} is outside every allowed root", str(target))
 
     if write:
         # L2 is absolute: no write reaches a read-only root, even when a broader
         # root also contains the target (the narrower grant must not widen it).
         read_only_root = next((root for root in matches if root.read_only), None)
         if read_only_root is not None:
-            return PolicyDecision(
-                allowed=False,
-                needs_consent=False,
-                reason=f"{tool} refused: {target} is inside the read-only root {read_only_root.path}",
-                target=str(target),
+            return _deny(
+                f"{tool} refused: {target} is inside the read-only root "
+                f"{read_only_root.path}",
+                str(target),
             )
         root = matches[0]
         if "write" in policy.require_consent:
@@ -270,34 +263,49 @@ def _decide_path(
     )
 
 
+def _is_simple_command(command: str) -> bool:
+    """True when the shell sees one program plus its arguments, nothing more.
+
+    A quote state machine, not a parser: unquoted, any metacharacter (or a
+    newline) makes the command compound. Single quotes are literal; inside
+    double quotes `$` and a backtick stay live — the shell still expands them
+    there — while a backslash escapes the next character.
+    """
+    quote: str | None = None
+    index = 0
+    while index < len(command):
+        char = command[index]
+        if quote == "'":
+            if char == "'":
+                quote = None
+        elif quote == '"':
+            if char == "\\":
+                index += 1
+            elif char == '"':
+                quote = None
+            elif char in _DOUBLE_QUOTE_SPECIALS:
+                return False
+        elif char in {"'", '"'}:
+            quote = char
+        elif char in _SHELL_METACHARACTERS:
+            return False
+        index += 1
+    return quote is None
+
+
 def _decide_shell(policy: AccessPolicy, args: Mapping[str, Any]) -> PolicyDecision:
-    """Judge a shell call by program, cwd and the consent categories."""
+    """Judge a shell call by program, shape, cwd and the consent categories."""
     raw = args.get("command")
     if not isinstance(raw, str) or not raw.strip():
-        return PolicyDecision(
-            allowed=False,
-            needs_consent=False,
-            reason="shell needs a non-empty `command` argument",
-            target="",
-        )
+        return _deny("shell needs a non-empty `command` argument")
 
     command = raw.strip()
     try:
         tokens = shlex.split(command)
     except ValueError as exc:
-        return PolicyDecision(
-            allowed=False,
-            needs_consent=False,
-            reason=f"shell command cannot be parsed: {exc}",
-            target=command,
-        )
+        return _deny(f"shell command cannot be parsed: {exc}", command)
     if not tokens or not Path(tokens[0]).name:
-        return PolicyDecision(
-            allowed=False,
-            needs_consent=False,
-            reason=f"shell command has no program: {command}",
-            target=command,
-        )
+        return _deny(f"shell command has no program: {command}", command)
     program = Path(tokens[0]).name
 
     cwd_denial = _deny_working_dir(policy, args.get("working_dir"), command)
@@ -312,6 +320,23 @@ def _decide_shell(policy: AccessPolicy, args: Mapping[str, Any]) -> PolicyDecisi
             target=command,
             category="delete",
         )
+    if not _is_simple_command(command):
+        # `cat notes.txt && rm -rf /tmp/x` starts with an allowlisted program and
+        # is still two commands: the allowlist authorises one simple command, so
+        # the whole string falls to the shell-other question (L3).
+        reason = (
+            f"{command!r} is not a simple command, so the shell allowlist "
+            "does not authorise it"
+        )
+        if "shell-other" in policy.require_consent:
+            return PolicyDecision(
+                allowed=False,
+                needs_consent=True,
+                reason=reason,
+                target=command,
+                category="shell-other",
+            )
+        return _deny(reason, command)
     if program in policy.shell_allowlist:
         return PolicyDecision(
             allowed=True,
@@ -327,12 +352,7 @@ def _decide_shell(policy: AccessPolicy, args: Mapping[str, Any]) -> PolicyDecisi
             target=command,
             category="shell-other",
         )
-    return PolicyDecision(
-        allowed=False,
-        needs_consent=False,
-        reason=f"{program!r} is not on the shell allowlist",
-        target=command,
-    )
+    return _deny(f"{program!r} is not on the shell allowlist", command)
 
 
 def _deny_working_dir(
@@ -342,33 +362,13 @@ def _deny_working_dir(
     if raw is None:
         return None
     if not isinstance(raw, str) or not raw:
-        return PolicyDecision(
-            allowed=False,
-            needs_consent=False,
-            reason="shell `working_dir` must be a path string",
-            target=command,
-        )
+        return _deny("shell `working_dir` must be a path string", command)
     if not Path(raw).is_absolute():
-        return PolicyDecision(
-            allowed=False,
-            needs_consent=False,
-            reason=f"shell `working_dir` must be absolute: {raw}",
-            target=command,
-        )
+        return _deny(f"shell `working_dir` must be absolute: {raw}", command)
     try:
         cwd = Path(raw).resolve()
     except (OSError, RuntimeError, ValueError) as exc:
-        return PolicyDecision(
-            allowed=False,
-            needs_consent=False,
-            reason=f"shell `working_dir` cannot be resolved: {exc}",
-            target=command,
-        )
+        return _deny(f"shell `working_dir` cannot be resolved: {exc}", command)
     if not any(_inside(cwd, root) for root in policy.roots):
-        return PolicyDecision(
-            allowed=False,
-            needs_consent=False,
-            reason=f"shell working directory {cwd} is outside every allowed root",
-            target=command,
-        )
+        return _deny(f"shell working directory {cwd} is outside every allowed root", command)
     return None
