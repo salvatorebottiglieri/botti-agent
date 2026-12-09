@@ -13,8 +13,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
-
 ROOT = Path(__file__).parents[2]
 CLIENT = ROOT / "src" / "cortex" / "tools" / "access_client.py"
 
@@ -48,9 +46,6 @@ def test_the_container_never_imports_the_host_side():
 
 def test_the_client_names_no_host_path():
     """The container-side client receives its paths; it never names the host's."""
-    if not CLIENT.exists():
-        pytest.skip("cortex/tools/access_client.py lands in #203")
-
     source = CLIENT.read_text()
 
     for needle in ("access-policy", "access-token", "access-audit"):

@@ -1,5 +1,11 @@
 """Tools module - Tool Registry, Executor, and Meta Tools."""
 
+from cortex.shared.access import CONSENT_CONTROL
+from cortex.tools.access_client import (
+    PendingConsent,
+    SidecarToolExecutor,
+    read_token,
+)
 from cortex.tools.constraints import ConstraintGuard
 from cortex.tools.executor import (
     DefaultToolExecutor,
@@ -61,6 +67,9 @@ __all__ = [
     # Executor
     "DefaultToolExecutor",
     "ExecutionMetrics",
+    "SidecarToolExecutor",
+    "PendingConsent",
+    "read_token",
     "ToolExecutionError",
     "ToolNotFound",
     "ToolTimeout",
@@ -70,6 +79,7 @@ __all__ = [
     "ASK_USER_CONTROL",
     "ASK_USER_TOOL_NAME",
     "AskUserTool",
+    "CONSENT_CONTROL",
     "FileReadTool",
     "FileWriteTool",
     "GrepTool",

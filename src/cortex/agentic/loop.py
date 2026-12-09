@@ -302,6 +302,7 @@ class AgentLoop:
                             # Executed once; the turn always halts here (never
                             # falls through to the normal path, which would
                             # re-execute the same call).
+                            ask_call.session_id = session_id
                             result = await self._executor.execute_single(ask_call)
                             if result.control == ASK_USER_CONTROL:
                                 question = result.output or "Could you clarify?"
@@ -389,6 +390,9 @@ class AgentLoop:
                                     tool_call_id=call.id,
                                 )
 
+                                # The executor is handed the session the call
+                                # belongs to (a host access call needs it).
+                                call.session_id = session_id
                                 result = await self._executor.execute_single(call)
 
                                 yield ToolResultEvent(
@@ -550,6 +554,8 @@ class AgentLoop:
                                 ],
                             )
 
+                        for call in decision.tool_calls:
+                            call.session_id = session_id
                         results = await self._executor.execute_tools(decision.tool_calls)
 
                         # Persist tool results, linked to their calls, so the

@@ -211,6 +211,8 @@ class SidecarToolExecutor(ToolExecutor):
     async def resolve_consent(self, session_id: UUID, decision: ConsentDecision) -> ToolResult | None: ...
     async def _send_request(self, request: AccessRequest, *, timeout: float | None = None) -> AccessResponse: ...
 
+def read_token(path: str | Path) -> str: ...
+
 # src/cortex/agentic/consent.py
 class ConsentGate(Protocol):
     def pending_consent(self, session_id: UUID) -> PendingConsent | None: ...
@@ -413,7 +415,7 @@ socket, so no captured sample stands in for it.
     {
       "module": "src/cortex/tools/access_client.py",
       "language": "python",
-      "code": "@dataclass(frozen=True, slots=True)\nclass PendingConsent:\n    session_id: UUID\n    call: ToolCall\n    question: str\n    expires_at: float\n\nclass SidecarToolExecutor(ToolExecutor):\n    def __init__(self, *, local: ToolExecutor, token: str, socket_path: str | None = None, base_url: str | None = None, remote_tools: Collection[str] = ACCESS_TOOLS, timeout: float = 30.0, consent_ttl_seconds: float = 900.0, transport: httpx.AsyncBaseTransport | None = None, clock: Callable[[], float] = time.monotonic) -> None: ...\n\n    async def execute(self, tool_call: ToolCall, *, timeout: int | None = None) -> ToolResult: ...\n\n    async def execute_many(self, tool_calls: list[ToolCall], *, timeout: int | None = None) -> list[ToolResult]: ...\n\n    def pending_consent(self, session_id: UUID) -> PendingConsent | None: ...\n\n    async def resolve_consent(self, session_id: UUID, decision: ConsentDecision) -> ToolResult | None: ...\n\n    async def _send_request(self, request: AccessRequest, *, timeout: float | None = None) -> AccessResponse: ..."
+      "code": "@dataclass(frozen=True, slots=True)\nclass PendingConsent:\n    session_id: UUID\n    call: ToolCall\n    question: str\n    expires_at: float\n\nclass SidecarToolExecutor(ToolExecutor):\n    def __init__(self, *, local: ToolExecutor, token: str, socket_path: str | None = None, base_url: str | None = None, remote_tools: Collection[str] = ACCESS_TOOLS, timeout: float = 30.0, consent_ttl_seconds: float = 900.0, transport: httpx.AsyncBaseTransport | None = None, clock: Callable[[], float] = time.monotonic) -> None: ...\n\n    async def execute(self, tool_call: ToolCall, *, timeout: int | None = None) -> ToolResult: ...\n\n    async def execute_many(self, tool_calls: list[ToolCall], *, timeout: int | None = None) -> list[ToolResult]: ...\n\n    def pending_consent(self, session_id: UUID) -> PendingConsent | None: ...\n\n    async def resolve_consent(self, session_id: UUID, decision: ConsentDecision) -> ToolResult | None: ...\n\n    async def _send_request(self, request: AccessRequest, *, timeout: float | None = None) -> AccessResponse: ...\n\ndef read_token(path: str | Path) -> str: ..."
     },
     {
       "module": "src/cortex/agentic/consent.py",

@@ -74,6 +74,9 @@ class ToolCall:
     name: str = ""
     arguments: dict[str, Any] = field(default_factory=dict)
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    # The session a remote tool call belongs to; stamped by the loop right
+    # before the executor sees it, so a host call can name its session.
+    session_id: UUID | None = None
 
 
 class Tool(ABC):
