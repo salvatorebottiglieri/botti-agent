@@ -1,0 +1,8 @@
+# name: routine_place
+# description: The user has been in the same place at least three times in thirty days.
+# window_days: 30
+# output: place
+routine_place(Place, First, Second, Third) <=
+    location(Place, 1, First) &
+    location(Place, 2, Second) &
+    location(Place, 3, Third)
