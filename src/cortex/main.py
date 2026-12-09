@@ -29,6 +29,9 @@ logger = logging.getLogger(__name__)
 
 EVIDENCE_SWEEP_INTERVAL_SECONDS = 3600
 FEEDBACK_DRAIN_INTERVAL_SECONDS = 60
+PATTERN_SCAN_INTERVAL_SECONDS = 3600
+#: The most recent active facts a scan reads; each rule then applies its window.
+PATTERN_SCAN_FACT_LIMIT = 500
 
 
 @dataclass
@@ -60,6 +63,8 @@ class CortexApp:
     minion_service: Any = field(default=None)
     llm_client: Any = field(default=None)
     concept_derivation_service: Any = field(default=None)
+    pattern_detector: Any = field(default=None)
+    pattern_scan_task: Any = field(default=None)
 
     async def shutdown(self) -> None:
         """Shutdown all components in reverse order."""
@@ -75,6 +80,11 @@ class CortexApp:
             self.feedback_drain_task.cancel()
             with suppress(asyncio.CancelledError):
                 await self.feedback_drain_task
+
+        if self.pattern_scan_task:
+            self.pattern_scan_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await self.pattern_scan_task
 
         if self.minion_service:
             try:
@@ -265,6 +275,19 @@ async def initialize_app() -> CortexApp:
         event_bus=cortex.event_bus,
     )
 
+    # 5d'''. Wire the symbolic pattern detectors (#122). The catalogue is data
+    # (`learning/patterns/rules/*.dl`); the loop is one code path for every rule
+    # and evaluates each over the facts inside that rule's own window, through
+    # the same LogicEngine the validator uses (ADR-0024). Emitted patterns are
+    # the Learning module's `pattern.detected` events.
+    from cortex.learning import PatternDetector, builtin_catalogue
+
+    cortex.pattern_detector = PatternDetector(
+        builtin_catalogue(),
+        LogicEngine(),
+        emitter=EventEmitter(cortex.event_bus, "learning"),
+    )
+
     # 5e. Create tool registry and executor
     from cortex.tools import ConstraintGuard
     from cortex.tools.executor import DefaultToolExecutor
@@ -415,6 +438,11 @@ async def initialize_app() -> CortexApp:
     cortex.feedback_drain_task = asyncio.create_task(
         _feedback_drain_loop(cortex.feedback_drain)
     )
+    # Patterns are read out of the fact base, not per event: an hourly scan is
+    # enough for "the user has a subscription" (ADR-0024).
+    cortex.pattern_scan_task = asyncio.create_task(
+        _pattern_scan_loop(cortex.pattern_detector, fact_repo)
+    )
 
     logger.info("Cortex initialization complete")
     return cortex
@@ -490,6 +518,23 @@ async def _feedback_drain_loop(drain: Any) -> None:
         except Exception:
             logger.warning("Feedback drain failed; retrying next interval", exc_info=True)
         await asyncio.sleep(FEEDBACK_DRAIN_INTERVAL_SECONDS)
+
+
+async def _pattern_scan_loop(detector: Any, fact_repository: Any) -> None:
+    """Scan the recent fact base for patterns, surviving detector and DB failures.
+
+    The fact horizon is bounded by ``PATTERN_SCAN_FACT_LIMIT`` (most recent
+    active facts); each rule then narrows it to its own window. A detector run
+    that fails costs one interval and is not retried sooner: the next scan reads
+    the same facts.
+    """
+    while True:
+        try:
+            facts = await fact_repository.get_recent(limit=PATTERN_SCAN_FACT_LIMIT)
+            await detector.scan_and_emit(facts)
+        except Exception:
+            logger.warning("Pattern scan failed; retrying next interval", exc_info=True)
+        await asyncio.sleep(PATTERN_SCAN_INTERVAL_SECONDS)
 
 
 async def _initialize_minion_service(cortex: CortexApp) -> None:
