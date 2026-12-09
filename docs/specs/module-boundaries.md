@@ -209,10 +209,15 @@ legal only if it does not close a cycle (`acyclic_siblings`).
 | 3 | consumers | `eval`, `trace` |
 | 4 | agentic core | `agentic` |
 | 5 | services | `services` |
-| 6 | modules | `sessions`, `memory`, `validation`, `goals`, `minions`, `rules`, `learning` |
-| 7 | primitives | `events`, `llm`, `tools`, `db` |
-| 8 | foundation | `config`, `logging`, `safety` |
-| 9 | shared | `shared` |
+| 6 | host access | `hostaccess` (the host sidecar process, #120) |
+| 7 | modules | `sessions`, `memory`, `validation`, `goals`, `minions`, `rules`, `learning` |
+| 8 | primitives | `events`, `llm`, `tools`, `db` |
+| 9 | foundation | `config`, `logging`, `safety` |
+| 10 | shared | `shared` |
+
+Group 6 is the host sidecar (#120): it is a separate deployable, so it sits above the primitives
+it executes with (`tools`) and below the container's own modules; a `forbidden` contract keeps
+every container module out of it, and `tests/unit/test_access_boundary.py` proves the runtime fact.
 
 `eval` and `trace` sit above `agentic` because they *drive or consume* the loop
 (the harness builds a real `AgentLoop`; the recorder consumes its event stream).
@@ -253,6 +258,7 @@ the only one between the two modules after the move.
 | `trace` | pseudonymized event persistence and audit | import `agentic` for the event types (they live in `shared`) |
 | `eval` | the harness | import `orchestration` or `integration` |
 | `api` | HTTP contracts | import `agentic` for the event types (they live in `shared`) |
+| `hostaccess` | the host access policy, its audit trail and the sidecar process | be imported by any container module (a `forbidden` contract names them all) |
 
 ### System invariants
 

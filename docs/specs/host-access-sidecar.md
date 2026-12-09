@@ -116,14 +116,15 @@ host sidecar are two processes, so the pieces they share cannot be the pieces ei
 
 The boundary is enforced, not documented:
 
-- `cortex.hostaccess` joins the `layers` contract in the **modules** group (above `tools`, below
-  `services`), so no primitive can reach up into it.
-- A `forbidden` contract stops the composition root from wiring it: `cortex.main`, `cortex.cli`,
-  `cortex.tools`, `cortex.agentic`, `cortex.api`, `cortex.services`, `cortex.eval` may not import
-  `cortex.hostaccess`. The layers check alone would not catch `main`/`cli`, which sit *above* the
+- `cortex.hostaccess` gets its own group in the `layers` contract, 6 of 10: above the primitives
+  it executes with (`tools`) and below the container's modules (`services` is 5, `hostaccess` 6,
+  `sessions`… 7), so nothing below can reach up into it.
+- A `forbidden` contract stops the composition root from wiring it: `cortex.api`, `cortex.agentic`,
+  `cortex.cli`, `cortex.eval`, `cortex.execution`, `cortex.interaction`, `cortex.main`,
+  `cortex.services`, `cortex.tools`, `cortex.trace` may not import `cortex.hostaccess`. The layers check alone would not catch `main`/`cli`, which sit *above* the
   modules group.
-- A `protected` contract makes `cortex.hostaccess.{policy,service,audit,server}` private to the
-  module (`allowed_importers`: `cortex.hostaccess`, `cortex.main`, `cortex.cli`), the same shape
+- A `protected` contract makes `cortex.hostaccess.{policy,service,audit,server,__main__}` private to
+  the module (`allowed_importers`: `cortex.hostaccess`, `cortex.main`, `cortex.cli`), the same shape
   every other module uses.
 - `tests/unit/test_access_boundary.py` proves the runtime fact behind both contracts: importing the
   container's tool surface does not put `cortex.hostaccess` in `sys.modules`, and the client module

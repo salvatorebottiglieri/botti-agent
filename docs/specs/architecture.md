@@ -258,6 +258,7 @@ inverse.
 |---|---|---|
 | The bundle | `src/cortex/shared/bundle.py` | `MemoryContext` (facts, personality, ambient, rules, `degraded_dimensions`), `PersonalityContext`, `AmbientContext` — what the Memory Module contributes to a reasoning step |
 | The loop's events | `src/cortex/shared/loop_events.py` | `LoopEvent` and its seven subclasses (`thinking`, `text`, `tool_start`, `tool_done`, `done`, `ask_user`, `error`); `event_type` is the wire name, `to_dict()` the JSON form |
+| The access wire | `src/cortex/shared/access.py` | `AccessRequest` / `AccessResponse` / `AccessStatus`, the consent vocabulary and `CONSENT_CONTROL` — the envelope the container's executor and the host sidecar both speak (#120, ADR-0025); it carries no path, no policy and no secret |
 
 `shared` imports nothing from `cortex` at runtime: its only `cortex` imports
 are `Fact`, `Rule` and `UsageStats` under `if TYPE_CHECKING:`. A type it needs
