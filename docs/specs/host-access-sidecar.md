@@ -239,7 +239,12 @@ runtime and the record. Sub-issues of #120, native blocking edges set on the tra
 
 ## Delivery
 
-To be filled by phase 6.
+One PR for the four tickets: the chain is linear and one security boundary is easier to review whole than in four slices. Every row names the same PR.
+
+- #202 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/212 · Model: docs/models/host-access-sidecar.md · Mutation: host-access-sidecar-202-mutation-r2
+- #203 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/212 · Model: docs/models/host-access-sidecar.md · Mutation: n/a — the laws this client implements are pinned by host-access-sidecar-202-mutation-r2 (L1, L2, L3, L4, L9, L10) and host-access-sidecar-204-mutation-r2 (L5, L7, L8), and the seam itself by the wiring tests
+- #204 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/212 · Model: docs/models/host-access-sidecar.md · Mutation: host-access-sidecar-204-mutation-r2
+- #205 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/212 · Model: docs/models/host-access-sidecar.md · Mutation: host-access-sidecar-205-mutation
 
 ## Program Design
 
