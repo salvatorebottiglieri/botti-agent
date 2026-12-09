@@ -7,25 +7,6 @@ Shape of the change, as built. The spec is `docs/specs/datalog-detectors.md`; th
 `docs/adr/0025-datalog-pattern-detectors.md`. The machine part is the `json design` block at the
 bottom: call stack, file tree, signatures, data flow, and one contract per call with its exits.
 
-## Call stack
-
-```diff
- main.initialize_app
-+  PatternDetector(builtin_catalogue(), LogicEngine(), emitter)
-+    catalogue.validate_rule(rule)            per rule, at construction
-+      LogicEngine.rule_shape(clause)
-+      LogicEngine.evaluate_rule([], clause)
-+
- main._pattern_scan_loop                       hourly background task
-+  FactRepository.get_by_type(type, limit)     one read per projected fact type
-+  PatternDetector.scan_and_emit(facts)
-+    PatternDetector.scan(facts)               per rule: filter -> project -> evaluate -> match
-+      projection.project_facts(window)
-+      LogicEngine.evaluate_rule(atoms, clause)
-+      PatternDetector._match(answer)          answers -> PatternMatch (min confidence)
-+    EventEmitter.emit(pattern.detected, payload, salience=confidence)
-```
-
 ## File tree
 
 ```diff
@@ -201,7 +182,7 @@ discarded rather than emitted unexplained.
   effect, and nothing asks yet.
 - **Consequences**: a pattern is news up to an hour late; a fact older than the horizon (500 of
   its type) is invisible even inside its rule's window; a failure costs one interval and is not
-  retried sooner; the announced set is in memory, so a restart re-announces.
+  retried sooner.
 - **Owner sign-off**: 2026-12-09 — "Wire it into the production composition root
   (src/cortex/main.py) or the module's published interface so it is reachable, not a library
   nobody calls."
@@ -296,56 +277,56 @@ own (the PyDatalog library is called directly, not faked).
      "exits": [
        {"kind": "returns", "type": "RuleShape", "handled_at": "src/cortex/learning/patterns/catalogue.py:70"},
        {"kind": "absent", "type": "cannot be absent", "handled_at": "a clause either parses into a RuleShape or raises; src/cortex/validation/logic_engine.py:351"},
-       {"kind": "raises", "type": "RuleCatalogueError", "handled_at": "src/cortex/learning/patterns/catalogue.py:74 (wraps the engine's ValueError)"},
+       {"kind": "raises", "type": "RuleCatalogueError", "handled_at": "src/cortex/learning/patterns/catalogue.py:73 (wraps the engine's ValueError)"},
        {"kind": "effect", "type": "none", "handled_at": null}
      ]},
     {"site": "catalogue.validate_rule", "callee": "engine.evaluate_rule",
      "exits": [
        {"kind": "returns", "type": "list[tuple[str, ...]]", "handled_at": "src/cortex/learning/patterns/catalogue.py:71 (result discarded: this is a load check)"},
        {"kind": "absent", "type": "empty list", "handled_at": "src/cortex/learning/patterns/catalogue.py:71 (no facts, so no answer; the call only proves the rule loads)"},
-       {"kind": "raises", "type": "RuleCatalogueError", "handled_at": "src/cortex/learning/patterns/catalogue.py:74"},
+       {"kind": "raises", "type": "RuleCatalogueError", "handled_at": "src/cortex/learning/patterns/catalogue.py:73"},
        {"kind": "effect", "type": "asserts and clears the process-global PyDatalog session", "handled_at": "src/cortex/validation/logic_engine.py:335"}
      ]},
     {"site": "detector.PatternDetector.__init__", "callee": "catalogue.validate_rule",
      "exits": [
        {"kind": "returns", "type": "None", "handled_at": "src/cortex/learning/patterns/detector.py:106"},
-       {"kind": "absent", "type": "cannot be absent", "handled_at": "the loop runs over every rule; none is skipped (src/cortex/learning/patterns/detector.py:105)"},
+       {"kind": "absent", "type": "cannot be absent", "handled_at": "the loop runs over every rule; none is skipped (src/cortex/learning/patterns/detector.py:102)"},
        {"kind": "raises", "type": "RuleCatalogueError", "handled_at": "src/cortex/main.py:286 (construction at startup fails loudly)"},
        {"kind": "effect", "type": "none", "handled_at": null}
      ]},
     {"site": "main._pattern_scan_loop", "callee": "facts.FactRepository.get_by_type",
      "exits": [
-       {"kind": "returns", "type": "list[Fact]", "handled_at": "src/cortex/main.py:536"},
-       {"kind": "absent", "type": "empty list", "handled_at": "src/cortex/main.py:540 (the scan runs over the other types' facts)"},
-       {"kind": "raises", "type": "database exceptions", "handled_at": "src/cortex/main.py:541 (logged, the interval is lost)"},
-       {"kind": "effect", "type": "one SELECT per projected fact type", "handled_at": "src/cortex/main.py:533"}
+       {"kind": "returns", "type": "list[Fact]", "handled_at": "src/cortex/main.py:539"},
+       {"kind": "absent", "type": "empty list", "handled_at": "src/cortex/main.py:546 (the scan runs over the other types' facts)"},
+       {"kind": "raises", "type": "database exceptions", "handled_at": "src/cortex/main.py:544 (logged, the interval is lost)"},
+       {"kind": "effect", "type": "one SELECT per projected fact type", "handled_at": "src/cortex/main.py:539"}
      ]},
     {"site": "main._pattern_scan_loop", "callee": "detector.PatternDetector.scan_and_emit",
      "exits": [
-       {"kind": "returns", "type": "list[PatternMatch]", "handled_at": "src/cortex/main.py:540 (result discarded: the events are the output)"},
-       {"kind": "absent", "type": "empty list", "handled_at": "src/cortex/main.py:543 (nothing new, the loop sleeps)"},
-       {"kind": "raises", "type": "Exception", "handled_at": "src/cortex/main.py:541 (logged, the interval is lost)"},
+       {"kind": "returns", "type": "list[PatternMatch]", "handled_at": "src/cortex/main.py:546 (result discarded: the events are the output)"},
+       {"kind": "absent", "type": "empty list", "handled_at": "src/cortex/main.py:546 (nothing new, the loop sleeps)"},
+       {"kind": "raises", "type": "Exception", "handled_at": "src/cortex/main.py:544 (logged, the interval is lost)"},
        {"kind": "effect", "type": "publishes pattern.detected", "handled_at": "src/cortex/learning/patterns/detector.py:181"}
      ]},
     {"site": "detector.PatternDetector.scan_and_emit", "callee": "detector.PatternDetector.scan",
      "exits": [
        {"kind": "returns", "type": "list[PatternMatch]", "handled_at": "src/cortex/learning/patterns/detector.py:170"},
        {"kind": "absent", "type": "empty list", "handled_at": "src/cortex/learning/patterns/detector.py:170 (an empty set of fresh matches means no event)"},
-       {"kind": "raises", "type": "cannot raise", "handled_at": "every rule was validated in __init__ (src/cortex/learning/patterns/detector.py:105), so scan cannot see an invalid rule"},
+       {"kind": "raises", "type": "cannot raise", "handled_at": "every rule was validated in __init__ (src/cortex/learning/patterns/detector.py:102), so scan cannot see an invalid rule"},
        {"kind": "effect", "type": "none (pure)", "handled_at": null}
      ]},
     {"site": "detector.PatternDetector.scan", "callee": "projection.project_facts",
      "exits": [
        {"kind": "returns", "type": "list[str]", "handled_at": "src/cortex/learning/patterns/detector.py:121"},
-       {"kind": "absent", "type": "facts without merchant, numeric amount or place", "handled_at": "src/cortex/learning/patterns/projection.py:49 (skipped, not an error)"},
-       {"kind": "raises", "type": "cannot raise", "handled_at": "pure formatting of sanitised values through ground_atom: src/cortex/learning/patterns/projection.py:62"},
+       {"kind": "absent", "type": "facts without merchant, numeric amount or place", "handled_at": "src/cortex/learning/patterns/projection.py:56 (skipped, not an error)"},
+       {"kind": "raises", "type": "cannot raise", "handled_at": "pure formatting of sanitised values through ground_atom: src/cortex/learning/patterns/projection.py:59"},
        {"kind": "effect", "type": "none (pure)", "handled_at": null}
      ]},
     {"site": "detector.PatternDetector.scan", "callee": "engine.evaluate_rule",
      "exits": [
        {"kind": "returns", "type": "list[tuple[str, ...]]", "handled_at": "src/cortex/learning/patterns/detector.py:121"},
        {"kind": "absent", "type": "empty list", "handled_at": "src/cortex/learning/patterns/detector.py:121 (no match in the window, no PatternMatch)"},
-       {"kind": "raises", "type": "cannot raise", "handled_at": "the rule passed validate_rule at construction (src/cortex/learning/patterns/detector.py:105)"},
+       {"kind": "raises", "type": "cannot raise", "handled_at": "the rule passed validate_rule at construction (src/cortex/learning/patterns/detector.py:102)"},
        {"kind": "effect", "type": "clears the process-global PyDatalog session", "handled_at": "src/cortex/validation/logic_engine.py:346"}
      ]},
     {"site": "detector.PatternDetector.scan_and_emit", "callee": "events.EventEmitter.emit",
@@ -353,7 +334,7 @@ own (the PyDatalog library is called directly, not faked).
        {"kind": "returns", "type": "None", "handled_at": "src/cortex/learning/patterns/detector.py:181"},
        {"kind": "absent", "type": "None", "handled_at": "src/cortex/learning/patterns/detector.py:180 (no bus configured: the match is still returned)"},
        {"kind": "raises", "type": "publish failures", "handled_at": "src/cortex/events/emitter.py:47 (swallowed and logged: the scan never fails on the bus)"},
-       {"kind": "effect", "type": "publishes pattern.detected with salience=confidence", "handled_at": "src/cortex/learning/patterns/detector.py:183"}
+       {"kind": "effect", "type": "publishes pattern.detected with salience=confidence", "handled_at": "src/cortex/learning/patterns/detector.py:184"}
      ]}
   ]
 }

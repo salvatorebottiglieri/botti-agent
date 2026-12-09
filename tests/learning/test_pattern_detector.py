@@ -22,6 +22,7 @@ from cortex.events.types import EventTypes
 from cortex.learning.patterns import (
     PatternDetector,
     PatternRule,
+    RuleCatalogueError,
     builtin_catalogue,
     load_catalogue,
 )
@@ -186,6 +187,20 @@ def test_an_answer_that_cannot_cite_its_facts_is_discarded():
     )
 
     assert make_detector((misdeclared,)).scan([payment_fact("netflix", 12.99)]) == []
+
+
+def test_a_hand_built_rule_is_validated_at_construction():
+    """A detector built around a rule it could not explain fails before it scans."""
+    bad = PatternRule(
+        name="bad",
+        description="A rule over a predicate no projector emits.",
+        window_days=90,
+        output=("merchant",),
+        clause="bad(Merchant, Id) <= nope(Merchant, Id)",
+    )
+
+    with pytest.raises(RuleCatalogueError, match="no projector emits nope"):
+        make_detector((bad,))
 
 
 def test_a_routine_place_is_detected():

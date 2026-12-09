@@ -22,7 +22,7 @@ A rule catalogue evaluated by the existing PyDatalog engine over the fact store:
 ## User Stories
 
 1. As the user, I can see why Cortex thinks a pattern exists, with the facts that support it.
-2. As the maintainer, adding a detector is adding a `.dl`-style rule, not a code path.
+2. As the maintainer, adding a pattern is adding a `.dl` rule, not a code path.
 
 ## Premises
 

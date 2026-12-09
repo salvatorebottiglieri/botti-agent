@@ -38,7 +38,7 @@ def _write(directory: Path, name: str, text: str) -> Path:
 
 
 def test_the_shipped_catalogue_loads_its_rules():
-    """The built-in catalogue is the two detectors this slice ships."""
+    """The built-in catalogue is the two pattern rules this slice ships."""
     rules = builtin_catalogue()
 
     assert [(rule.name, rule.window_days, rule.output) for rule in rules] == [
