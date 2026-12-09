@@ -58,6 +58,347 @@ Model skipped — no flow, no interaction, no new lifecycle entity: a detector e
 
 - #122 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/201 · Model: n/a — no new state machine or lifecycle entity · Mutation: none — no migration, no new table; the rules are files under `src/cortex/learning/patterns/rules/`
 
+## System Architecture
+
+> Phase 3 of the workflow. Contracts and boundaries only; the diagrams are in `## Sequence`.
+> Decision and rejected alternatives: `docs/adr/0025-datalog-pattern-detectors.md`.
+> Deployment: one process, no service, no endpoint, no stored data.
+
+### Classification
+
+The feature adds one background interaction — a scheduled scan reads facts, evaluates a rule,
+publishes an event — plus a data format (the rule file) and an event schema. It adds no
+endpoint, no table and no state machine: the detector is stateless and a scan is idempotent
+over the same facts. The artifacts that apply are the call contracts below, the event payload,
+the module-map diff and the system invariants.
+
+### Components and contracts
+
+| Component | Where | Call contract | Caller |
+|---|---|---|---|
+| Catalogue loader | `cortex.learning.patterns.catalogue` | `load_catalogue(directory) -> tuple[PatternRule, ...]` | the composition root at startup |
+| Projection | `cortex.learning.patterns.projection` | `project_facts(facts) -> list[str]` (ground atoms) | the detector, per rule |
+| Detector | `cortex.learning.patterns.detector` | `scan(facts) -> list[PatternMatch]`, `scan_and_emit(facts) -> list[PatternMatch]` | the scan loop |
+| Logic engine | `cortex.validation.LogicEngine` | `evaluate_rule(facts, rule) -> list[tuple[str, ...]]`, plus `rule_shape`, `ground_atom` | the detector and the catalogue |
+| Fact read | `cortex.memory.interfaces.FactRepository` | `get_by_type(fact_type, *, limit, active_only) -> list[Fact]` | the scan loop |
+| Event bus | `cortex.events` | `EventEmitter.emit("pattern.detected", payload, salience=…)` | the detector |
+
+```text
+load_catalogue(directory: Path) -> tuple[PatternRule, ...]
+  in:    a directory of *.dl files
+  out:   the rules in file-name order; each with name, description, window_days, output, clause
+  exits: ok | RuleCatalogueError — bad header, name ≠ file stem, non-positive window,
+         empty/duplicate output, clause outside the strict grammar, a body predicate no
+         projector emits, no head argument left for a fact id
+  side effects: none; each clause is validated by the engine once at load
+
+project_facts(facts: Sequence[Fact]) -> list[str]
+  in:    active facts already filtered to a rule's window
+  out:   one ground atom per projectable fact, group order then (created_at, id) order
+  exits: ok | ok with skipped facts (no merchant, non-numeric amount, no place)
+  pure, no I/O; the fact id is always the atom's last argument
+
+evaluate_rule(facts: Sequence[str], rule: str) -> list[tuple[str, ...]]
+  in:    ground atoms (as ground_atom produces) and one rule clause
+  out:   the ground answers of the rule's head, sorted and duplicate-free
+  exits: ok | ok empty | ValueError — a fact not ground, a rule outside the grammar, a head
+         variable the body cannot bind, or a program PyDatalog refuses (SystemExit included)
+  side effects: holds the process-global engine lock; clears the PyDatalog session before and
+         after, so one call cannot see another's program
+
+scan(facts: Sequence[Fact]) -> list[PatternMatch]
+  in:    the facts the scan read; each rule filters them to its own window
+  out:   rule order, then the engine's sorted answers; facts in head order, confidence = min
+  exits: ok | ok empty; no exception by design — every rule was validated at construction
+  pure; no I/O
+
+scan_and_emit(facts: Sequence[Fact]) -> list[PatternMatch]
+  out:   the matches published by this scan (an unchanged pattern is silent)
+  exits: ok (published) | ok empty | ok with the emit failure swallowed and logged by
+         EventEmitter — the detector never raises because the bus is down
+  side effects: publishes pattern.detected; replaces the in-memory announced set
+```
+
+**Published interface (the door).** `cortex.learning.__init__` publishes `PatternDetector`,
+`PatternMatch`, `PatternRule`, `builtin_catalogue` and `PROJECTED_FACT_TYPES`; the composition
+root and the tests may also import `cortex.learning.patterns` (ADR-0023: the root builds the
+concretes, tests may reach in). No other module imports the sub-package.
+
+### Module map
+
+No module is created. `learning` grows a sub-package and two downward edges; both are already
+legal in the enforced order (ADR-0022, group 6 to group 6, acyclic):
+
+| Module | Bounded context (`CONTEXT.md`) | Published interface (diff) | Owns (stored data) | Depends on (diff) | Publishes events |
+|---|---|---|---|---|---|
+| `learning` | Pattern detector (+ the ESN, ADR-0001) | `+` `PatternDetector`, `PatternMatch`, `PatternRule`, `builtin_catalogue`, `PROJECTED_FACT_TYPES` | — (the rules are files in the package; facts belong to `memory`) | `+` `validation` (the engine), `+` `memory` (`Fact`, `FactType`), `events` | `pattern.detected` (after the scan; subscribers run after the publish, best-effort, no transaction) |
+| `validation` | Symbolic consistency (ADR-0007) | `+` `RuleShape`, `ground_atom`; `LogicEngine` gains `evaluate_rule`, `rule_shape` | — | `memory` (unchanged) | unchanged |
+| `memory` | Fact + evidence | unchanged (read-only use) | `facts`, `evidence` | unchanged | unchanged |
+| `main` | Composition root | — | — | `+` `learning` | — |
+
+```mermaid
+flowchart LR
+  main --> learning
+  main --> memory
+  learning --> validation
+  learning --> memory
+  learning --> events
+```
+
+No `protected` contract is added (ADR-0023 lists five door modules; `learning` is not one),
+and the enforced order gains no entry: the two new edges go down to the same group and close no
+cycle — `uv run lint-imports` is the check, and it stayed at 10 contracts kept.
+
+### Data model
+
+No stored data. Two schemas are added, both in `# The subsystem, as built`:
+`## Rule file format` (the `.dl` file: header keys plus one Datalog clause) and
+`## pattern.detected payload` (the event schema an external consumer would read). The event is
+the feature's external contract: adding, renaming or removing a payload field is a wire change.
+
+### System invariants
+
+Every row is a law of the feature or a law of the module map (modular-monolith), with the check
+that fails when it breaks and the test that pins it. `[prompt — no mechanical check]` marks the
+module laws ADR-0023 defers to review (it keeps `tests/` outside the contracts).
+
+| Invariant (law) | Negation → the check that fails | Verified in |
+|---|---|---|
+| A rule never sees a fact older than its own `window_days` | three charges at 100/95/91 days with a 90-day window still produce a match | `tests/learning/test_pattern_detector.py::test_a_rule_does_not_see_a_fact_outside_its_window` |
+| Every emitted pattern cites at least one distinct, active, in-window fact; a rule with no room for a fact id is refused at load | a match with an empty, repeated or unknown id list is emitted; or a rule with `output` covering the whole head loads | `tests/learning/test_pattern_detector.py::test_a_recurring_payment_is_detected_and_cites_its_facts`, `tests/learning/test_pattern_catalogue.py::test_a_head_layout_without_room_for_a_fact_id_is_refused` |
+| A rule is data, never code: only the strict Datalog subset loads | a clause naming a Python builtin, a comparison or arithmetic is accepted | `tests/learning/test_pattern_catalogue.py::test_a_rule_outside_the_strict_grammar_is_refused`, `tests/validation/test_logic_engine_evaluate.py::test_a_rule_outside_the_strict_grammar_is_refused` |
+| A rule body names only predicates a projector emits | a rule over an unprojected predicate loads and silently never fires | `tests/learning/test_pattern_catalogue.py::test_a_body_predicate_no_projector_emits_is_refused` |
+| Adding a rule is adding a file: the detector loop does not change | a new `.dl` over a projected predicate needs a code edit, or does not fire | `tests/learning/test_pattern_detector.py::test_a_new_rule_file_is_a_new_pattern_with_no_loop_change` |
+| A pattern's confidence is the weakest cited fact's confidence | the average (or the first fact) is reported instead | `tests/learning/test_pattern_detector.py::test_confidence_is_the_weakest_supporting_fact` |
+| A pattern is announced when it appears and when it returns; an unchanged pattern is silent | every scan re-emits, or a returning pattern is never announced again | `tests/learning/test_pattern_detector.py::test_a_pattern_is_announced_once_while_it_stays_detected`, `tests/learning/test_pattern_detector.py::test_a_pattern_that_disappears_and_returns_is_news_again` |
+| The payload explains the pattern: rule, values, window, fact ids, the cited facts, the clause, the timestamp | an emitted payload lacks a field, or presents an amount band as the amount the user paid | `tests/learning/test_pattern_detector.py::test_the_event_payload_is_explainable` |
+| The scan reads the most recent facts of each projected fact type | one recency query across all types lets a high-volume type evict every payment | `tests/unit/test_main_wiring.py::test_the_pattern_scan_reads_each_projected_fact_type` |
+| A failed scan costs one interval and never kills the loop | a repository or detector error ends the background task | `tests/unit/test_main_wiring.py::test_the_pattern_scan_logs_and_survives_a_failed_read` |
+| Module law 1: one module, one bounded context — detection lives in `learning` | detection logic appears in a second module | `tests/unit/test_module_boundaries.py` (module map, review) |
+| Module law 2: other modules depend only on `learning`'s door | a module imports `cortex.learning.patterns` | `[prompt — no mechanical check]` — review of `docs/specs/architecture.md` (published interface) |
+| Module law 3: stored data belongs to `memory`; the detectors store nothing | a pattern, a rule or a scan state is written to a table | `[prompt — no mechanical check]` — review of `src/cortex/learning/patterns/` (no DB import) |
+| Module law 4: the module graph is acyclic and every edge is declared | an upward or cyclic import between `learning`, `validation`, `memory` | `tests/unit/test_module_boundaries.py::test_whole_map_contracts_carry_no_exception_list` (the `layers`/`acyclic_siblings` contracts) |
+| Module law 5: call for an answer, event for a reaction | the detector writes a fact instead of publishing, or subscribers run inside a transaction | `tests/learning/test_pattern_detector.py::test_the_event_payload_is_explainable` (published on the bus, after the scan) |
+| Module law 6: the shared kernel imports no module | `cortex.shared` gains a runtime import, or a pattern type moves into it | `tests/unit/test_module_boundaries.py::test_the_shared_kernel_imports_no_module` |
+| Module law 7: a module's tests exercise it through its published interface | a test drives the detector through a private seam while the door is untested | `[prompt — no mechanical check]` — review; ADR-0023 keeps `tests/` outside the contracts |
+
+## Sequence
+
+The one interaction: the scheduled scan. The rule catalogue is loaded once, at wiring time.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant Root as main (composition root)
+  participant Repo as memory.FactRepository
+  participant Det as PatternDetector
+  participant Eng as validation.LogicEngine
+  participant Bus as events.EventBus
+
+  Note over Root: startup
+  Root->>Det: PatternDetector(builtin_catalogue(), LogicEngine(), emitter)
+  Det->>Eng: rule_shape / evaluate_rule([], rule) per rule
+  Eng-->>Det: shape or ValueError (catalogue refused)
+
+  loop every PATTERN_SCAN_INTERVAL_SECONDS
+    Root->>Repo: get_by_type(type, limit=500) for each projected type
+    Repo-->>Root: active facts
+    Root->>Det: scan_and_emit(facts)
+    loop each rule, in catalogue order
+      Det->>Det: filter to created_at >= now - window_days
+      Det->>Det: project(window) -> ground atoms
+      Det->>Eng: evaluate_rule(atoms, rule)
+      Eng-->>Det: sorted ground answers
+      Det->>Det: map ids to facts, min(confidence), build PatternMatch
+    end
+    Det->>Bus: emit pattern.detected (payload, salience=confidence) for new signatures
+  end
+```
+
+## Program Design
+
+_CLASSIFY: feature — new package, new functions, a new data format and event schema, new
+background control flow._
+
+The machine part of the design — call stack, file tree, signatures, data flow, one contract per
+call with its four exits, the premises and the owner-signed decisions — lives on the branch at
+`docs/design/datalog-detectors.md`. `python3 guards/check_design.py docs/design/datalog-detectors.md .`
+exits **0**: 11 signatures `compatible`, coherence clean, every dispatchable exit placed, no
+external frontier.
+
+### Call-stack tree
+
+```diff
+ main.initialize_app
++  PatternDetector(builtin_catalogue(), LogicEngine(), emitter)
++    catalogue.validate_rule(rule)            per rule, at construction
++      LogicEngine.rule_shape(clause)
++      LogicEngine.evaluate_rule([], clause)
++
+ main._pattern_scan_loop                       hourly background task
++  FactRepository.get_by_type(type, limit)     one read per projected fact type
++  PatternDetector.scan_and_emit(facts)
++    PatternDetector.scan(facts)               per rule: filter -> project -> evaluate -> match
++      projection.project_facts(window)
++      LogicEngine.evaluate_rule(atoms, clause)
++      PatternDetector._match(answer)          answers -> PatternMatch (min confidence)
++    EventEmitter.emit(pattern.detected, payload, salience=confidence)
+```
+
+### File-tree diff
+
+```diff
+ src/cortex
+ ├── learning
+ │   ├── __init__.py                      ~ door: + PatternDetector, PatternMatch, PatternRule,
+ │                                          builtin_catalogue, PROJECTED_FACT_TYPES
+ │   └── patterns                         + NEW package
+ │       ├── __init__.py                  + sub-package door
+ │       ├── catalogue.py                 + PatternRule, load_catalogue, builtin_catalogue,
+ │                                          validate_rule, RuleCatalogueError
+ │       ├── projection.py                + project_facts; the projector table and its two
+ │                                          derived constants
+ │       ├── detector.py                  + PatternDetector, PatternMatch
+ │       └── rules
+ │           ├── recurring_payment.dl     + data — one rule, no code
+ │           └── routine_place.dl         + data — one rule, no code
+ ├── validation
+ │   ├── __init__.py                      ~ door: + RuleShape, ground_atom
+ │   └── logic_engine.py                  ~ + ground_atom, evaluate_rule, rule_shape
+ └── main.py                              ~ + the detector and the hourly scan task
+```
+
+### Type signatures
+
+```python
+# src/cortex/learning/patterns/catalogue.py
+def load_catalogue(directory: Path) -> tuple[PatternRule, ...]
+def builtin_catalogue() -> tuple[PatternRule, ...]
+def validate_rule(engine: LogicEngine, rule: PatternRule) -> None
+
+# src/cortex/learning/patterns/projection.py
+def project_facts(facts: Sequence[Fact]) -> list[str]
+def amount_band(amount: object) -> str | None
+
+# src/cortex/learning/patterns/detector.py
+class PatternDetector:
+    def __init__(self, rules: Sequence[PatternRule], engine: LogicEngine, *,
+                 emitter: EventEmitter | None = None,
+                 clock: Callable[[], datetime] = _utcnow) -> None
+    def scan(self, facts: Sequence[Fact]) -> list[PatternMatch]
+    async def scan_and_emit(self, facts: Sequence[Fact]) -> list[PatternMatch]
+
+# src/cortex/validation/logic_engine.py   (published by cortex.validation)
+def ground_atom(predicate: str, *values: object) -> str
+class LogicEngine:
+    def evaluate_rule(self, facts: list[str], rule: str) -> list[tuple[str, ...]]
+    def rule_shape(self, rule: str) -> RuleShape
+
+# src/cortex/main.py
+async def _pattern_scan_loop(detector: Any, fact_repository: Any) -> None
+```
+
+### Contracts and their exits
+
+| Contract | Four exits |
+|---|---|
+| `load_catalogue` → `validate_rule` | returns the rules · no `.dl` file → empty tuple (the root wires a detector with no rule) · `RuleCatalogueError` prefixed per file, startup fails · no effect |
+| `validate_rule` → `rule_shape` | returns `RuleShape` · cannot be absent (parses or raises) · `RuleCatalogueError` wraps the engine's `ValueError` · no effect |
+| `validate_rule` → `evaluate_rule` | empty answers over no facts (a load check) · cannot be absent · `RuleCatalogueError` · asserts and clears the global PyDatalog session |
+| `PatternDetector.__init__` → `validate_rule` | returns `None` per rule · cannot be absent (no rule skipped) · `RuleCatalogueError` fails startup · no effect |
+| `scan_and_emit` → `scan` | returns matches · empty list = nothing matched · cannot raise (rules validated at construction) · pure |
+| `scan` → `project_facts` | returns atoms · a fact without merchant/amount/place is skipped · cannot raise (sanitised formatting) · pure |
+| `scan` → `evaluate_rule` | returns ground answers · empty list = no match · cannot raise (validated rule) · clears the session |
+| `scan_and_emit` → `EventEmitter.emit` | returns `None` · no bus → still returns the match · publish failure swallowed and logged · publishes `pattern.detected` |
+| `_pattern_scan_loop` → `FactRepository.get_by_type` | returns facts · empty list · database exception caught by the loop's `except`, one interval lost · one SELECT per type |
+| `_pattern_scan_loop` → `scan_and_emit` | returns matches (discarded: events are the output) · empty list = nothing new · any exception caught, one interval lost · publishes |
+
+### Premises
+
+- PyDatalog is process-global and not re-entrant → **confirmed**
+  (`src/cortex/validation/logic_engine.py:36`, one lock, session cleared per call).
+- `FactRepository` exposes a per-type, limited, active-only read → **confirmed**
+  (`src/cortex/memory/interfaces.py:135`).
+- A bounded scan is cheap enough to run hourly → **confirmed** (measured 2026-12-09: 500 synthetic
+  facts, 54 matches, 194 ms).
+- Publishing cannot fail the scan: the bus tolerates no subscriber, the emitter swallows errors →
+  **confirmed** (`src/cortex/events/emitter.py:47`).
+
+## Decision — The detectors live in `learning/patterns`, not in `cortex.rules`
+
+- **Choice**: `src/cortex/learning/patterns/` with the rule files under `patterns/rules/`; no new
+  top-level module, no new `protected` contract. `cortex.rules` stays the learned-rule system
+  (ADR-0020).
+- **Alternatives rejected**: `cortex.rules` — two concepts under one module name, and the
+  learned-rule module is scored, staged, user-approved state, not a query; a new `cortex.patterns`
+  module — a layer entry, a `protected` contract and a module-map row for a subsystem whose only
+  producer and consumer are in `learning`; `learning/rules/` (the issue's illustrative path) — a
+  second thing called "rules" in the tree.
+- **Consequences**: `learning` gains two downward edges (`⇒ validation`, `⇒ memory`, both legal
+  and acyclic in ADR-0022's group 6), publishes five names through its door, and remains outside
+  ADR-0023's five protected modules (a `learning` contract is its own ticket).
+- **Owner sign-off**: 2026-12-09 — "Name collision, decide and document: `src/cortex/rules` is the
+  learned-rule system (ADR-0020, LLM-derived rules) — this issue's detectors are a different
+  concern (symbolic pattern detectors deriving patterns from facts). Put them where the module
+  boundaries allow (ADR-0022/0023, the import-linter contracts in pyproject.toml) and record the
+  decision in the commit message / a short note; do not duplicate or fork the LogicEngine."
+
+## Decision — A rule is a `.dl` file in the strict grammar, evaluated by the existing engine
+
+- **Choice**: one rule per `.dl` file — a `# key: value` header (`name`, `description`,
+  `window_days`, `output`) and one Datalog clause in the subset `LogicEngine` already parses; the
+  engine gains `evaluate_rule`/`rule_shape`/`ground_atom` rather than a second wrapper.
+- **Alternatives rejected**: full Prolog handed to `pyParser` (aggregations and comparisons, as
+  the research note sketches) — a data file becomes executable Python, the failure ADR-0007's
+  strict parser exists to prevent; a forked PyDatalog engine in `learning` — two parsers, two
+  sanitisation rules; rules in code — the issue requires adding a rule to need no loop change.
+- **Consequences**: a rule cannot compare, negate or aggregate; the missing power is one projector
+  row (Python) per fact type, which is reviewable code. Adding a rule over a projected predicate
+  is one file; a rule over a new fact type needs a projector.
+- **Owner sign-off**: 2026-12-09 — "Scope to the issue's acceptance criteria: one real detector
+  proving the shape, rules as data (adding a rule needs no change to the detector loop),
+  explainable `pattern.detected` payloads with supporting fact ids, no detection outside the rule
+  window. No new dependency (pydatalog is already there). No drive-by refactors."
+
+## Decision — The `pattern.detected` payload is the feature's wire contract
+
+- **Choice**: `rule`, `description`, `values` (output names; an amount is `amount_band`),
+  `confidence` (min of the cited facts), `window_days`, `fact_ids`, `facts` (id, type, natural
+  language, confidence), `derivation` (the clause), `detected_at`; published with
+  `source_module="learning"`, `session_id=None`, `salience=confidence`.
+- **Alternatives rejected**: only a score (the reservoir's readout already does that, and the
+  issue exists because it is unexplainable); only the fact ids (a consumer would rebuild the
+  values, a second matching implementation); a `Fact` or `Concept` per pattern instead of an event
+  — the scan would then read its own output, and no consumer writes patterns to memory.
+- **Consequences**: adding, renaming or removing a field is a wire change; the event is published
+  after the scan, best effort, no transaction, no outbox; a consumer that needs the pattern in
+  memory would have to subscribe.
+- **Owner sign-off**: 2026-12-09 — "explainable `pattern.detected` payloads with supporting fact
+  ids, no detection outside the rule window".
+
+## Decision — The scan is periodic and bounded per projected fact type
+
+- **Choice**: an hourly background task (`PATTERN_SCAN_INTERVAL_SECONDS = 3600`, the evidence
+  sweep's cadence) reads the most recent `PATTERN_SCAN_FACT_LIMIT = 500` active facts **of each
+  projected type**, then each rule narrows to its own window.
+- **Alternatives rejected**: evaluate the whole catalogue on every fact write — the fact store
+  writes on every sensory event, and a full evaluation per write is the cost the research note
+  warns about; one `get_recent` across all types — a high-volume type (activity, conversation
+  facts) would evict the payments, so `recurring_payment` could never fire in production; an
+  on-demand scan only when someone asks — `pattern.detected` would then be a request's side
+  effect, and nothing asks yet.
+- **Consequences**: a pattern is news up to an hour late; a fact older than the horizon (500 of
+  its type) is invisible even inside its rule's window; a failure costs one interval and is not
+  retried sooner; the announced set is in memory, so a restart re-announces.
+- **Owner sign-off**: 2026-12-09 — "Wire it into the production composition root
+  (src/cortex/main.py) or the module's published interface so it is reachable, not a library
+  nobody calls."
+
+## External fixtures
+
+None: the tests build `Fact` objects in code and call the PyDatalog library directly; no fixture
+stands in for a system the repo does not own.
+
 ---
 
 # The subsystem, as built
