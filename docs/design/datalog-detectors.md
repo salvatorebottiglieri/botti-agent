@@ -163,9 +163,17 @@ discarded rather than emitted unexplained.
   issue exists because it is unexplainable); only the fact ids (a consumer would rebuild the
   values, a second matching implementation); a `Fact` or `Concept` per pattern instead of an event
   — the scan would then read its own output, and no consumer writes patterns to memory.
+- **When it is published**: one pattern is one event while it lasts. The detector keeps the
+  signature `(rule, values)` of what it found and publishes only the new ones, so an unchanged
+  fact base is silent, a pattern that returns is news again, and a restart re-announces.
+  **Alternatives rejected**: publishing on every scan (an hourly duplicate per pattern, and a
+  consumer cannot tell a new pattern from a persisting one); a signature over the fact ids (the
+  next payment of a known subscription would be a new pattern); never pruning the remembered set
+  (a returning pattern would be lost).
 - **Consequences**: adding/renaming/removing a field is a wire change; the event is published
   after the scan, best effort, no transaction, no outbox; a consumer that needs the pattern in
-  memory would have to subscribe.
+  memory would have to subscribe. The announced set is in memory only, so a restart re-announces
+  the current patterns.
 - **Owner sign-off**: 2026-12-09 — "explainable `pattern.detected` payloads with supporting fact
   ids, no detection outside the rule window".
 
@@ -297,13 +305,13 @@ own (the PyDatalog library is called directly, not faked).
     {"site": "main._pattern_scan_loop", "callee": "facts.FactRepository.get_by_type",
      "exits": [
        {"kind": "returns", "type": "list[Fact]", "handled_at": "src/cortex/main.py:539"},
-       {"kind": "absent", "type": "empty list", "handled_at": "src/cortex/main.py:546 (the scan runs over the other types' facts)"},
+       {"kind": "absent", "type": "empty list", "handled_at": "src/cortex/main.py:538 (the extend over the other types' facts proceeds)"},
        {"kind": "raises", "type": "database exceptions", "handled_at": "src/cortex/main.py:544 (logged, the interval is lost)"},
        {"kind": "effect", "type": "one SELECT per projected fact type", "handled_at": "src/cortex/main.py:539"}
      ]},
     {"site": "main._pattern_scan_loop", "callee": "detector.PatternDetector.scan_and_emit",
      "exits": [
-       {"kind": "returns", "type": "list[PatternMatch]", "handled_at": "src/cortex/main.py:546 (result discarded: the events are the output)"},
+       {"kind": "returns", "type": "list[PatternMatch]", "handled_at": "src/cortex/main.py:543 (result discarded: the events are the output)"},
        {"kind": "absent", "type": "empty list", "handled_at": "src/cortex/main.py:546 (nothing new, the loop sleeps)"},
        {"kind": "raises", "type": "Exception", "handled_at": "src/cortex/main.py:544 (logged, the interval is lost)"},
        {"kind": "effect", "type": "publishes pattern.detected", "handled_at": "src/cortex/learning/patterns/detector.py:181"}
@@ -319,7 +327,7 @@ own (the PyDatalog library is called directly, not faked).
      "exits": [
        {"kind": "returns", "type": "list[str]", "handled_at": "src/cortex/learning/patterns/detector.py:121"},
        {"kind": "absent", "type": "facts without merchant, numeric amount or place", "handled_at": "src/cortex/learning/patterns/projection.py:56 (skipped, not an error)"},
-       {"kind": "raises", "type": "cannot raise", "handled_at": "pure formatting of sanitised values through ground_atom: src/cortex/learning/patterns/projection.py:59"},
+       {"kind": "raises", "type": "cannot raise", "handled_at": "pure formatting of sanitised values through ground_atom: src/cortex/learning/patterns/projection.py:63"},
        {"kind": "effect", "type": "none (pure)", "handled_at": null}
      ]},
     {"site": "detector.PatternDetector.scan", "callee": "engine.evaluate_rule",

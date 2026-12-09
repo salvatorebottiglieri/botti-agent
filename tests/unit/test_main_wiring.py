@@ -173,6 +173,7 @@ async def test_the_pattern_scan_reads_each_projected_fact_type():
 
     repository = MagicMock()
     repository.get_by_type = AsyncMock(return_value=[])
+    repository.get_recent = AsyncMock(return_value=[])
     detector = MagicMock()
     detector.scan_and_emit = AsyncMock(return_value=[])
 
