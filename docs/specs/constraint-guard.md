@@ -53,7 +53,7 @@ Model skipped — no flow, no interaction, no new state: a pure function over th
 
 ## Delivery
 
-- #123 — PR: <url> · Model: n/a — pure filter, no new entity or state · Mutation: <manifest>
+- #123 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/200 · Model: n/a — pure filter, no new entity or state · Mutation: constraint-guard-mutation
 
 ## Program Design
 
