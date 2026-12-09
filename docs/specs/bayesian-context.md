@@ -190,4 +190,8 @@ Published as sub-issues of #121, in dependency order. Work the frontier: a ticke
 
 ## Delivery
 
-To be filled by phase 6.
+- #206 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/211 · Model: docs/models/bayesian-context.md · Mutation: bayesian-context-mutation
+- #207 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/211 · Model: docs/models/bayesian-context.md · Mutation: bayesian-context-mutation
+- #208 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/211 · Model: docs/models/bayesian-context.md · Mutation: bayesian-context-mutation
+- #209 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/211 · Model: docs/models/bayesian-context.md · Mutation: bayesian-context-mutation
+- #210 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/211 · Model: docs/models/bayesian-context.md · Mutation: bayesian-context-mutation
