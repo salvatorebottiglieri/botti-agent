@@ -47,6 +47,16 @@ async def _wired(monkeypatch, settings: Settings):
 
     monkeypatch.setattr("cortex.main._feedback_drain_loop", hold_open)
 
+    patterns_started = asyncio.Event()
+    patterns_seen: list[object] = []
+
+    async def hold_patterns(detector, fact_repository) -> None:
+        patterns_seen.append((detector, fact_repository))
+        patterns_started.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr("cortex.main._pattern_scan_loop", hold_patterns)
+
     async def fake_minion_init(cortex) -> None:
         cortex.minion_service = MINION_SERVICE
 
@@ -64,7 +74,7 @@ async def _wired(monkeypatch, settings: Settings):
         cortex = await initialize_app()
 
     try:
-        yield cortex, started, seen
+        yield cortex, started, seen, patterns_seen
     finally:
         await cortex.shutdown()
 
@@ -88,6 +98,7 @@ async def access_wired_app(monkeypatch, tmp_path):
         yield wired
 
 
+
 async def test_the_root_builds_the_run_the_queue_and_the_drain(wired_app):
     from cortex.llm.wrapper import CircuitBreakerLLMClient
     from cortex.rules.attribution import AttributionRun
@@ -96,7 +107,7 @@ async def test_the_root_builds_the_run_the_queue_and_the_drain(wired_app):
     from cortex.rules.queue import FeedbackDrain, PostgresFeedbackQueue
     from cortex.rules.splits import SplitProposer
 
-    cortex, _, _ = wired_app
+    cortex, *_ = wired_app
 
     drain = cortex.feedback_drain
     assert isinstance(drain, FeedbackDrain)
@@ -117,7 +128,7 @@ async def test_the_root_builds_the_run_the_queue_and_the_drain(wired_app):
 async def test_the_state_dict_exposes_the_two_new_dependencies(wired_app):
     from cortex.api.dependencies import get_app_state
 
-    cortex, _, _ = wired_app
+    cortex, *_ = wired_app
 
     state = get_app_state()
     assert state["rule_service"] is cortex.rule_service
@@ -128,14 +139,14 @@ async def test_the_state_carries_the_minion_service_the_root_initialized(wired_a
     """The init runs after the state dict exists: the service must still reach it."""
     from cortex.api.dependencies import get_app_state
 
-    cortex, _, _ = wired_app
+    cortex, *_ = wired_app
 
     assert cortex.minion_service is MINION_SERVICE
     assert get_app_state()["minion_service"] is MINION_SERVICE
 
 
 async def test_the_drain_loop_is_started_with_the_drain(wired_app):
-    cortex, started, seen = wired_app
+    cortex, started, seen, _ = wired_app
 
     await asyncio.wait_for(started.wait(), timeout=1)
 
@@ -159,11 +170,69 @@ async def test_the_drain_loop_logs_and_survives_a_failed_drain(caplog):
     assert any("Feedback drain failed" in record.message for record in caplog.records)
 
 
+async def test_the_root_builds_the_pattern_detector_and_starts_its_scan(wired_app):
+    """#122: the catalogue reaches production through the root, with the bus."""
+    from cortex.events.emitter import EventEmitter
+    from cortex.learning.patterns import PatternDetector, builtin_catalogue
+
+    cortex, *_ , patterns_seen = wired_app
+
+    detector = cortex.pattern_detector
+    assert isinstance(detector, PatternDetector)
+    rules = detector._rules
+    assert [rule.name for rule in rules] == [rule.name for rule in builtin_catalogue()]
+    emitter = detector._emitter
+    assert isinstance(emitter, EventEmitter)
+    assert emitter._bus is cortex.event_bus
+    assert emitter._source_module == "learning"
+    assert [seen[0] for seen in patterns_seen] == [detector]
+    assert cortex.pattern_scan_task is not None
+    assert not cortex.pattern_scan_task.done()
+
+
+async def test_the_pattern_scan_reads_each_projected_fact_type():
+    """Per type, so a high-volume fact type cannot crowd the payments out."""
+    from cortex.learning import PROJECTED_FACT_TYPES
+    from cortex.main import _pattern_scan_loop
+
+    repository = MagicMock()
+    repository.get_by_type = AsyncMock(return_value=[])
+    repository.get_recent = AsyncMock(return_value=[])
+    detector = MagicMock()
+    detector.scan_and_emit = AsyncMock(return_value=[])
+
+    with patch("cortex.main.asyncio.sleep", AsyncMock(side_effect=asyncio.CancelledError)):
+        with pytest.raises(asyncio.CancelledError):
+            await _pattern_scan_loop(detector, repository)
+
+    assert [call.args[0] for call in repository.get_by_type.await_args_list] == list(
+        PROJECTED_FACT_TYPES
+    )
+    detector.scan_and_emit.assert_awaited_once_with([])
+
+
+async def test_the_pattern_scan_logs_and_survives_a_failed_read(caplog):
+    from cortex.main import _pattern_scan_loop
+
+    repository = MagicMock()
+    repository.get_by_type = AsyncMock(side_effect=RuntimeError("db down"))
+    detector = MagicMock()
+    detector.scan_and_emit = AsyncMock()
+
+    with patch("cortex.main.asyncio.sleep", AsyncMock(side_effect=asyncio.CancelledError)):
+        with caplog.at_level("WARNING", logger="cortex.main"):
+            with pytest.raises(asyncio.CancelledError):
+                await _pattern_scan_loop(detector, repository)
+
+    detector.scan_and_emit.assert_not_awaited()
+    assert any("Pattern scan failed" in record.message for record in caplog.records)
+
+
 async def test_the_rule_service_publishes_through_the_bus(wired_app):
     """#173: the promotion edge exists only if the service can publish at all."""
     from cortex.events.emitter import EventEmitter
 
-    cortex, _, _ = wired_app
+    cortex, *_ = wired_app
 
     emitter = cortex.rule_service._emitter
     assert isinstance(emitter, EventEmitter)
@@ -175,7 +244,7 @@ async def test_the_loop_reads_the_notices_the_root_built(wired_app):
     """One buffer: the object the loop drains is the object the bus feeds."""
     from cortex.agentic.notices import PromotionNotices
 
-    cortex, _, _ = wired_app
+    cortex, *_ = wired_app
 
     assert isinstance(cortex.promotion_notices, PromotionNotices)
     assert cortex.execution_module._agent_loop._notices is cortex.promotion_notices
@@ -184,7 +253,7 @@ async def test_the_loop_reads_the_notices_the_root_built(wired_app):
 async def test_the_notices_handler_is_subscribed_to_rule_promoted(wired_app):
     from cortex.events.types import EventTypes
 
-    cortex, _, _ = wired_app
+    cortex, *_ = wired_app
 
     subscriptions = {
         call.args[0]: call.args[1] for call in cortex.event_bus.subscribe.await_args_list
@@ -197,7 +266,7 @@ async def test_the_root_guards_tools_before_the_reasoner_sees_them(wired_app):
     """#123: building the guard is not enough — the loop's builder must own it."""
     from cortex.tools import ConstraintGuard
 
-    cortex, _, _ = wired_app
+    cortex, *_ = wired_app
 
     loop = cortex.execution_module._agent_loop
     assert isinstance(loop._context_builder._constraint_guard, ConstraintGuard)
@@ -270,7 +339,7 @@ async def test_access_off_keeps_todays_local_executor(wired_app):
     """``ACCESS_ENABLED=false`` (the default) leaves the composition root as it was."""
     from cortex.tools import DefaultToolExecutor
 
-    cortex, _, _ = wired_app
+    cortex, *_ = wired_app
 
     assert isinstance(cortex.base_executor, DefaultToolExecutor)
 
@@ -279,7 +348,7 @@ async def test_access_on_wires_the_sidecar_over_the_local_executor(access_wired_
     """``ACCESS_ENABLED=true`` swaps the executor and keeps everything else."""
     from cortex.tools import DefaultToolExecutor, SidecarToolExecutor
 
-    cortex, _, _ = access_wired_app
+    cortex, *_ = access_wired_app
     executor = cortex.base_executor
 
     assert isinstance(executor, SidecarToolExecutor)
@@ -302,7 +371,7 @@ async def test_host_access_keeps_the_five_tool_definitions(
         access={"enabled": access_enabled, "token_file": str(token_file)},
     )
 
-    async with _wired(monkeypatch, settings) as (cortex, _, _):
+    async with _wired(monkeypatch, settings) as (cortex, *_):
         definitions = (
             cortex.execution_module._agent_loop._context_builder._satisfiable_tools(uuid4())
         )

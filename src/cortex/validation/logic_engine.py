@@ -65,6 +65,14 @@ class _Atom:
 
 
 @dataclass(frozen=True)
+class RuleShape:
+    """What a rule catalogue needs to know about a clause before it runs it."""
+
+    arity: int
+    body_predicates: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class _Clause:
     """A parsed Datalog clause: a fact, or a rule with a body."""
 
@@ -226,6 +234,23 @@ def _sanitize_value(value: object) -> str:
     return _VALUE_SANITIZE_RE.sub("_", str(value).strip())
 
 
+def ground_atom(predicate: str, *values: object) -> str:
+    """Serialise a safe ground atom, the form ``evaluate_rule`` accepts as a fact.
+
+    The predicate is sanitised and refused when it could call Python code, since
+    ``pyDatalog`` compiles what it is given. Values are quoted and sanitised, so
+    a caller can project an arbitrary ``Fact`` into the program without escaping
+    the Datalog string.
+    """
+    sanitized_predicate = _sanitize_predicate(predicate)
+    if not sanitized_predicate or _is_unsafe_predicate(sanitized_predicate):
+        raise ValueError(f"predicate {predicate!r} is not allowed")
+    if not values:
+        raise ValueError("an atom needs at least one argument")
+    terms = ",".join(f"'{_sanitize_value(value)}'" for value in values)
+    return f"{sanitized_predicate}({terms})"
+
+
 class LogicEngine:
     """Checks a concept derivation against facts loaded as Datalog axioms."""
 
@@ -290,6 +315,95 @@ class LogicEngine:
                 )
 
             return ValidationResult(valid=True)
+
+    def evaluate_rule(self, facts: list[str], rule: str) -> list[tuple[str, ...]]:
+        """Return the ground answers of ``rule``'s head over ``facts``.
+
+        The general seam a pattern detector needs (ADR-0025): ``facts`` are
+        ground atoms in the form :func:`ground_atom` produces and ``rule`` is a
+        clause with a body. Both are validated by the same strict grammar
+        ``validate_derivation`` accepts, so a rule catalogue is data and never
+        code; an invalid program raises ``ValueError``. Each answer is a tuple of
+        the head's arguments, in head order, and the list is sorted and
+        duplicate-free so two scans over the same facts agree.
+        """
+        with _ENGINE_LOCK:
+            clause = self._parse_detector_rule(rule)
+            ground_facts = [self._parse_ground_fact(fact) for fact in facts]
+            # pyDatalog is process-global and caches derived terms: a session
+            # starts from an empty engine and leaves it empty for the next one.
+            pyDatalog.clear()
+            try:
+                for atom in ground_facts:
+                    self._assert_atom(atom.to_datalog())
+                pyParser.load(clause.to_datalog(), newglobals={})
+                answer = self._ask(clause.head)
+            # SystemExit is guarded here for the same reason validate_derivation
+            # guards it: a rule is data, and no datum may end the process.
+            except (SyntaxError, DatalogError, SystemExit) as exc:
+                raise _ProofError(f"the program cannot be evaluated: {exc}") from exc
+            finally:
+                pyDatalog.clear()
+
+        answers = getattr(answer, "answers", None) or ()
+        return sorted({tuple(str(term) for term in values) for values in answers})
+
+    def rule_shape(self, rule: str) -> RuleShape:
+        """Return the head arity and the body's predicates.
+
+        A catalogue needs both before it runs a rule: the arity to check that its
+        ``output`` names the head's leading arguments and the rest are fact ids,
+        and the body predicates to check that some projector emits them. Raises
+        ``ValueError`` for a rule outside the accepted grammar.
+        """
+        with _ENGINE_LOCK:
+            clause = self._parse_detector_rule(rule)
+        return RuleShape(
+            arity=len(clause.head.arguments),
+            body_predicates=tuple(sorted({atom.predicate for atom in clause.body})),
+        )
+
+    def _parse_detector_rule(self, rule: str) -> _Clause:
+        if not isinstance(rule, str):
+            raise _ProofError("the rule is not a string")
+        if len(rule) > _MAX_CLAUSE_LENGTH:
+            raise _ProofError(
+                f"the rule is longer than {_MAX_CLAUSE_LENGTH} characters"
+            )
+        try:
+            clause = _ClauseParser(rule.strip()).parse()
+        except _ProofError as exc:
+            raise _ProofError(f"rule: {exc}") from exc
+        if not clause.body:
+            raise _ProofError("the rule must have a body")
+        if all(term.ground_value is not None for term in clause.head.arguments):
+            raise _ProofError("the rule's head must bind at least one variable")
+        body_variables = {
+            term.serialized
+            for atom in clause.body
+            for term in atom.arguments
+            if term.ground_value is None
+        }
+        for term in clause.head.arguments:
+            if term.ground_value is None and term.serialized not in body_variables:
+                raise _ProofError(
+                    f"the head variable {term.serialized} is not bound by the body"
+                )
+        return clause
+
+    @staticmethod
+    def _parse_ground_fact(fact: str) -> _Clause:
+        if not isinstance(fact, str):
+            raise _ProofError("a fact is not a string")
+        try:
+            clause = _ClauseParser(fact.strip()).parse()
+        except _ProofError as exc:
+            raise _ProofError(f"fact: {exc}") from exc
+        if clause.body:
+            raise _ProofError("a fact must not have a body")
+        if any(term.ground_value is None for term in clause.head.arguments):
+            raise _ProofError("a fact must be ground")
+        return clause
 
     def _parse_proof(self, proof_chain: list[str]) -> list[_Clause]:
         if not proof_chain:
