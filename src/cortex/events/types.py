@@ -41,6 +41,9 @@ class EventTypes(StrEnum):
     CONCEPT_VALIDATED = "concept.validated"
     CONCEPT_REJECTED = "concept.rejected"
 
+    # ─── Context inference ────────────────────────────────────
+    CONTEXT_INFERRED = "context.inferred"
+
     # ─── Orchestration ────────────────────────────────────────
     MODULE_SPAWN = "module.spawn"
     MODULE_TERMINATE = "module.terminate"

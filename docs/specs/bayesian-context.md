@@ -102,13 +102,13 @@ sequenceDiagram
 
 ## System Architecture
 
-Module: `cortex.memory.inference` — a sub-package of `cortex.memory`, not a new top-level module. It adds one stored table (`bn_cpts`, migration 012), one published name on the memory door, one field on the shared bundle and one event. The decision to put it inside Memory rather than Learning (the research doc's tentative `learning/bayes/`) is in ADR-0026: `learning` already imports `memory` (`learning/patterns/projection.py`), so a `memory → learning` edge would be a sibling cycle that `lint-imports` refuses, and the posterior *is* derived memory knowledge.
+Module: `cortex.memory.inference` — a sub-package of `cortex.memory`, not a new top-level module. It adds one stored table (`bn_cpts`, migration 012), three published names on the memory door (`ContextInferenceService`, `ContextPosterior`, `render_context`), one field on the shared bundle and one event. The decision to put it inside Memory rather than Learning (the research doc's tentative `learning/bayes/`) is in ADR-0026: `learning` already imports `memory` (`learning/patterns/projection.py`), so a `memory → learning` edge would be a sibling cycle that `lint-imports` refuses, and the posterior *is* derived memory knowledge.
 
 ### Module map
 
 | Module | Bounded context (`CONTEXT.md`) | Published interface | Owns (stored data) | Depends on | Publishes events |
 |---|---|---|---|---|---|
-| memory | Memory — latent context inference | `ContextInferenceService.infer`, `ContextPosterior` (from `cortex.memory.inference`) | `bn_cpts`; the `context.inferred` Fact | db, events (`EventEmitter`), shared (bundle types) | `context.inferred` — new |
+| memory | Memory — latent context inference | `ContextInferenceService.infer`, `ContextPosterior`, `render_context` (from `cortex.memory.inference`) | `bn_cpts`; the `context.inferred` Fact | db, events (`EventEmitter`), shared (bundle types) | `context.inferred` — new |
 | shared | — | `MemoryContext.context` — a new field | — | nothing at runtime (ADR-0022) | — |
 | agentic | Agentic loop | — | — | memory (renders the posterior into the prompt) | — |
 | main / cli | composition root | — | — | memory (constructs the service) | — |

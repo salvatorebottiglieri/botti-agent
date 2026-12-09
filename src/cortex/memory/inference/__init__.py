@@ -9,4 +9,8 @@ learned online where every variable in the cell is observed. Mechanism:
 `models` stays open (vocabulary); every other submodule is private to Memory.
 """
 
-__all__: list[str] = []
+from .models import ContextPosterior
+from .render import render_context
+from .service import ContextInferenceService
+
+__all__ = ["ContextInferenceService", "ContextPosterior", "render_context"]

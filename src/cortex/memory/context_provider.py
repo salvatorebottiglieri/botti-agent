@@ -13,6 +13,7 @@ from cortex.shared.bundle import AmbientContext, MemoryContext, PersonalityConte
 
 if TYPE_CHECKING:
     from cortex.llm.base import LLMClient
+    from cortex.memory.inference import ContextInferenceService, ContextPosterior
     from cortex.rules.models import Rule
     from cortex.rules.service import RuleService
     from cortex.validation.derivation_service import ConceptDerivationService
@@ -36,6 +37,7 @@ class ContextProvider:
         rule_service: RuleService | None = None,
         concept_derivation_service: ConceptDerivationService | None = None,
         llm_client: LLMClient | None = None,
+        context_inference: ContextInferenceService | None = None,
     ):
         self._fact_repo = fact_repository
         self._fact_store = fact_store
@@ -43,6 +45,7 @@ class ContextProvider:
         self._rule_service = rule_service
         self._concept_derivation_service = concept_derivation_service
         self._llm_client = llm_client
+        self._context_inference = context_inference
 
         self._min_relevant_confidence = 0.4
 
@@ -59,8 +62,9 @@ class ContextProvider:
         """
         Single call that returns everything Memory contributes to a reasoning step.
 
-        Failures in any one dimension (facts, personality, ambient, rules) are
-        caught and recorded in `degraded_dimensions` rather than raising.
+        Failures in any one dimension (facts, personality, ambient, rules,
+        context) are caught and recorded in `degraded_dimensions` rather than
+        raising.
         """
         bundle = MemoryContext()
 
@@ -96,7 +100,23 @@ class ContextProvider:
             logger.warning(f"MemoryContext: rules dimension failed: {e}")
             bundle.degraded_dimensions.append("rules")
 
+        try:
+            bundle.context = await self.get_inferred_context()
+        except Exception as e:
+            logger.warning(f"MemoryContext: context dimension failed: {e}")
+            bundle.degraded_dimensions.append("context")
+
         return bundle
+
+    async def get_inferred_context(self) -> ContextPosterior | None:
+        """The latent-context posterior, or None when no service is injected.
+
+        The service always answers with a distribution (invariant 2); `None`
+        means "this install has no inference", not "the model had no evidence".
+        """
+        if self._context_inference is None:
+            return None
+        return await self._context_inference.infer()
 
     async def get_rules_context(self) -> list[Rule]:
         """The active rules, or [] when no RuleService is injected.

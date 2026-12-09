@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from cortex.memory.inference.models import ContextPosterior
     from cortex.memory.models import Fact
     from cortex.rules.models import Rule
 
@@ -38,12 +39,17 @@ class AmbientContext:
 class MemoryContext:
     """Bundle of everything the Memory Module contributes to a reasoning step.
 
+    `context` is the inferred latent-context posterior (ADR-0026): a
+    `FactType.CONTEXT` fact, refreshed every step, rendered into the prompt as
+    one line.
+
     `degraded_dimensions` lists the names of dimensions that failed to populate
-    ("facts", "personality", "ambient", "rules"). Empty when Memory answered
-    fully.
+    ("facts", "personality", "ambient", "rules", "context"). Empty when Memory
+    answered fully.
     """
     facts: list[Fact] = field(default_factory=list)
     personality: PersonalityContext | None = None
     ambient: AmbientContext | None = None
     rules: list[Rule] = field(default_factory=list)
+    context: ContextPosterior | None = None
     degraded_dimensions: list[str] = field(default_factory=list)

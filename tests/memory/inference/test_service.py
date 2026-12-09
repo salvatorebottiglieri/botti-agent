@@ -14,11 +14,13 @@ from datetime import UTC, datetime
 
 import pytest
 
+from cortex.events.types import EventTypes
 from cortex.memory.inference import structure
+from cortex.memory.inference.constants import CONTEXT_SALIENCE
 from cortex.memory.inference.models import ContextPosterior, ContextState, CPTRow
 from cortex.memory.inference.network import CellKey
 from cortex.memory.inference.service import ContextInferenceService
-from cortex.memory.models import Fact, FactType
+from cortex.memory.models import Fact, FactMutability, FactType
 
 # A Wednesday, 10:00 UTC: day, weekday, no calendar fact.
 NOW = datetime(2024, 5, 15, 10, 0, tzinfo=UTC)
@@ -62,6 +64,42 @@ class FakeCPTStore:
         )
 
 
+class FakeFactStore:
+    """Records every write and models the real upsert on `symbolic_repr`.
+
+    The fake keys on the symbolic representation because the invariant under test
+    is "one posterior row, never a growing history" (invariant 4); a fake that
+    appended would pass whether or not the store upserts.
+    """
+
+    def __init__(self) -> None:
+        self.calls: list[Fact] = []
+        self.rows: dict[str, Fact] = {}
+
+    async def store_inferred(self, fact: Fact) -> Fact:
+        self.calls.append(fact)
+        self.rows[fact.symbolic_repr] = fact
+        return fact
+
+
+class FakeEventEmitter:
+    """Records `(event_type, payload, salience)` for every emit."""
+
+    def __init__(self) -> None:
+        self.events: list[tuple[str, dict[str, object], float]] = []
+
+    async def emit(
+        self,
+        event_type: str,
+        payload: dict[str, object] | None = None,
+        *,
+        session_id: object = None,
+        trace_id: str | None = None,
+        salience: float = 0.5,
+    ) -> None:
+        self.events.append((event_type, dict(payload or {}), salience))
+
+
 def _fact(fact_type: FactType, symbolic_repr: str, **payload: object) -> Fact:
     return Fact(
         id=uuid.uuid4(),
@@ -86,6 +124,21 @@ def _service(
     repository = FakeFactRepository(facts)
     store = FakeCPTStore(rows)
     return ContextInferenceService(repository, store), repository, store
+
+
+def _wired(
+    facts: list[Fact] | None = None, rows: dict[CellKey, CPTRow] | None = None
+) -> tuple[ContextInferenceService, FakeFactStore, FakeEventEmitter]:
+    """The service with its two optional sinks injected."""
+    fact_store = FakeFactStore()
+    emitter = FakeEventEmitter()
+    service = ContextInferenceService(
+        FakeFactRepository(facts),
+        FakeCPTStore(rows),
+        fact_store=fact_store,
+        emitter=emitter,
+    )
+    return service, fact_store, emitter
 
 
 def _row(key: CellKey, counts: dict[str, int]) -> CPTRow:
@@ -251,3 +304,88 @@ async def test_a_tie_goes_to_the_first_state_in_the_declared_order() -> None:
     assert posterior.distribution[ContextState.RESTING] == 0.5
     assert posterior.distribution[ContextState.SLEEPING] == 0.5
     assert posterior.state is ContextState.RESTING
+
+
+# --- the Fact: one per posterior, its confidence is the model's number ---------
+
+
+async def test_inference_writes_one_context_fact_whose_confidence_is_the_maximum() -> None:
+    """Invariant 4: the posterior is one `CONTEXT` fact, confidence = max(distribution).
+
+    Not the evidence engine's logistic answer: ADR-0026 § Decision 5 gives this
+    fact's confidence to the model.
+    """
+    service, fact_store, _ = _wired([_location("home"), _activity("coding")])
+    posterior = await service.infer(now=NOW)
+
+    assert len(fact_store.calls) == 1
+    (fact,) = fact_store.calls
+    assert fact.type is FactType.CONTEXT
+    assert fact.mutability is FactMutability.EPHEMERAL
+    assert fact.symbolic_repr == "context.inferred"
+    assert fact.layer == 1
+    assert fact.confidence == max(posterior.distribution.values())
+    assert fact.confidence == posterior.confidence
+    assert fact.payload == posterior.to_payload()
+    assert posterior.state.value in fact.natural_lang_repr
+    assert f"P={posterior.confidence:.2f}" in fact.natural_lang_repr
+
+
+async def test_two_inferences_leave_one_fact_whose_confidence_is_the_latest_maximum() -> None:
+    """Invariant 4: the second step updates the row, it does not add one."""
+    service, fact_store, _ = _wired([_location("home")])
+    await service.infer(now=NOW)
+    second = await service.infer(now=NOW)
+
+    assert len(fact_store.rows) == 1
+    (stored,) = fact_store.rows.values()
+    assert stored.confidence == max(second.distribution.values())
+    assert stored is fact_store.calls[-1]
+
+
+async def test_a_failing_fact_store_propagates_instead_of_being_swallowed() -> None:
+    """The caller degrades the dimension; the service never hides the failure."""
+
+    class ExplodingFactStore(FakeFactStore):
+        async def store_inferred(self, fact: Fact) -> Fact:
+            raise RuntimeError("facts down")
+
+    service = ContextInferenceService(
+        FakeFactRepository([_location("home")]),
+        FakeCPTStore(),
+        fact_store=ExplodingFactStore(),
+    )
+
+    with pytest.raises(RuntimeError, match="facts down"):
+        await service.infer(now=NOW)
+
+
+# --- the event: `context.inferred`, salience 0.3 -------------------------------
+
+
+async def test_inference_emits_context_inferred_with_the_payload_and_salience() -> None:
+    """The announcement carries the same contract the Fact does."""
+    service, _, emitter = _wired([_location("home")])
+    posterior = await service.infer(now=NOW)
+
+    assert len(emitter.events) == 1
+    event_type, payload, salience = emitter.events[0]
+    assert event_type == EventTypes.CONTEXT_INFERRED == "context.inferred"
+    assert payload == posterior.to_payload()
+    assert salience == CONTEXT_SALIENCE == 0.3
+
+
+# --- the unwired service is still the same service -----------------------------
+
+
+async def test_no_injected_sinks_means_no_write_and_no_event() -> None:
+    """An install without the FactStore or an emitter still answers."""
+    service = ContextInferenceService(FakeFactRepository([_location("home")]), FakeCPTStore())
+    wired, fact_store, emitter = _wired([_location("home")])
+
+    posterior = await service.infer(now=NOW)
+
+    assert service._fact_store is None
+    assert service._emitter is None
+    assert posterior.distribution == (await wired.infer(now=NOW)).distribution
+    assert fact_store.calls and emitter.events
