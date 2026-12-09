@@ -565,7 +565,8 @@ SSE wire contract for `/chat/stream` is in [agentic-loop.md](agentic-loop.md).
 |---|---|---|
 | `postgres` | `pgvector/pgvector:pg16` | Port 5432 (host: `${POSTGRES_HOST_PORT:-5433}`) |
 | `mosquitto` | `eclipse-mosquitto:2` | Port 1883; broker config in `docker/mosquitto.conf` |
-| `cortex` | built from `Dockerfile` | Port 8000; runs as root for now (non-root is #120); host safety store mounted at `/var/lib/cortex/safety`; depends on healthy postgres + mosquitto and the one-shot `safety-store` |
+| `cortex` | built from `Dockerfile` | Port 8000; runs as the host uid/gid (`UID_ARG`/`GID_ARG` build args), `cap_drop: ALL`, `no-new-privileges`, read-only rootfs with tmpfs `/tmp` and `/home/cortex`; host safety store mounted at `/var/lib/cortex/safety`; depends on healthy postgres + mosquitto and the one-shot `safety-store` and `mosquitto-config` services (#120, ADR-0025) |
+| `safety-store`, `mosquitto-config` | `busybox:1.36` | One-shot init containers: they create the safety store's subdirectories and hand both writable stores to the app user before it starts |
 | `rizzo-pii` | pinned upstream `Rizzo-AI-Academy/rizzo-pii@v2.0.0` | Opt-in `--profile trace`; pseudonymization sidecar for trace capture |
 
 CLI (`cortex <command>`, `src/cortex/cli.py`): `token:create`, `traces:cleanup`,
@@ -577,14 +578,41 @@ Backups and the safety store live at `SAFETY_STORE_DIR`
 a backup inside the volume dies with `docker compose down -v`. The one-shot
 `safety-store` service creates `backups/` and `snapshots/` and chowns the store
 to the host user; each new dump is chowned to the store owner, mode `0600`.
-The `cortex` container still runs as root for now — the mosquitto passwd volume
-write needs it; non-root is #120's companion change. `backup:*`
+The app runs as the host user (#120, ADR-0025), so the stores it writes are
+handed over first: `safety-store` owns the safety store, and the one-shot
+`mosquitto-config` service chowns the mosquitto config volume (where the app
+writes `passwd.conf`) before `cortex` starts. `backup:*`
 prefers a host `pg_dump`/`pg_restore` and falls back to
 `docker compose exec` for the local Postgres; the pre-migration dump runs
 inside the Cortex image, which ships PostgreSQL 16 client tools
 ([safety-net.md](safety-net.md), ADR-0021). The opt-in `shell` tool checks the
 #148 deny-list and journals every denial or bypass; a pattern match is refused,
-an unknown command still runs — it is a mitigation, not a sandbox.
+an unknown command still runs — it is a mitigation, not a sandbox. The real
+trust boundary for host execution is the sidecar below.
+
+### Host access sidecar (optional, host process)
+
+`cortex-host-access` is not a Compose service: it is a process the user starts on
+the host, running with their identity, serving `POST /v1/execute` and
+`GET /v1/health` over a Unix socket (`$XDG_RUNTIME_DIR/cortex/access.sock`, or
+`127.0.0.1:8787` with `--tcp`) and authenticating every call with the bearer
+token in `~/.config/cortex/access-token`
+([ADR-0025](adr/0025-host-access-sidecar.md)). It is used only when
+`ACCESS_ENABLED=true`; off, the four filesystem tools execute in the container as
+before. Compose mounts exactly two host paths into the app, both read-only:
+
+| Mount | Carries |
+|---|---|
+| `${XDG_RUNTIME_DIR:-/run/user/1000}/cortex:/run/cortex:ro` | the socket, and nothing else in that directory |
+| `${HOME}/.config/cortex/access-token:/run/cortex/access-token:ro` | the bearer token |
+
+The policy (`~/.config/cortex/access-policy.yaml`) is never mounted: the
+container holds no host path authority, so a policy decision cannot be made or
+read where a prompt injection could reach it (spec L6). The sidecar reads the
+policy per request, writes its audit trail to
+`~/.local/state/cortex/access-audit.jsonl` on the host, and adds no OS
+confinement — an allowlisted program or an approved call runs with the user's own
+rights ([host-access-sidecar.md](host-access-sidecar.md) § Architecture notes).
 
 ## Configuration
 

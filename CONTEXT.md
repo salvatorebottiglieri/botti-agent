@@ -47,6 +47,10 @@ _Avoid_: Done event, completion event, final event
 The loop's halt signal when a host call needs a human: the tool name, the call id, the question and the three answers (`approve`, `approve for this session`, `deny`). Terminal for the turn like `ask_user` but distinct from it: the pending call is re-issued verbatim on approval, whereas a clarifying question expects the model to ask again. Nothing of the halted round is persisted.
 _Avoid_: Approval prompt, permission event, consent dialog
 
+**Pending consent**:
+The exact tool call a session is waiting on after a `consent_required` answer: the call, its arguments, the question and a TTL (900 s by default), held by the container's executor for that session. Neither a Cortex table nor a loop state — the loop finds it through the `ConsentGate` before the reasoner runs. An approval re-issues the call verbatim; a denial, or an approval that expired, answers it with `permission denied`, and nothing executes.
+_Avoid_: approval queue, permission request, consent state machine
+
 **Drain wrapper**:
 The consumer that takes the loop's streaming progress and reduces it to a single final response, discarding intermediate signals (thinking, tool activity). Uses the stream when progress matters; uses the drain when only the result matters. Loop errors surface unchanged — the drain never swallows or rewraps them.
 _Avoid_: Convenience wrapper, non-streaming call, response collector

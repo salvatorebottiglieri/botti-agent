@@ -34,10 +34,23 @@ def _default_socket_path() -> Path:
     return base / "cortex" / "access.sock"
 
 
+def _default_audit_path() -> Path:
+    """`$XDG_STATE_HOME/cortex/access-audit.jsonl`, else `~/.local/state/cortex/...`.
+
+    The trail is the host's evidence about what the container asked for, so it
+    lives outside the user data directory: `~/.local/share/cortex` is the safety
+    store, bind-mounted read-write into the container (ADR-0021), and a trail
+    the untrusted side can read or rewrite is not evidence. State is also the
+    right XDG category for a machine-local log.
+    """
+    state = os.environ.get("XDG_STATE_HOME")
+    base = Path(state) if state else Path.home() / ".local" / "state"
+    return base / "cortex" / "access-audit.jsonl"
+
+
 def build_parser() -> argparse.ArgumentParser:
     """The CLI, so the defaults are testable without starting a server."""
     config_home = Path.home() / ".config" / "cortex"
-    data_home = Path.home() / ".local" / "share" / "cortex"
 
     parser = argparse.ArgumentParser(
         prog="cortex-host-access",
@@ -61,8 +74,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--audit",
-        default=str(data_home / "access-audit.jsonl"),
-        help="JSONL audit trail, or `-` to disable it (default: ~/.local/share/cortex/access-audit.jsonl)",
+        default=str(_default_audit_path()),
+        help=(
+            "JSONL audit trail, or `-` to disable it "
+            "(default: $XDG_STATE_HOME/cortex/access-audit.jsonl)"
+        ),
     )
     parser.add_argument(
         "--token-file",
