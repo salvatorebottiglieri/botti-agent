@@ -278,7 +278,7 @@ at runtime would have to move down with it.
 |---|---|---|
 | Event bus | `src/cortex/events/` | The River (above) |
 | LLM | `src/cortex/llm/` | Provider-agnostic `LLMClient`; `LLMClientFactory`; `CircuitBreaker` wrapper (ADR-0009) |
-| Tools | `src/cortex/tools/` | `ToolRegistry` / `ToolExecutor` interfaces, `InMemoryToolRegistry`; the `ConstraintGuard` that filters tool schemas by declarative preconditions (ADR-0024); meta tools `file_read`, `file_write`, `grep`, `shell`, `ask_user`, registered deny-by-default from the `ToolsSettings` allow-list (`TOOLS_ALLOW`) |
+| Tools | `src/cortex/tools/` | `ToolRegistry` / `ToolExecutor` interfaces, `InMemoryToolRegistry`; the `ConstraintGuard` that filters tool schemas by declarative preconditions (ADR-0024); meta tools `file_read`, `file_write`, `grep`, `shell`, `ask_user`, registered deny-by-default from the `ToolsSettings` allow-list (`TOOLS_ALLOW`); `SidecarToolExecutor` (`access_client.py`), the executor that hands the four filesystem tools to the host sidecar when `ACCESS_ENABLED` is on (#203) |
 | DB | `src/cortex/db/` | asyncpg pool, `DbSession` context manager, migration runner |
 
 ### Group 7 — modules
@@ -301,7 +301,9 @@ canonicalise, decide), `service.py` (policy → consent → execute → audit),
 `audit.py` (the JSONL trail), `server.py` (FastAPI on a Unix socket) and
 `__main__` (the argv). It is a separate deployable that runs with the user's
 identity, so it sits above the group whose tools it executes and no container
-module may import it. It owns no table and publishes no bus event.
+module may import it: the container's end of the wire is
+`tools/access_client.py`, reached through the tools door. It owns no table and
+publishes no bus event.
 
 ### Group 5 — services
 
@@ -356,7 +358,7 @@ because building the concretes is its job.
 |---|---|---|
 | `memory` | `ContextProvider`, `FactStore`, `SUPPORTED_EVENT_TYPES` | `context_provider`, `fact_store`, `fact_extractor`, `conversation_extractor`, `evidence_store`, `repository`, `backfill` |
 | `rules` | `RuleService`, `render_rules`, `enqueue_turn` | `service`, `queue`, `render`, `scoring`, `repository`, `attribution`, `conflicts`, `feedback`, `splits`, `constants` |
-| `tools` | 29 names — the `Tool` interfaces, the registry, the executor, `ConstraintContext` / `ConstraintGuard` / `ToolPrecondition`, the five meta tools and the two `ask_user` constants; `src/cortex/tools/__init__.py::__all__` is the list | `executor`, `registry`, `constraints`, `meta` |
+| `tools` | 33 names — the `Tool` interfaces, the registry, the two executors (`DefaultToolExecutor` and the host-access `SidecarToolExecutor` with `PendingConsent` / `read_token`), `ConstraintContext` / `ConstraintGuard` / `ToolPrecondition`, the five meta tools and the three control constants (`ASK_USER_CONTROL`, `ASK_USER_TOOL_NAME`, `CONSENT_CONTROL`); `src/cortex/tools/__init__.py::__all__` is the list | `executor`, `registry`, `access_client`, `constraints`, `meta` |
 | `goals` | `GoalRepository`, `InMemoryGoalRepository`, `PostgresGoalRepository` | `repository` |
 | `trace` | `TraceRepository`, `TraceEvent`, `PostgresTraceRepository` | `recorder`, `audit`, `repository`, `pseudonymizer` |
 | `hostaccess` | `AccessPolicy`, `AccessService`, `AuditLog`, `AuditRecord`, `PolicyDecision`, `PolicyError`, `create_access_app`, `decide`, `load_policy` | `policy`, `service`, `audit`, `server`, `__main__` |
@@ -591,7 +593,9 @@ injection (ADR-0010): `database`, `llm` (provider, model, base_url, timeout,
 judge model, pricing, circuit breaker), `mqtt` (broker_url, keepalive, reconnect),
 `app` (host, port), `trace` (sidecar URL, timeout, retention), `logging`,
 `learning`, `tools` (allow-list), `safety` (store dir, backup retention,
-snapshot toggle, shell-guard bypass, pre-migration policy). `config.yaml` carries
+snapshot toggle, shell-guard bypass, pre-migration policy), `access` (the host
+access sidecar: enabled, socket or loopback URL, token file, timeout, consent
+TTL — off by default). `config.yaml` carries
 one optional section per slice. Sources rank `env > constructor arguments (config.yaml) > .env >
 secrets dir` (ADR-0019), implemented by
 `CortexSettings.settings_customise_sources` in `src/cortex/config/base.py`:
@@ -600,7 +604,7 @@ as a constructor argument beats `.env`, and `.env` beats the field default.
 
 Each slice reads its own environment namespace: `DATABASE_URL`/`DB_POOL_*`,
 `LLM_*` (plus the legacy `CIRCUIT_BREAKER_*` spellings), `MQTT_*`, `APP_*`,
-`TRACE_*`, `LOG_*`, `LEARNING_*`, `TOOLS_*`, `SAFETY_*`. The slices are nested fields of
+`TRACE_*`, `LOG_*`, `LEARNING_*`, `TOOLS_*`, `SAFETY_*`, `ACCESS_*`. The slices are nested fields of
 the root, so a bare variable named after one (`APP`, `LLM`, `TRACE`, …) is read
 as that slice and surfaces as a validation error rather than being ignored.
 

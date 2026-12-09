@@ -78,3 +78,16 @@ safety:
   # destructive command is refused with its pattern and reason and journaled.
   # `false` executes matched commands but journals each one (never silent).
   shell_guard: true
+
+access:
+  # Host access sidecar (ADR-0025, #203). Off by default: the four filesystem
+  # tools keep executing locally. On, they are sent to the host process over
+  # `socket` (or the `base_url` loopback fallback) authenticated with the install
+  # token mounted read-only at `token_file`; `TOOLS_ALLOW` plus the host-side
+  # policy still decide what may run.
+  enabled: false
+  # socket: "/run/cortex/access.sock"
+  # base_url: "http://127.0.0.1:8787"
+  # token_file: "/run/cortex/access-token"
+  # timeout_seconds: 30.0
+  # consent_ttl_seconds: 900.0

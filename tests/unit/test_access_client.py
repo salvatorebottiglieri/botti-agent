@@ -238,7 +238,9 @@ class TestPendingConsent:
         assert executor.pending_consent(first.session_id).call is first  # type: ignore[union-attr]
         assert executor.pending_consent(second.session_id).call is second  # type: ignore[union-attr]
 
-    async def test_an_expired_pending_is_dropped_and_the_next_call_asks_again(self) -> None:
+    async def test_an_expired_pending_is_not_answerable_and_the_next_call_asks_again(
+        self,
+    ) -> None:
         now = [100.0]
         sidecar = ScriptedSidecar(consent_required(), consent_required("ask again"))
         executor = make_executor(
@@ -257,6 +259,66 @@ class TestPendingConsent:
 
         assert again.control == CONSENT_CONTROL
         assert len(sidecar.requests) == 2
+
+
+class TestExpiredPending:
+    """An expired pending is a denial, not silence: it answers and sends nothing."""
+
+    @pytest.mark.parametrize(
+        "decision",
+        [ConsentDecision.APPROVE, ConsentDecision.DENY],
+        ids=["approve", "deny"],
+    )
+    async def test_an_expired_pending_answers_permission_denied_and_sends_nothing(
+        self, decision: ConsentDecision
+    ) -> None:
+        now = [100.0]
+        sidecar = ScriptedSidecar(consent_required())
+        executor = make_executor(
+            sidecar, clock=lambda: now[0], consent_ttl_seconds=10.0
+        )
+        tool_call = call("shell", {"command": "ls"})
+
+        await executor.execute(tool_call)
+        now[0] = 111.0
+
+        assert executor.pending_consent(tool_call.session_id) is None
+
+        result = await executor.resolve_consent(tool_call.session_id, decision)
+
+        assert result is not None
+        assert result.success is False
+        assert result.error == "permission denied: the approval expired"
+        assert result.execution_time_ms == 0.0
+        assert result.tool_call_id == tool_call.id
+        assert result.tool_name == "shell"
+        assert len(sidecar.requests) == 1
+        assert executor.pending_consent(tool_call.session_id) is None
+        # The expired pending is answered once; the session is left with none.
+        assert await executor.resolve_consent(tool_call.session_id, decision) is None
+
+
+class TestConstruction:
+    """A client with nowhere to dial fails at construction, not at call time."""
+
+    def test_no_socket_and_no_base_url_raises(self) -> None:
+        with pytest.raises(ValueError, match="socket_path or a base_url"):
+            SidecarToolExecutor(local=RecordingExecutor(), token=TOKEN)
+
+    @pytest.mark.parametrize(
+        "endpoint",
+        [
+            {"socket_path": "/run/cortex/access.sock"},
+            {"base_url": "http://127.0.0.1:8787"},
+        ],
+        ids=["socket", "tcp"],
+    )
+    def test_one_endpoint_is_enough(self, endpoint: dict) -> None:
+        executor = SidecarToolExecutor(
+            local=RecordingExecutor(), token=TOKEN, **endpoint
+        )
+
+        assert isinstance(executor, SidecarToolExecutor)
 
 
 class TestNonRemoteCalls:
@@ -338,7 +400,7 @@ class TestUnreachable:
 
 
 class TestResolveConsent:
-    """Approve re-issues the exact call; deny sends nothing; expiry forgets."""
+    """Approve re-issues the exact call; deny sends nothing."""
 
     async def test_approve_resends_the_same_call_with_a_call_scope(self) -> None:
         sidecar = ScriptedSidecar(consent_required(), ok("command ran", 3.0))

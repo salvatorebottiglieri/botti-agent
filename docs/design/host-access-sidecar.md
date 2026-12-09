@@ -322,8 +322,10 @@ def main(argv: Sequence[str] | None = None) -> int: ...   # src/cortex/hostacces
   "access sidecar unreachable" for `file_read` on upgrade, a regression the issue does not ask for;
   removing the local executor entirely — the eval sandbox and the tests still use it.
 - **Consequences**: one more config key in an existing slice pattern (`ACCESS_*`), and a deployment
-  that wants host access must set it. The switch cannot widen what the *policy* allows: off is the
-  current behaviour, on is the policy's answer.
+  that wants host access must set it. Turning it on **without a readable token file fails startup
+  loudly** (`read_token` raises): an enabled deployment that cannot authenticate must not silently
+  run every filesystem tool into "unreachable" results. The switch cannot widen what the *policy*
+  allows: off is the current behaviour, on is the policy's answer.
 - **Owner sign-off**: 2026-09-02 — "The Dockerized Cortex keeps running the LLM loop, but the four
   filesystem tools execute on the HOST" and 2026-12-09 — "Deny by default. Nothing on the host is
   reachable unless the host-side policy allows it or the user consents per call." (issue #120
