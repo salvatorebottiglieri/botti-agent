@@ -3,7 +3,7 @@
 The concept-validation path asks "does this ground conclusion follow?" (ADR-0007);
 a pattern detector asks "which bindings make this rule true?". Both are the same
 PyDatalog session, so the second one is a method here and not a second engine
-(`docs/adr/0024-datalog-pattern-detectors.md`).
+(`docs/adr/0025-datalog-pattern-detectors.md`).
 """
 
 from __future__ import annotations

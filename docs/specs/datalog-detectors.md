@@ -64,7 +64,7 @@ Model skipped — no flow, no interaction, no new lifecycle entity: a detector e
 
 > **Status: implemented (#122).** The sections below are the current truth for the
 > detectors — the rule format, the projection, the payload and the invariants. Rationale and
-> rejected alternatives: `docs/adr/0024-datalog-pattern-detectors.md`. Vocabulary:
+> rejected alternatives: `docs/adr/0025-datalog-pattern-detectors.md`. Vocabulary:
 > `CONTEXT.md` (`## Patterns`). Engine: ADR-0007, `cortex.validation.LogicEngine`.
 > **Update this half whenever a rule format, a projector or a payload field changes.**
 >

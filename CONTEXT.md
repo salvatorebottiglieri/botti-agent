@@ -186,7 +186,7 @@ _Avoid_: announcement, notice, trace
 
 Term definitions for the symbolic pattern detectors. The format and invariants
 are in [`docs/specs/datalog-detectors.md`](docs/specs/datalog-detectors.md); the
-decision in ADR-0024. Distinct from the learned-rule system above: a Rule is a
+decision in ADR-0025. Distinct from the learned-rule system above: a Rule is a
 prescription scored by its uses, a Pattern rule is a query that fires over facts.
 
 **Pattern rule**:

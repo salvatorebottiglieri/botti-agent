@@ -3,7 +3,7 @@
 The format — header keys, the accepted Datalog subset, and why the catalogue is
 data rather than code — is specified in `docs/specs/datalog-detectors.md`; the
 decision to keep it in `learning` and reuse the validation `LogicEngine` is
-ADR-0024.
+ADR-0025.
 """
 
 from __future__ import annotations

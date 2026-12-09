@@ -1,7 +1,7 @@
 """Rule catalogues are data: a `.dl` file is a pattern, and adding one adds a pattern.
 
 The format is specified in `docs/specs/datalog-detectors.md`; the decision to put
-it in `learning` rather than in `cortex.rules` is ADR-0024.
+it in `learning` rather than in `cortex.rules` is ADR-0025.
 """
 
 from __future__ import annotations

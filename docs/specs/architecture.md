@@ -286,7 +286,7 @@ at runtime would have to move down with it.
 | Goals | `src/cortex/goals/` | `Goal`, `GoalStep`, `GoalStatus` (`models.py`), `GoalRepository`, persistent/resumable goals (ADR-0004) |
 | Minions | `src/cortex/minions/` | `MinionGateway`, `MinionRegistry`, `MinionEventHandler`; `MinionMQTTClient`. See [minion-protocol.md](minion-protocol.md) |
 | Rules | `src/cortex/rules/` | `RuleRepository`, `RuleService` (create / record_use / sweep / archive / split / merge), the pure score in `scoring.py`, `render_rules`; the feedback queue (`FeedbackQueue`, `enqueue_turn`, `FeedbackDrain`) and the attribution seam the chat endpoints import (`AttributionRun`, #168-#172). See [rule-system.md](rule-system.md) |
-| Learning | `src/cortex/learning/` | Echo State Network (`reservoir.py`), per-target readouts, `encoding.py`, `module.py` (ADR-0001); the symbolic pattern detectors in `patterns/` — a `.dl` rule catalogue over facts, evaluated by the validation `LogicEngine` and emitted as `pattern.detected` (ADR-0024, [datalog-detectors.md](datalog-detectors.md)) |
+| Learning | `src/cortex/learning/` | Echo State Network (`reservoir.py`), per-target readouts, `encoding.py`, `module.py` (ADR-0001); the symbolic pattern detectors in `patterns/` — a `.dl` rule catalogue over facts, evaluated by the validation `LogicEngine` and emitted as `pattern.detected` (ADR-0025, [datalog-detectors.md](datalog-detectors.md)) |
 
 ### Group 5 — services
 

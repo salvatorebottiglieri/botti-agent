@@ -279,7 +279,7 @@ async def initialize_app() -> CortexApp:
     # 5d'''. Wire the symbolic pattern detectors (#122). The catalogue is data
     # (`learning/patterns/rules/*.dl`); the loop is one code path for every rule
     # and evaluates each over the facts inside that rule's own window, through
-    # the same LogicEngine the validator uses (ADR-0024). Emitted patterns are
+    # the same LogicEngine the validator uses (ADR-0025). Emitted patterns are
     # the Learning module's `pattern.detected` events.
     from cortex.learning import PatternDetector, builtin_catalogue
 
@@ -440,7 +440,7 @@ async def initialize_app() -> CortexApp:
         _feedback_drain_loop(cortex.feedback_drain)
     )
     # Patterns are read out of the fact base, not per event: an hourly scan is
-    # enough for "the user has a subscription" (ADR-0024).
+    # enough for "the user has a subscription" (ADR-0025).
     cortex.pattern_scan_task = asyncio.create_task(
         _pattern_scan_loop(cortex.pattern_detector, fact_repo)
     )

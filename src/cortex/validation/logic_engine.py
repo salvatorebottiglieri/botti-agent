@@ -320,7 +320,7 @@ class LogicEngine:
     def evaluate_rule(self, facts: list[str], rule: str) -> list[tuple[str, ...]]:
         """Return the ground answers of ``rule``'s head over ``facts``.
 
-        The general seam a pattern detector needs (ADR-0024): ``facts`` are
+        The general seam a pattern detector needs (ADR-0025): ``facts`` are
         ground atoms in the form :func:`ground_atom` produces and ``rule`` is a
         clause with a body. Both are validated by the same strict grammar
         ``validate_derivation`` accepts, so a rule catalogue is data and never
