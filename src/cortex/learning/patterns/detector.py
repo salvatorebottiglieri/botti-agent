@@ -138,13 +138,17 @@ class PatternDetector:
         by_id: dict[str, Fact],
         now: datetime,
     ) -> PatternMatch | None:
-        """Turn one ground answer into a match, or None when it cannot cite facts."""
+        """Turn one ground answer into a match, or None when it cannot cite facts.
+
+        The head's arguments after the ``output`` names are fact ids. A rule whose
+        ``output`` is shorter than its head's value slots makes one of them read as
+        an id: the value does not name a fact in the window, so the answer cites
+        evidence it cannot show and is discarded rather than emitted unexplained.
+        """
         values = dict(zip(rule.output, answer[: len(rule.output)]))
         fact_ids = answer[len(rule.output) :]
         cited = tuple(by_id[fact_id] for fact_id in fact_ids if fact_id in by_id)
-        if len(cited) != len(fact_ids) or len(set(fact_ids)) != len(fact_ids):
-            # A derivation that repeats a fact, or names one that is not in the
-            # window, is not explainable: it cites evidence it cannot show.
+        if len(cited) != len(fact_ids):
             logger.debug("Discarding unprovable %s derivation: %s", rule.name, answer)
             return None
         return PatternMatch(

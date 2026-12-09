@@ -151,6 +151,19 @@ def test_a_retracted_fact_is_not_evidence():
     assert make_detector().scan(facts) == []
 
 
+def test_an_answer_that_cannot_cite_its_facts_is_discarded():
+    """A head argument outside `output` must be a fact id; a value is not explainable."""
+    misdeclared = PatternRule(
+        name="pair",
+        description="A rule whose output hides the amount slot, so it reads as a fact id.",
+        window_days=90,
+        output=("merchant",),
+        clause="pair(Merchant, Amount, Id) <= payment(Merchant, Amount, 1, Id)",
+    )
+
+    assert make_detector((misdeclared,)).scan([payment_fact("netflix", 12.99)]) == []
+
+
 def test_a_routine_place_is_detected():
     """The location rule proves the loop is generic: same shape, different data."""
     facts = [

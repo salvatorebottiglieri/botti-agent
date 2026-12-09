@@ -134,7 +134,8 @@ recurring_payment(Merchant, Amount, First, Second, Third) <=
 
 The projection emits `payment(merchant, amount_band, occurrence, fact_id)`: the occurrence index
 is the counter Datalog cannot write, the band is the tolerance it cannot compare, and the fact id
-is the provenance. A new rule over a projected predicate is a new file; a new predicate is a row
+is the provenance. The head's arguments after `output` must name facts in the window; an answer
+that does not is discarded rather than emitted unexplained. A new rule over a projected predicate is a new file; a new predicate is a row
 in `_PROJECTORS`.
 
 ## Premises

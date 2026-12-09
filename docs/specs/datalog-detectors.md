@@ -165,7 +165,7 @@ module laws ADR-0023 defers to review (it keeps `tests/` outside the contracts).
 | Invariant (law) | Negation → the check that fails | Verified in |
 |---|---|---|
 | A rule never sees a fact older than its own `window_days` | three charges at 100/95/91 days with a 90-day window still produce a match | `tests/learning/test_pattern_detector.py::test_a_rule_does_not_see_a_fact_outside_its_window` |
-| Every emitted pattern cites at least one distinct, active, in-window fact; a rule with no room for a fact id is refused at load | a match with an empty, repeated or unknown id list is emitted; or a rule with `output` covering the whole head loads | `tests/learning/test_pattern_detector.py::test_a_recurring_payment_is_detected_and_cites_its_facts`, `tests/learning/test_pattern_catalogue.py::test_a_head_layout_without_room_for_a_fact_id_is_refused` |
+| Every emitted pattern cites at least one active, in-window fact; a rule with no room for a fact id is refused at load, and a head argument outside `output` must name a fact | a match is emitted whose head value is not a fact id (a mis-declared `output`), or a rule with `output` covering the whole head loads | `tests/learning/test_pattern_detector.py::test_a_recurring_payment_is_detected_and_cites_its_facts`, `tests/learning/test_pattern_catalogue.py::test_a_head_layout_without_room_for_a_fact_id_is_refused` |
 | A rule is data, never code: only the strict Datalog subset loads | a clause naming a Python builtin, a comparison or arithmetic is accepted | `tests/learning/test_pattern_catalogue.py::test_a_rule_outside_the_strict_grammar_is_refused`, `tests/validation/test_logic_engine_evaluate.py::test_a_rule_outside_the_strict_grammar_is_refused` |
 | A rule body names only predicates a projector emits | a rule over an unprojected predicate loads and silently never fires | `tests/learning/test_pattern_catalogue.py::test_a_body_predicate_no_projector_emits_is_refused` |
 | Adding a rule is adding a file: the detector loop does not change | a new `.dl` over a projected predicate needs a code edit, or does not fire | `tests/learning/test_pattern_detector.py::test_a_new_rule_file_is_a_new_pattern_with_no_loop_change` |
@@ -478,8 +478,9 @@ fact type; a rule over a fact type that has no projector cannot see it.
 - **Occurrence order is the whole trick.** "At least three times" is written as three conjuncts
   on occurrences `1`, `2`, `3`; there is no counter, so the rule needs no aggregation. The order
   is deterministic (`created_at`, then id), so two scans of the same facts cite the same facts.
-  A fact id repeated inside one answer, or an id that is not in the window, makes the answer
-  unexplainable and the detector discards it.
+  A head argument outside `output` that does not name a fact in the window (a mis-declared
+  `output` leaves a value where an id is expected) makes the answer unexplainable and the
+  detector discards it.
 
 ## The detector
 
