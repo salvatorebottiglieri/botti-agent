@@ -63,7 +63,7 @@ PUBLISHED = [
     ("cortex.tools", "AskUserTool", "cortex.tools.meta.ask_user", "AskUserTool"),
     ("cortex.tools", "ConstraintContext", "cortex.tools.constraints", "ConstraintContext"),
     ("cortex.tools", "ConstraintGuard", "cortex.tools.constraints", "ConstraintGuard"),
-    ("cortex.tools", "ToolPrecondition", "cortex.tools.constraints", "ToolPrecondition"),
+    ("cortex.tools", "ToolPrecondition", "cortex.tools.interfaces", "ToolPrecondition"),
     (
         "cortex.memory",
         "SUPPORTED_EVENT_TYPES",

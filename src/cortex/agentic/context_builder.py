@@ -92,10 +92,7 @@ class ContextBuilder:
         messages = messages[-self.max_messages:]
 
         # 3. Get tools, keeping only those whose preconditions hold now
-        tools = self._constraint_guard.filter_tools(
-            self._get_tools(),
-            ConstraintContext(session_id=session_id),
-        )
+        tools = self._satisfiable_tools(session_id)
 
         # 4. Get everything Memory contributes in one call
         types = [FactType(t) for t in fact_types] if fact_types else None
@@ -134,6 +131,13 @@ class ContextBuilder:
             logger.warning(f"Failed to get tool schemas: {e}")
             return []
 
+    def _satisfiable_tools(self, session_id: UUID) -> list[Any]:
+        """Get tool schemas whose preconditions hold for this session."""
+        return self._constraint_guard.filter_tools(
+            self._get_tools(),
+            ConstraintContext(session_id=session_id),
+        )
+
     async def build_quick(
         self,
         session_id: UUID,
@@ -155,10 +159,7 @@ class ContextBuilder:
         ))
 
         # Get tools, keeping only those whose preconditions hold now
-        tools = self._constraint_guard.filter_tools(
-            self._get_tools(),
-            ConstraintContext(session_id=session_id),
-        )
+        tools = self._satisfiable_tools(session_id)
 
         return Context(
             session_id=session_id,

@@ -8,8 +8,7 @@ from typing import Any
 from cortex.config.safety import SafetySettings
 from cortex.safety.journal import SafetyStore
 from cortex.safety.shell_guard import classify
-from cortex.tools.constraints import ToolPrecondition
-from cortex.tools.interfaces import ToolErrorSeverity, ToolResult
+from cortex.tools.interfaces import ToolErrorSeverity, ToolPrecondition, ToolResult
 from cortex.tools.meta.base import BaseMetaTool
 
 logger = logging.getLogger(__name__)

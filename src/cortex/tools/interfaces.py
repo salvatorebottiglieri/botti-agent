@@ -6,11 +6,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import Enum
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from uuid import uuid4
-
-if TYPE_CHECKING:
-    from cortex.tools.constraints import ToolPrecondition
 
 
 class ToolErrorSeverity(Enum):
@@ -31,6 +28,15 @@ class ToolDefinition:
     output_schema: dict[str, Any] | None = None
     category: str = "general"
     tags: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True, slots=True)
+class ToolPrecondition:
+    """A condition that must hold before a tool is offered to the model."""
+
+    condition: str
+    params: dict[str, str] = field(default_factory=dict)
+    description: str = ""
 
 
 @dataclass

@@ -282,3 +282,17 @@ def test_real_tools_declare_their_environment_preconditions():
         "shell.available",
     }
     assert [pre.condition for pre in AskUserTool().preconditions] == ["session.present"]
+
+
+def test_a_raising_registry_keeps_the_tool(monkeypatch):
+    registry = _registry(_GuardedTool("unreachable"))
+    guard = ConstraintGuard(registry)
+
+    def fail(_name):
+        raise RuntimeError("registry bug")
+
+    monkeypatch.setattr(registry, "get", fail)
+
+    assert _names(guard.filter_tools(registry.get_schemas(), _context())) == [
+        "unreachable"
+    ]

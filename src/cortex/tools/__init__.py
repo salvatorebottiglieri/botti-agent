@@ -1,6 +1,6 @@
 """Tools module - Tool Registry, Executor, and Meta Tools."""
 
-from cortex.tools.constraints import ConstraintContext, ConstraintGuard, ToolPrecondition
+from cortex.tools.constraints import ConstraintContext, ConstraintGuard
 from cortex.tools.executor import (
     DefaultToolExecutor,
     ExecutionMetrics,
@@ -15,6 +15,7 @@ from cortex.tools.interfaces import (
     ToolDefinition,
     ToolErrorSeverity,
     ToolExecutor,
+    ToolPrecondition,
     ToolRegistry,
     ToolResult,
 )

@@ -12,25 +12,16 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from uuid import UUID
 
-from cortex.tools.interfaces import ToolDefinition, ToolRegistry
+from cortex.tools.interfaces import ToolDefinition, ToolPrecondition, ToolRegistry
 
 logger = logging.getLogger(__name__)
 
 #: The interpreter ``asyncio.create_subprocess_shell`` uses when no executable
 #: is given on POSIX (Windows uses ``COMSPEC`` instead).
 _POSIX_SHELL = "/bin/sh"
-
-
-@dataclass(frozen=True, slots=True)
-class ToolPrecondition:
-    """A condition that must hold before a tool is offered to the model."""
-
-    condition: str
-    params: dict[str, str] = field(default_factory=dict)
-    description: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,7 +59,16 @@ class ConstraintGuard:
         """
         passed: list[ToolDefinition] = []
         for definition in tools:
-            tool = self._registry.get(definition.name)
+            try:
+                tool = self._registry.get(definition.name)
+            except Exception:
+                logger.warning(
+                    "Could not look up tool %r; keeping it",
+                    definition.name,
+                    exc_info=True,
+                )
+                passed.append(definition)
+                continue
             if tool is None:
                 passed.append(definition)
                 continue
@@ -137,7 +137,12 @@ class ConstraintGuard:
     ) -> bool:
         """The OS interpreter ``asyncio.create_subprocess_shell`` will spawn."""
         if os.name == "nt":
-            return bool(os.environ.get("COMSPEC"))
+            comspec = os.environ.get("COMSPEC")
+            return (
+                comspec is not None
+                and os.path.isfile(comspec)
+                and os.access(comspec, os.X_OK)
+            )
         return os.path.isfile(_POSIX_SHELL) and os.access(_POSIX_SHELL, os.X_OK)
 
     def _session_present(

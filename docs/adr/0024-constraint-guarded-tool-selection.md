@@ -29,10 +29,11 @@ tool reappear, without any loop state to reset.
    passes it to `ContextBuilder`; the builder has no default, so no composition
    silently runs without the guard.
 2. **Preconditions are declarative on the tool.** `Tool.preconditions` returns
-   `list[ToolPrecondition]` and defaults to empty. A `ToolPrecondition` is a
-   condition name, literal parameters, and a human-readable reason. The guard
-   resolves the name against a small checker table; it performs no I/O beyond
-   the cheap filesystem/environment probes the checker itself owns.
+   `list[ToolPrecondition]` and defaults to empty. `ToolPrecondition` is shared
+   vocabulary and lives in `tools/interfaces.py`; a condition name, literal
+   parameters, and a human-readable reason. The guard resolves the name against
+   a small checker table; it performs no I/O beyond the cheap
+   filesystem/environment probes the checker itself owns.
 3. **The filter is conservative: it removes a tool only when a checker proves a
    precondition false.** No preconditions, an unknown tool name, or an unknown
    condition name all keep the tool. A missing checker is a gap in the guard's
