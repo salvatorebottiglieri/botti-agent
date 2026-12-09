@@ -207,6 +207,8 @@ the contracts off disk, so it must stay green with that one line.
     {"kind": "add", "path": "tests/memory/inference/test_store.py", "note": "no latent cell, ever"},
     {"kind": "add", "path": "tests/memory/inference/test_evidence.py", "note": "the pure mapping, every keyword"},
     {"kind": "add", "path": "tests/memory/inference/test_service.py", "note": "one Fact per inference, the online update"},
+    {"kind": "add", "path": "tests/memory/inference/test_render.py", "note": "one prompt line, or none"},
+    {"kind": "add", "path": "tests/unit/agentic/test_reasoner_context_prompt.py", "note": "the posterior reaches the prompt as one system message"},
     {"kind": "add", "path": "tests/memory/inference/test_labelled_periods.py", "note": "sleep and the calendar meeting, end to end"}
   ],
   "signatures": [
