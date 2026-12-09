@@ -338,7 +338,7 @@ because building the concretes is its job.
 |---|---|---|
 | `memory` | `ContextProvider`, `FactStore`, `SUPPORTED_EVENT_TYPES` | `context_provider`, `fact_store`, `fact_extractor`, `conversation_extractor`, `evidence_store`, `repository`, `backfill` |
 | `rules` | `RuleService`, `render_rules`, `enqueue_turn` | `service`, `queue`, `render`, `scoring`, `repository`, `attribution`, `conflicts`, `feedback`, `splits`, `constants` |
-| `tools` | 28 names — the `Tool` interfaces, the registry, the executor, `ConstraintGuard` / `ToolPrecondition`, the five meta tools and the two `ask_user` constants; `src/cortex/tools/__init__.py::__all__` is the list | `executor`, `registry`, `constraints`, `meta` |
+| `tools` | 29 names — the `Tool` interfaces, the registry, the executor, `ConstraintContext` / `ConstraintGuard` / `ToolPrecondition`, the five meta tools and the two `ask_user` constants; `src/cortex/tools/__init__.py::__all__` is the list | `executor`, `registry`, `constraints`, `meta` |
 | `goals` | `GoalRepository`, `InMemoryGoalRepository`, `PostgresGoalRepository` | `repository` |
 | `trace` | `TraceRepository`, `TraceEvent`, `PostgresTraceRepository` | `recorder`, `audit`, `repository`, `pseudonymizer` |
 

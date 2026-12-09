@@ -7,7 +7,6 @@ the only fake is a tool whose precondition the test can make true or false.
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -15,8 +14,11 @@ import pytest
 
 import cortex.tools.constraints as constraints
 from cortex.tools import (
+    AskUserTool,
+    ConstraintContext,
     ConstraintGuard,
     InMemoryToolRegistry,
+    ShellTool,
     ToolPrecondition,
     register_meta_tools,
 )
@@ -57,8 +59,8 @@ def _registry(*tools: Tool) -> InMemoryToolRegistry:
     return registry
 
 
-def _context(session_id: object = ...) -> SimpleNamespace:
-    return SimpleNamespace(
+def _context(session_id: object = ...) -> ConstraintContext:
+    return ConstraintContext(
         session_id=uuid4() if session_id is ... else session_id
     )
 
@@ -195,3 +197,88 @@ def test_the_real_meta_tools_are_not_over_filtered(shell_present):
     passed = guard.filter_tools(registry.get_schemas(), _context())
 
     assert _names(passed) == _names(registry.get_schemas())
+
+
+def test_filesystem_accessible_keeps_an_existing_directory(tmp_path):
+    registry = _registry(
+        _GuardedTool(
+            "reader",
+            [
+                ToolPrecondition(
+                    "filesystem.accessible",
+                    params={"path": str(tmp_path)},
+                    description="Directory must be accessible",
+                )
+            ],
+        )
+    )
+    guard = ConstraintGuard(registry)
+
+    assert _names(guard.filter_tools(registry.get_schemas(), _context())) == ["reader"]
+
+
+def test_filesystem_accessible_removes_a_file_or_a_missing_path(tmp_path):
+    target = tmp_path / "notes.txt"
+    target.write_text("content", encoding="utf-8")
+    registry = _registry(
+        _GuardedTool(
+            "file",
+            [
+                ToolPrecondition(
+                    "filesystem.accessible",
+                    params={"path": str(target)},
+                    description="Directory must be accessible",
+                )
+            ],
+        ),
+        _GuardedTool(
+            "missing",
+            [
+                ToolPrecondition(
+                    "filesystem.accessible",
+                    params={"path": str(tmp_path / "gone")},
+                    description="Directory must be accessible",
+                )
+            ],
+        ),
+    )
+    guard = ConstraintGuard(registry)
+
+    assert guard.filter_tools(registry.get_schemas(), _context()) == []
+
+
+def test_a_raising_checker_keeps_the_tool():
+    registry = _registry(
+        _GuardedTool(
+            "fragile",
+            [ToolPrecondition("test.explodes", description="Raises")],
+        )
+    )
+    guard = ConstraintGuard(registry)
+
+    def explode(_precondition, _context):
+        raise RuntimeError("checker bug")
+
+    guard._checkers["test.explodes"] = explode
+
+    assert _names(guard.filter_tools(registry.get_schemas(), _context())) == ["fragile"]
+
+
+def test_a_raising_precondition_property_keeps_the_tool():
+    class _BrokenTool(_GuardedTool):
+        @property
+        def preconditions(self):
+            raise RuntimeError("property bug")
+
+    registry = _registry(_BrokenTool("broken"))
+    guard = ConstraintGuard(registry)
+
+    assert _names(guard.filter_tools(registry.get_schemas(), _context())) == ["broken"]
+
+
+def test_real_tools_declare_their_environment_preconditions():
+    assert {pre.condition for pre in ShellTool().preconditions} == {
+        "filesystem.accessible",
+        "shell.available",
+    }
+    assert [pre.condition for pre in AskUserTool().preconditions] == ["session.present"]

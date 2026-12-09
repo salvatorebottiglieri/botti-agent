@@ -60,8 +60,9 @@ A declarative condition a tool must satisfy to be offered to the model at all â€
 _Avoid_: guard clause, requirement, capability check
 
 **Constraint guard**:
-The filter in `ContextBuilder.build()` that removes tool schemas whose tool precondition a checker proves false. Runs on every iteration, so a tool that becomes usable again reappears on the next one; a tool with no precondition, an unknown condition or an unknown tool is kept.
+The filter in `ContextBuilder.build()` and `build_quick()` that removes tool schemas whose tool precondition a checker proves false. Runs on every iteration, so a tool that becomes usable again reappears on the next one; a tool with no precondition, an unknown condition, an unknown tool or a failing checker is kept.
 _Avoid_: tool filter, permission layer, sandbox
+
 ## Memory
 
 **Fact**:

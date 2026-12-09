@@ -37,15 +37,18 @@ tool reappear, without any loop state to reset.
    precondition false.** No preconditions, an unknown tool name, or an unknown
    condition name all keep the tool. A missing checker is a gap in the guard's
    knowledge, not evidence against the tool, so failing open is the safe choice
-   for a filter whose job is to reduce errors, not to enforce security.
+   for a filter whose job is to reduce errors, not to enforce security. A
+   checker or precondition property that raises is a guard bug: it is logged
+   and the tool is kept, so the filter adds no failure mode to context assembly.
 4. **Only environment-bound preconditions are modelled.** A precondition is
    evaluated before the model chooses the tool call, so it cannot depend on the
-   call's arguments. `shell` therefore declares `shell.available` (the OS
-   interpreter `asyncio.create_subprocess_shell` will spawn exists) and
-   `ask_user` declares `session.present` (the context has a session to deliver
-   the question to). Per-call argument facts — "the file passed to `file_read`
-   exists" — are deliberately *not* preconditions: the path is chosen after the
-   filter runs. They remain tool-result errors.
+   call's arguments. `shell` therefore declares `filesystem.accessible` on its
+   default working directory (`.`), `shell.available` (the OS interpreter
+   `asyncio.create_subprocess_shell` will spawn exists), and `ask_user` declares
+   `session.present` (the context has a session to deliver the question to).
+   Per-call argument facts — "the file passed to `file_read` exists" — are
+   deliberately *not* preconditions: the path is chosen after the filter runs.
+   They remain tool-result errors.
 5. **Every iteration re-filters.** `ContextBuilder.build()` and `build_quick()`
    call the guard on freshly assembled schemas, so no state is cached and a
    precondition that becomes true again is visible on the next turn.

@@ -12,6 +12,7 @@ from cortex.agentic.models import (
     Mode,
 )
 from cortex.memory.models import FactType
+from cortex.tools import ConstraintContext
 
 if TYPE_CHECKING:
     from cortex.memory.context_provider import ContextProvider
@@ -90,8 +91,11 @@ class ContextBuilder:
         # 3. Enforce the limit (should never exceed max_messages)
         messages = messages[-self.max_messages:]
 
-        # 3. Get tools
-        tools = self._get_tools()
+        # 3. Get tools, keeping only those whose preconditions hold now
+        tools = self._constraint_guard.filter_tools(
+            self._get_tools(),
+            ConstraintContext(session_id=session_id),
+        )
 
         # 4. Get everything Memory contributes in one call
         types = [FactType(t) for t in fact_types] if fact_types else None
@@ -114,15 +118,13 @@ class ContextBuilder:
                 description="",  # Will be filled by reasoner
             )
 
-        context = Context(
+        return Context(
             session_id=session_id,
             conversation=messages,
             tools=tools,
             memory=memory_ctx,
             goal=goal,
         )
-        context.tools = self._constraint_guard.filter_tools(context.tools, context)
-        return context
 
     def _get_tools(self) -> list[Any]:
         """Get available tool schemas."""
@@ -152,13 +154,14 @@ class ContextBuilder:
             content=user_message,
         ))
 
-        # Get tools
-        tools = self._get_tools()
+        # Get tools, keeping only those whose preconditions hold now
+        tools = self._constraint_guard.filter_tools(
+            self._get_tools(),
+            ConstraintContext(session_id=session_id),
+        )
 
-        context = Context(
+        return Context(
             session_id=session_id,
             conversation=messages,
             tools=tools,
         )
-        context.tools = self._constraint_guard.filter_tools(context.tools, context)
-        return context

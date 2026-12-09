@@ -72,9 +72,14 @@ class ShellTool(BaseMetaTool):
     def preconditions(self) -> list[ToolPrecondition]:
         return [
             ToolPrecondition(
+                condition="filesystem.accessible",
+                params={"path": "."},
+                description="The default working directory must be accessible",
+            ),
+            ToolPrecondition(
                 condition="shell.available",
                 description="An OS shell interpreter must be available",
-            )
+            ),
         ]
 
     @property

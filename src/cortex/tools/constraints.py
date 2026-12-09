@@ -13,7 +13,6 @@ import logging
 import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Protocol
 from uuid import UUID
 
 from cortex.tools.interfaces import ToolDefinition, ToolRegistry
@@ -34,13 +33,11 @@ class ToolPrecondition:
     description: str = ""
 
 
-class ConstraintContext(Protocol):
-    """The part of the reasoning context a precondition may inspect."""
+@dataclass(frozen=True, slots=True)
+class ConstraintContext:
+    """The context a precondition may inspect, independent of the loop's model."""
 
-    @property
-    def session_id(self) -> UUID | None:
-        """The session the turn belongs to, if any."""
-        ...
+    session_id: UUID | None = None
 
 
 Checker = Callable[[ToolPrecondition, ConstraintContext], bool]
@@ -52,6 +49,7 @@ class ConstraintGuard:
     def __init__(self, tool_registry: ToolRegistry) -> None:
         self._registry = tool_registry
         self._checkers: dict[str, Checker] = {
+            "filesystem.accessible": self._filesystem_accessible,
             "shell.available": self._shell_available,
             "session.present": self._session_present,
         }
@@ -64,22 +62,45 @@ class ConstraintGuard:
         """Return the schemas whose preconditions hold, in the input order.
 
         A tool missing from the registry, or declaring a condition no checker
-        knows, is kept: the guard removes only what it can prove unusable.
+        knows, is kept: the guard removes only what it can prove unusable. A
+        checker or precondition property that raises is a bug in the guard, so
+        it is logged and the tool is kept rather than breaking context assembly.
         """
         passed: list[ToolDefinition] = []
         for definition in tools:
             tool = self._registry.get(definition.name)
-            if tool is None or self._satisfied(tool.preconditions, context):
+            if tool is None:
+                passed.append(definition)
+                continue
+
+            try:
+                preconditions = tool.preconditions
+            except Exception:
+                logger.warning(
+                    "Could not read preconditions of tool %r; keeping it",
+                    definition.name,
+                    exc_info=True,
+                )
+                passed.append(definition)
+                continue
+
+            failed = self._failed_precondition(preconditions, context)
+            if failed is None:
                 passed.append(definition)
             else:
-                logger.info("Constraint guard filtered tool %r", definition.name)
+                logger.info(
+                    "Constraint guard filtered tool %r: %s",
+                    definition.name,
+                    failed.description or failed.condition,
+                )
         return passed
 
-    def _satisfied(
+    def _failed_precondition(
         self,
         preconditions: list[ToolPrecondition],
         context: ConstraintContext,
-    ) -> bool:
+    ) -> ToolPrecondition | None:
+        """The first precondition proved false, or ``None`` when all hold."""
         for precondition in preconditions:
             checker: Checker | None = self._checkers.get(precondition.condition)
             if checker is None:
@@ -88,9 +109,26 @@ class ConstraintGuard:
                     precondition.condition,
                 )
                 continue
-            if not checker(precondition, context):
-                return False
-        return True
+            try:
+                holds = checker(precondition, context)
+            except Exception:
+                logger.warning(
+                    "Constraint checker %r failed; keeping the tool",
+                    precondition.condition,
+                    exc_info=True,
+                )
+                continue
+            if not holds:
+                return precondition
+        return None
+
+    def _filesystem_accessible(
+        self,
+        precondition: ToolPrecondition,
+        _context: ConstraintContext,
+    ) -> bool:
+        path = precondition.params.get("path", ".")
+        return os.path.isdir(path) and os.access(path, os.X_OK)
 
     def _shell_available(
         self,
