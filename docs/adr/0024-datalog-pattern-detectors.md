@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (2026-12-09). Implemented by #122. Spec: `docs/specs/pattern-detectors.md`.
+Accepted (2026-12-09). Implemented by #122. Spec: `docs/specs/datalog-detectors.md`.
 Vocabulary: `CONTEXT.md` (`## Patterns`).
 
 ## Context
@@ -29,8 +29,10 @@ the collision CONTEXT.md's vocabulary exists to prevent.
 
 The issue's design section puts the detectors in the Learning Module, which is
 also the module that owns `pattern.detected` in the event vocabulary. That is
-where they went: `src/cortex/learning/patterns/`, a sub-package of an existing
-group-6 module. It costs no change to the enforced order in `pyproject.toml`
+where they went: `src/cortex/learning/patterns/`, with its data files under
+`patterns/rules/` — the issue's illustrative `learning/rules/` would have put a
+second thing called "rules" in the tree. A sub-package of an existing group-6
+module. It costs no change to the enforced order in `pyproject.toml`
 (ADR-0022) and no new `protected` contract (ADR-0023), and it keeps "who emits
 `pattern.detected`" answerable by reading the module map. A new top-level
 `cortex.patterns` module was rejected: a new module is placement plus a
@@ -43,7 +45,9 @@ be in the **strict subset the `LogicEngine` already enforces** — atoms, variab
 quoted constants, `<=`, `&` — because that parser is the one that exists to stop
 `pyDatalog` from compiling a string as Python. A `# window_days` header is
 mandatory and is applied by the loop, before projection: a rule cannot widen its
-own horizon.
+own horizon. Every body predicate must be one a projector emits, or the rule is
+refused at load — a rule that could never fire is the silent failure the
+catalogue exists to prevent.
 
 That subset has no aggregation and no comparisons, which is why "at least three
 times, same merchant, similar amount" cannot be written directly. The missing
@@ -59,7 +63,8 @@ the detector maps each id back to its `Fact` and never reconstructs it.
 
 **How the engine is reached.** The `LogicEngine` gained one general seam,
 `evaluate_rule(facts, rule)` (plus `ground_atom` to serialise a projected fact
-and `rule_head_arity` for the catalogue's layout check). It is the same engine,
+and `rule_shape` for the catalogue's checks: head arity, and the body predicates
+some projector must emit). It is the same engine,
 the same grammar, the same process-global lock and the same cleared session per
 call — `load_facts`/`validate_derivation` are untouched, and the concept
 validation path does not change behaviour. A second PyDatalog wrapper in
@@ -74,9 +79,11 @@ validation path does not change behaviour. A second PyDatalog wrapper in
    `cortex.rules` stays the learned-rule system, unchanged.
 2. **One `.dl` file is one rule.** The name comes from the file name (header and
    file must agree), the window and the output names come from the header, and
-   the clause is the rest of the file. A malformed file raises
-   `RuleCatalogueError` at load: a detector that silently does not exist looks
-   exactly like a pattern that was never there.
+   the clause is the rest of the file. The clause is validated against the
+   engine's grammar, its body predicates against the projectors, and its head
+   layout against `output`. A malformed file raises `RuleCatalogueError` at
+   load: a detector that silently does not exist looks exactly like a pattern
+   that was never there.
 3. **The head layout is `output names…, fact ids…`.** `output` names the head's
    leading arguments (the pattern's values); the rest are supporting fact ids.
    The catalogue checks the layout against the head's arity at load, so a rule
@@ -156,7 +163,14 @@ validation path does not change behaviour. A second PyDatalog wrapper in
   current patterns are announced once more; nothing is persisted, because a
   pattern is derived state and the facts are the truth. The set holds one scan's
   worth of signatures, so it cannot grow with uptime.
-- **`LogicEngine` now has three public methods.** `load_facts` /
-  `validate_derivation` are the ADR-0007 path; `evaluate_rule` /
-  `ground_atom` / `rule_head_arity` are the general session. Both are checked by
-  the same parser, and the engine still holds one program at a time.
+- **`LogicEngine` now has three public entry points.** `load_facts` /
+  `validate_derivation` are the ADR-0007 path; `evaluate_rule` / `ground_atom` /
+  `rule_shape` are the general session, re-exported by `cortex.validation`'s door
+  (ADR-0023). Both paths are checked by the same parser, and the engine still
+  holds one program at a time.
+- **`learning` publishes the pattern names but stays outside the five protected
+  modules.** `PatternDetector`, `PatternMatch`, `PatternRule`, `builtin_catalogue`
+  and `PROJECTED_FACT_TYPES` leave through `cortex.learning.__init__`, but
+  ADR-0023's contract list is unchanged: this door is a surface, not yet a check.
+  Giving `learning` a `protected` contract is a ticket of its own, and it would
+  cover the reservoir's internals too.

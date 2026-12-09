@@ -166,6 +166,43 @@ async def test_the_root_builds_the_pattern_detector_and_starts_its_scan(wired_ap
     assert not cortex.pattern_scan_task.done()
 
 
+async def test_the_pattern_scan_reads_each_projected_fact_type():
+    """Per type, so a high-volume fact type cannot crowd the payments out."""
+    from cortex.learning import PROJECTED_FACT_TYPES
+    from cortex.main import _pattern_scan_loop
+
+    repository = MagicMock()
+    repository.get_by_type = AsyncMock(return_value=[])
+    detector = MagicMock()
+    detector.scan_and_emit = AsyncMock(return_value=[])
+
+    with patch("cortex.main.asyncio.sleep", AsyncMock(side_effect=asyncio.CancelledError)):
+        with pytest.raises(asyncio.CancelledError):
+            await _pattern_scan_loop(detector, repository)
+
+    assert [call.args[0] for call in repository.get_by_type.await_args_list] == list(
+        PROJECTED_FACT_TYPES
+    )
+    detector.scan_and_emit.assert_awaited_once_with([])
+
+
+async def test_the_pattern_scan_logs_and_survives_a_failed_read(caplog):
+    from cortex.main import _pattern_scan_loop
+
+    repository = MagicMock()
+    repository.get_by_type = AsyncMock(side_effect=RuntimeError("db down"))
+    detector = MagicMock()
+    detector.scan_and_emit = AsyncMock()
+
+    with patch("cortex.main.asyncio.sleep", AsyncMock(side_effect=asyncio.CancelledError)):
+        with caplog.at_level("WARNING", logger="cortex.main"):
+            with pytest.raises(asyncio.CancelledError):
+                await _pattern_scan_loop(detector, repository)
+
+    detector.scan_and_emit.assert_not_awaited()
+    assert any("Pattern scan failed" in record.message for record in caplog.records)
+
+
 async def test_the_rule_service_publishes_through_the_bus(wired_app):
     """#173: the promotion edge exists only if the service can publish at all."""
     from cortex.events.emitter import EventEmitter

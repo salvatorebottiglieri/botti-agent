@@ -98,7 +98,7 @@ def test_a_recurring_payment_is_detected_and_cites_its_facts():
     assert len(matches) == 1
     match = matches[0]
     assert match.rule == "recurring_payment"
-    assert match.values == {"merchant": "netflix", "amount": "13.0"}
+    assert match.values == {"merchant": "netflix", "amount_band": "13.0"}
     assert match.fact_ids == tuple(fact.id for fact in facts)
     assert match.window_days == 90
 
@@ -197,7 +197,7 @@ async def test_the_event_payload_is_explainable():
     assert matches and len(received) == 1
     payload = received[0]
     assert payload["rule"] == "recurring_payment"
-    assert payload["values"] == {"merchant": "netflix", "amount": "13.0"}
+    assert payload["values"] == {"merchant": "netflix", "amount_band": "13.0"}
     assert payload["confidence"] == pytest.approx(0.9)
     assert payload["window_days"] == 90
     assert payload["fact_ids"] == [str(fact.id) for fact in facts]
@@ -264,7 +264,7 @@ def test_a_new_rule_file_is_a_new_pattern_with_no_loop_change(tmp_path: Path):
         "# name: two_payments\n"
         "# description: The same merchant charges twice in the window.\n"
         "# window_days: 45\n"
-        "# output: merchant, amount\n"
+        "# output: merchant, amount_band\n"
         "two_payments(Merchant, Amount, First, Second) <= "
         "payment(Merchant, Amount, 1, First) & payment(Merchant, Amount, 2, Second)\n"
     )

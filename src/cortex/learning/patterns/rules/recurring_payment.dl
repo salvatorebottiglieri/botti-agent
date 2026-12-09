@@ -1,7 +1,7 @@
 # name: recurring_payment
 # description: The user pays the same merchant a similar amount at least three times in ninety days.
 # window_days: 90
-# output: merchant, amount
+# output: merchant, amount_band
 recurring_payment(Merchant, Amount, First, Second, Third) <=
     payment(Merchant, Amount, 1, First) &
     payment(Merchant, Amount, 2, Second) &

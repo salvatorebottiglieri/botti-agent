@@ -30,7 +30,8 @@ logger = logging.getLogger(__name__)
 EVIDENCE_SWEEP_INTERVAL_SECONDS = 3600
 FEEDBACK_DRAIN_INTERVAL_SECONDS = 60
 PATTERN_SCAN_INTERVAL_SECONDS = 3600
-#: The most recent active facts a scan reads; each rule then applies its window.
+#: The most recent active facts of each projected type a scan reads; each rule
+#: then applies its own window.
 PATTERN_SCAN_FACT_LIMIT = 500
 
 
@@ -523,14 +524,22 @@ async def _feedback_drain_loop(drain: Any) -> None:
 async def _pattern_scan_loop(detector: Any, fact_repository: Any) -> None:
     """Scan the recent fact base for patterns, surviving detector and DB failures.
 
-    The fact horizon is bounded by ``PATTERN_SCAN_FACT_LIMIT`` (most recent
-    active facts); each rule then narrows it to its own window. A detector run
-    that fails costs one interval and is not retried sooner: the next scan reads
-    the same facts.
+    The horizon is ``PATTERN_SCAN_FACT_LIMIT`` active facts *per projected fact
+    type*, so a high-volume type cannot crowd the payments out of the scan; each
+    rule then narrows its facts to its own window. A run that fails costs one
+    interval and is not retried sooner: the next scan reads the same facts.
     """
+    from cortex.learning import PROJECTED_FACT_TYPES
+
     while True:
         try:
-            facts = await fact_repository.get_recent(limit=PATTERN_SCAN_FACT_LIMIT)
+            facts: list[Any] = []
+            for fact_type in PROJECTED_FACT_TYPES:
+                facts.extend(
+                    await fact_repository.get_by_type(
+                        fact_type, limit=PATTERN_SCAN_FACT_LIMIT
+                    )
+                )
             await detector.scan_and_emit(facts)
         except Exception:
             logger.warning("Pattern scan failed; retrying next interval", exc_info=True)

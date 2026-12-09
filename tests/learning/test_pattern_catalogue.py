@@ -1,6 +1,6 @@
 """Rule catalogues are data: a `.dl` file is a pattern, and adding one adds a pattern.
 
-The format is specified in `docs/specs/pattern-detectors.md`; the decision to put
+The format is specified in `docs/specs/datalog-detectors.md`; the decision to put
 it in `learning` rather than in `cortex.rules` is ADR-0024.
 """
 
@@ -21,7 +21,7 @@ HEADER = """\
 # name: two_payments
 # description: The same merchant charges twice in the window.
 # window_days: 45
-# output: merchant, amount
+# output: merchant, amount_band
 """
 
 CLAUSE = """\
@@ -42,7 +42,7 @@ def test_the_shipped_catalogue_loads_its_rules():
     rules = builtin_catalogue()
 
     assert [(rule.name, rule.window_days, rule.output) for rule in rules] == [
-        ("recurring_payment", 90, ("merchant", "amount")),
+        ("recurring_payment", 90, ("merchant", "amount_band")),
         ("routine_place", 30, ("place",)),
     ]
 
@@ -57,7 +57,7 @@ def test_a_catalogue_file_is_one_rule(tmp_path: Path):
     assert (rule.name, rule.window_days, rule.output) == (
         "two_payments",
         45,
-        ("merchant", "amount"),
+        ("merchant", "amount_band"),
     )
     assert rule.description == "The same merchant charges twice in the window."
     assert rule.clause.startswith("two_payments(")
@@ -112,6 +112,19 @@ def test_a_head_layout_without_room_for_a_fact_id_is_refused(tmp_path: Path):
     _write(tmp_path, "two_payments", header + clause)
 
     with pytest.raises(RuleCatalogueError, match="supporting fact ids"):
+        load_catalogue(tmp_path)
+
+
+def test_a_body_predicate_no_projector_emits_is_refused(tmp_path: Path):
+    """A rule over a predicate nothing projects would load, never fire and never say so."""
+    clause = (
+        "two_payments(Merchant, Amount, First, Second) <= "
+        "payments(Merchant, Amount, 1, First) & payments(Merchant, Amount, 2, Second)"
+    )
+
+    _write(tmp_path, "two_payments", HEADER + clause)
+
+    with pytest.raises(RuleCatalogueError, match="no projector emits payments"):
         load_catalogue(tmp_path)
 
 

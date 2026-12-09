@@ -1,7 +1,7 @@
 """Pattern rule catalogues: one `.dl` file is one declarative detector.
 
 The format — header keys, the accepted Datalog subset, and why the catalogue is
-data rather than code — is specified in `docs/specs/pattern-detectors.md`; the
+data rather than code — is specified in `docs/specs/datalog-detectors.md`; the
 decision to keep it in `learning` and reuse the validation `LogicEngine` is
 ADR-0024.
 """
@@ -11,7 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from cortex.validation.logic_engine import LogicEngine
+from cortex.learning.patterns.projection import PROJECTABLE_PREDICATES
+from cortex.validation import LogicEngine
 
 #: The header keys every catalogue file must carry. There is no default: a rule
 #: without a window has no horizon, and one without outputs has no payload.
@@ -47,7 +48,8 @@ def load_catalogue(directory: Path) -> tuple[PatternRule, ...]:
     A malformed file raises instead of being skipped: a detector that silently
     does not exist looks exactly like a pattern that was never there.
     """
-    return tuple(_load_file(path) for path in sorted(directory.glob("*.dl")))
+    engine = LogicEngine()
+    return tuple(_load_file(path, engine) for path in sorted(directory.glob("*.dl")))
 
 
 def builtin_catalogue() -> tuple[PatternRule, ...]:
@@ -55,11 +57,41 @@ def builtin_catalogue() -> tuple[PatternRule, ...]:
     return load_catalogue(RULES_DIRECTORY)
 
 
-def _load_file(path: Path) -> PatternRule:
+def validate_rule(engine: LogicEngine, rule: PatternRule) -> None:
+    """Refuse a rule the engine cannot evaluate or whose evidence is missing.
+
+    Three data errors are caught before a rule ever runs: a clause outside the
+    accepted grammar, a body predicate no projector emits (the rule could never
+    fire), and a head with no room for a supporting fact id (the pattern could
+    not be explained). ``RuleCatalogueError`` is a ``ValueError``, so a caller
+    validating hand-built rules sees the same contract.
+    """
     try:
-        return _parse_rule(path.stem, path.read_text())
+        shape = engine.rule_shape(rule.clause)
+        engine.evaluate_rule([], rule.clause)
+    except ValueError as exc:
+        raise RuleCatalogueError(f"{rule.name}: {exc}") from exc
+
+    unknown = sorted(set(shape.body_predicates) - PROJECTABLE_PREDICATES)
+    if unknown:
+        raise RuleCatalogueError(
+            f"{rule.name}: no projector emits {', '.join(unknown)}; a body may name "
+            f"only {', '.join(sorted(PROJECTABLE_PREDICATES))}"
+        )
+    if shape.arity <= len(rule.output):
+        raise RuleCatalogueError(
+            f"{rule.name}: the head has {shape.arity} arguments for {len(rule.output)} "
+            "output names, leaving no supporting fact ids"
+        )
+
+
+def _load_file(path: Path, engine: LogicEngine) -> PatternRule:
+    try:
+        rule = _parse_rule(path.stem, path.read_text())
+        validate_rule(engine, rule)
     except RuleCatalogueError as exc:
         raise RuleCatalogueError(f"{path.name}: {exc}") from exc
+    return rule
 
 
 def _parse_rule(file_stem: str, text: str) -> PatternRule:
@@ -76,7 +108,6 @@ def _parse_rule(file_stem: str, text: str) -> PatternRule:
     output = _parse_output(header)
     if not clause:
         raise RuleCatalogueError("the file has no rule clause")
-    _validate_clause(name, clause, output)
     return PatternRule(
         name=name,
         description=description,
@@ -131,22 +162,3 @@ def _parse_output(header: dict[str, str]) -> tuple[str, ...]:
     if len(set(output)) != len(output):
         raise RuleCatalogueError(f"output names repeat: {output}")
     return output
-
-
-def _validate_clause(name: str, clause: str, output: tuple[str, ...]) -> None:
-    """Check the clause against the engine's grammar and the head's layout.
-
-    The clause is also loaded by PyDatalog once, over no facts: a rule the engine
-    cannot accept is a broken catalogue file, not a scan-time surprise.
-    """
-    engine = LogicEngine()
-    try:
-        engine.evaluate_rule([], clause)
-        arity = engine.rule_head_arity(clause)
-    except ValueError as exc:
-        raise RuleCatalogueError(f"{name}: {exc}") from exc
-    if arity <= len(output):
-        raise RuleCatalogueError(
-            f"{name}: the head has {arity} arguments for {len(output)} output "
-            "names, leaving no supporting fact ids"
-        )

@@ -18,10 +18,10 @@ from uuid import UUID
 
 from cortex.events.emitter import EventEmitter
 from cortex.events.types import EventTypes
-from cortex.learning.patterns.catalogue import PatternRule, RuleCatalogueError
+from cortex.learning.patterns.catalogue import PatternRule, validate_rule
 from cortex.learning.patterns.projection import project_facts
 from cortex.memory.models import Fact
-from cortex.validation.logic_engine import LogicEngine
+from cortex.validation import LogicEngine
 
 logger = logging.getLogger(__name__)
 
@@ -107,19 +107,10 @@ class PatternDetector:
         self._clock = clock
         self._announced: set[str] = set()
         for rule in self._rules:
-            self._validate_rule(rule)
-
-    def _validate_rule(self, rule: PatternRule) -> None:
-        """Refuse a rule whose head cannot cite a fact, before it ever runs."""
-        try:
-            arity = self._engine.rule_head_arity(rule.clause)
-        except ValueError as exc:
-            raise RuleCatalogueError(f"{rule.name}: {exc}") from exc
-        if arity <= len(rule.output):
-            raise RuleCatalogueError(
-                f"{rule.name}: the head has {arity} arguments for {len(rule.output)} "
-                "output names, leaving no supporting fact ids"
-            )
+            # The catalogue validates its own files; a hand-built rule gets the
+            # same check here, so a detector cannot be constructed around a rule
+            # it could not explain (RuleCatalogueError is a ValueError).
+            validate_rule(self._engine, rule)
 
     def scan(self, facts: Sequence[Fact]) -> list[PatternMatch]:
         """Evaluate every rule over the facts inside its own window.

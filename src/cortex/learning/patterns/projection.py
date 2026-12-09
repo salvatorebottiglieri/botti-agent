@@ -5,15 +5,17 @@ arithmetic (it is the grammar that gates LLM proofs, ADR-0007). So the two thing
 a rule cannot say live here, once per fact type:
 
 - **order** — "at least three times" becomes ``occurrence 1``, ``2``, ``3``,
-  assigned over the in-window facts of a group in ``created_at`` order;
+  assigned over the facts of a group in ``created_at`` order (ties broken by id,
+  so two scans order the same facts the same way);
 - **a band** — an amount matches another at 0.1 precision, so ``12.99`` and
   ``13.00`` are the same subscription price.
 
 Every atom carries the fact id last, which is what makes the answer explainable:
 the detector maps the id back to the ``Fact`` and never guesses provenance.
 
-A new rule over a projected fact type is a new ``.dl`` file; a new fact type is a
-new projector (see `docs/specs/pattern-detectors.md`).
+The caller passes the facts already filtered to active and inside a rule's
+window. A new rule over a projected predicate is a new ``.dl`` file; a new
+predicate is a row in ``_PROJECTORS`` (see `docs/specs/datalog-detectors.md`).
 """
 
 from __future__ import annotations
@@ -22,20 +24,17 @@ import math
 from collections.abc import Callable, Sequence
 
 from cortex.memory.models import Fact, FactType
-from cortex.validation.logic_engine import ground_atom
+from cortex.validation import ground_atom
 
-#: Atom layouts, so a rule author can read them in one place.
-#: ``payment(merchant, amount_band, occurrence, fact_id)``
-#: ``location(place, occurrence, fact_id)``
+#: Quantisation of an amount used as a matching band.
 AMOUNT_PRECISION = 1
 
-
 def project_facts(facts: Sequence[Fact]) -> list[str]:
-    """Return the ground Datalog atoms for the active facts among ``facts``."""
-    active = [fact for fact in facts if fact.is_active()]
+    """Return the ground Datalog atoms for ``facts``, one atom per projectable fact."""
     return [
-        *_grouped_atoms(active, FactType.PAYMENT, "payment", _payment_key),
-        *_grouped_atoms(active, FactType.LOCATION, "location", _location_key),
+        atom
+        for predicate, fact_type, key_of in _PROJECTORS
+        for atom in _grouped_atoms(facts, fact_type, predicate, key_of)
     ]
 
 
@@ -56,7 +55,7 @@ def _grouped_atoms(
 
     atoms: list[str] = []
     for key, group in groups.items():
-        ordered = sorted(group, key=lambda fact: fact.created_at)
+        ordered = sorted(group, key=lambda fact: (fact.created_at, str(fact.id)))
         for occurrence, fact in enumerate(ordered, start=1):
             atoms.append(ground_atom(predicate, *key, occurrence, fact.id))
     return atoms
@@ -75,6 +74,24 @@ def _location_key(fact: Fact) -> tuple[str, ...] | None:
     """``(place,)``; a location fact without a place is not projectable."""
     place = _payload_text(fact, "place") or _symbolic_suffix(fact)
     return (place,) if place else None
+
+
+#: One row per projected predicate: ``(predicate, fact type, key of a fact)``.
+#: The key becomes the atom's leading arguments; occurrence and fact id follow.
+_PROJECTORS: tuple[
+    tuple[str, FactType, Callable[[Fact], tuple[str, ...] | None]], ...
+] = (
+    ("payment", FactType.PAYMENT, _payment_key),
+    ("location", FactType.LOCATION, _location_key),
+)
+
+#: The predicates a rule body may name, and the fact types a scan reads.
+PROJECTABLE_PREDICATES: frozenset[str] = frozenset(
+    predicate for predicate, _, _ in _PROJECTORS
+)
+PROJECTED_FACT_TYPES: tuple[FactType, ...] = tuple(
+    fact_type for _, fact_type, _ in _PROJECTORS
+)
 
 
 def amount_band(amount: object) -> str | None:

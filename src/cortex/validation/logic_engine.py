@@ -65,6 +65,15 @@ class _Atom:
 
 
 @dataclass(frozen=True)
+class RuleShape:
+    """What a rule catalogue needs to know about a clause before it runs it."""
+
+    predicate: str
+    arity: int
+    body_predicates: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class _Clause:
     """A parsed Datalog clause: a fact, or a rule with a body."""
 
@@ -330,7 +339,9 @@ class LogicEngine:
                     self._assert_atom(atom.to_datalog())
                 pyParser.load(clause.to_datalog(), newglobals={})
                 answer = self._ask(clause.head)
-            except (SyntaxError, DatalogError) as exc:
+            # SystemExit is guarded here for the same reason validate_derivation
+            # guards it: a rule is data, and no datum may end the process.
+            except (SyntaxError, DatalogError, SystemExit) as exc:
                 raise _ProofError(f"the program cannot be evaluated: {exc}") from exc
             finally:
                 pyDatalog.clear()
@@ -342,15 +353,21 @@ class LogicEngine:
             return []
         return sorted({tuple(str(term) for term in values) for values in answers})
 
-    def rule_head_arity(self, rule: str) -> int:
-        """Return the number of arguments in ``rule``'s head.
+    def rule_shape(self, rule: str) -> RuleShape:
+        """Return the head predicate, the head arity and the body's predicates.
 
-        A catalogue needs it to check that its ``output`` names the head's
-        leading arguments and that the rest are supporting fact ids. Raises
-        ``ValueError`` for a rule outside the accepted grammar.
+        A catalogue needs all three before it runs a rule: the arity to check
+        that its ``output`` names the head's leading arguments and the rest are
+        fact ids, and the body predicates to check that some projector emits
+        them. Raises ``ValueError`` for a rule outside the accepted grammar.
         """
         with _ENGINE_LOCK:
-            return len(self._parse_detector_rule(rule).head.arguments)
+            clause = self._parse_detector_rule(rule)
+        return RuleShape(
+            predicate=clause.head.predicate,
+            arity=len(clause.head.arguments),
+            body_predicates=tuple(sorted({atom.predicate for atom in clause.body})),
+        )
 
     def _parse_detector_rule(self, rule: str) -> _Clause:
         if not isinstance(rule, str):
