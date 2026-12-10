@@ -19,10 +19,11 @@ from datetime import UTC, datetime
 import pytest
 
 from cortex.memory.inference import structure
-from cortex.memory.inference.models import ContextPosterior, ContextState, CPTRow
-from cortex.memory.inference.network import CellKey
+from cortex.memory.inference.models import ContextPosterior, ContextState
 from cortex.memory.inference.service import ContextInferenceService
 from cortex.memory.models import Fact, FactType
+
+from .conftest import FakeCPTStore, FakeFactRepository
 
 # A Wednesday, 03:00 UTC — night, weekday.
 NIGHT = datetime(2024, 5, 15, 3, 0, tzinfo=UTC)
@@ -30,34 +31,6 @@ NIGHT = datetime(2024, 5, 15, 3, 0, tzinfo=UTC)
 MORNING = datetime(2024, 5, 15, 10, 0, tzinfo=UTC)
 
 _ORDER = {state: index for index, state in enumerate(ContextState)}
-
-
-class FakeFactRepository:
-    """A hand-written repository: `get_by_type` is the only method `infer` may call."""
-
-    def __init__(self, facts: list[Fact]) -> None:
-        self._facts = list(facts)
-
-    async def get_by_type(
-        self, fact_type: FactType, *, limit: int = 50, active_only: bool = True
-    ) -> list[Fact]:
-        return [fact for fact in self._facts if fact.type == fact_type][:limit]
-
-
-class FakeCPTStore:
-    """An empty store: the periods are a test of the table, not of learning."""
-
-    def __init__(self) -> None:
-        self.rows: dict[CellKey, CPTRow] = {}
-
-    async def load(self) -> dict[CellKey, CPTRow]:
-        return dict(self.rows)
-
-    async def observe(self, node: str, parent_state: str, child: str) -> None:
-        previous = self.rows.get((node, parent_state))
-        counts = dict(previous.counts) if previous is not None else {}
-        counts[child] = counts.get(child, 0) + 1
-        self.rows[(node, parent_state)] = CPTRow(counts=counts)
 
 
 def _fact(fact_type: FactType, symbolic_repr: str, **payload: object) -> Fact:
