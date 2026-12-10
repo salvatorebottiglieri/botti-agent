@@ -133,12 +133,17 @@ Modules: `cortex.validation.abduction_prompt` (the prompt and the parser),
 `cortex.validation.abduction_service` (the one orchestration) — three sub-modules of
 `cortex.validation` beside the engine they use (ADR-0028 § Decision 6, split by #224).
 It adds no stored table: the candidate is a row in `facts` and a row
-in `concepts`, both existing (`003_facts.sql`). It adds one event type (`concept.abduced`), one
-entry in the validation module's protected contract in `pyproject.toml`, and one background loop in
+in `concepts`, both existing (`003_facts.sql`). It adds one event type (`concept.abduced`), three
+entries in the validation module's protected contract in `pyproject.toml`, and one background loop in
 the composition root. The other
 half of the decision is what it does *not* add: no new dependency, no new table, no second
 confidence writer — the belief's confidence is the evidence engine's (ADR-0013), and the
 observation is judged by the one `LogicEngine` (ADR-0007).
+
+One consequence of the split: the module `cortex.validation.abduction_prompt` and the function
+`abduction_prompt` the door exports cannot share an attribute name, so once the door has imported,
+`cortex.validation.abduction_prompt` resolves to the function; internal callers use
+`from cortex.validation.abduction_prompt import …`.
 
 ### Module map
 

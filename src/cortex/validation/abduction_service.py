@@ -1,8 +1,4 @@
-"""The service: the one orchestration of the abduction stage.
-
-:class:`AbductionService` is the one orchestration: prompt, parse, judge, and a
-write only for the survivor (ADR-0028 § Decision 2).
-"""
+"""The service: the one orchestration of the abduction stage (ADR-0028 § Decision 2)."""
 
 from __future__ import annotations
 

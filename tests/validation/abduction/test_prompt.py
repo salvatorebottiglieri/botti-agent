@@ -215,9 +215,7 @@ class TestParseHypotheses:
         def raise_always(*args: object, **kwargs: object) -> object:
             raise RuntimeError("decoder exploded")
 
-        # The parser reads ``json.loads`` off the module object, and
-        # ``cortex.validation.abduction_prompt`` is rebound to the exported
-        # function by the door, so the module is patched through ``json``.
+        # The module name is rebound to the exported function by the door, so patch json itself.
         monkeypatch.setattr(json, "loads", raise_always)
 
         assert parse_hypotheses("{}") == []
