@@ -54,4 +54,4 @@ Model skipped — no flow, no interaction, no state.
 
 ## Delivery
 
-To be filled by phase 6.
+- #224 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/231 · Model: n/a — no flow, no interaction, no state · Mutation: abduction-review-debt-mutation
