@@ -1,0 +1,11 @@
+# Deny by default: the Dockerfile's COPY list is the contract (`pyproject.toml`,
+# `uv.lock`, `src/`, `migrations/`) and nothing else. Guarded by
+# tests/unit/test_docker_hygiene.py.
+*
+!pyproject.toml
+!uv.lock
+!src/
+!migrations/
+
+# A re-included tree still keeps its bytecode out: `*` only guards the root.
+**/__pycache__
