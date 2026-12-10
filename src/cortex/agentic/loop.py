@@ -8,6 +8,7 @@ from collections.abc import AsyncGenerator, Callable
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
+from cortex.agentic.consent import ConsentGate
 from cortex.agentic.models import (
     ChatResponse,
     Decision,
@@ -18,8 +19,10 @@ from cortex.agentic.models import (
 )
 from cortex.events import EventEmitter
 from cortex.sessions.models import Message, MessageRole, SessionState
+from cortex.shared.access import CONSENT_CONTROL, CONSENT_OPTIONS, parse_consent_reply
 from cortex.shared.loop_events import (
     AskUserEvent,
+    ConsentRequestedEvent,
     ErrorEvent,
     LoopEvent,
     ResponseDoneEvent,
@@ -28,7 +31,7 @@ from cortex.shared.loop_events import (
     ToolResultEvent,
     ToolStartEvent,
 )
-from cortex.tools import ASK_USER_CONTROL, ASK_USER_TOOL_NAME
+from cortex.tools import ASK_USER_CONTROL, ASK_USER_TOOL_NAME, ToolCall, ToolResult
 
 if TYPE_CHECKING:
     from cortex.agentic.context_builder import ContextBuilder
@@ -69,6 +72,7 @@ class AgentLoop:
         max_goal_iterations: int = 100,
         now: Callable[[], float] = time.monotonic,
         notices: PromotionNotices | None = None,
+        consent_gate: ConsentGate | None = None,
     ):
         self._context_builder = context_builder
         self._reasoner = reasoner
@@ -79,6 +83,7 @@ class AgentLoop:
         self._max_goal_iterations = max_goal_iterations
         self._now = now
         self._notices = notices
+        self._consent_gate = consent_gate
 
     async def run_chat(
         self,
@@ -122,9 +127,12 @@ class AgentLoop:
             match event:
                 case TextDeltaEvent(delta=delta):
                     response_text += delta
-                case AskUserEvent(question=question):
-                    # A clarifying question is the turn's response text — no
-                    # TextDeltaEvent is emitted for it, so pick it up here.
+                case AskUserEvent(question=question) | ConsentRequestedEvent(
+                    question=question
+                ):
+                    # A clarifying question and a consent request are the
+                    # turn's response text — no TextDeltaEvent is emitted for
+                    # either, so pick them up here.
                     response_text += question
                 case ResponseDoneEvent(tools_used=used, iterations=iters):
                     tools_used, iterations = used, iters
@@ -212,6 +220,14 @@ class AgentLoop:
             )
 
         try:
+            # A pending consent resolves before the reasoner runs: an approval
+            # re-issues the exact call, a denial is a tool result. The resumed
+            # round is part of this turn's context.
+            for event in await self._consent_turn(
+                session_id, user_message, messages
+            ):
+                yield event
+
             while iterations < max_iters:
                 # 1. Context - build reasoning context
                 context = await self._context_builder.build(
@@ -302,6 +318,7 @@ class AgentLoop:
                             # Executed once; the turn always halts here (never
                             # falls through to the normal path, which would
                             # re-execute the same call).
+                            ask_call.session_id = session_id
                             result = await self._executor.execute_single(ask_call)
                             if result.control == ASK_USER_CONTROL:
                                 question = result.output or "Could you clarify?"
@@ -341,54 +358,24 @@ class AgentLoop:
                             )
                             return
 
-                        # 3. Act - execute tools
+                        # 3. Act - execute tools. The round persists only once
+                        # it is known complete: a consent halt re-issues the
+                        # exact call next turn, so nothing of it may be stored
+                        # (never a partially persisted round).
                         if decision.tool_calls:
-                            # Record the assistant's tool-call decision in the
-                            # conversation (internal shape — the LLM provider
-                            # translates to its own wire format). Providers
-                            # require an assistant message with the tool calls
-                            # to precede the tool messages that answer them.
-                            messages.append(Message(
-                                session_id=session_id,
-                                role=MessageRole.ASSISTANT,
-                                content="",
-                                tool_calls=[
-                                    {
-                                        "id": call.id,
-                                        "name": call.name,
-                                        "arguments": call.arguments,
-                                    }
-                                    for call in decision.tool_calls
-                                ],
-                            ))
-
-                            # Persist the assistant tool-call message before the
-                            # tool messages that answer them (same shape as run_goal).
-                            if self._session_repository is not None:
-                                await self._session_repository.add_message(
-                                    session_id,
-                                    MessageRole.ASSISTANT,
-                                    "",
-                                    tool_calls=[
-                                        {
-                                            "id": call.id,
-                                            "name": call.name,
-                                            "arguments": call.arguments,
-                                        }
-                                        for call in decision.tool_calls
-                                    ],
-                                )
+                            executed: list[tuple[ToolCall, ToolResult]] = []
+                            halted: ToolResult | None = None
 
                             for call in decision.tool_calls:
-                                # Track tools used
-                                tools_used.append(call.name)
-
                                 yield ToolStartEvent(
                                     session_id,
                                     tool_name=call.name,
                                     tool_call_id=call.id,
                                 )
 
+                                # The executor is handed the session the call
+                                # belongs to (a host access call needs it).
+                                call.session_id = session_id
                                 result = await self._executor.execute_single(call)
 
                                 yield ToolResultEvent(
@@ -401,32 +388,51 @@ class AgentLoop:
                                     execution_time_ms=result.execution_time_ms,
                                 )
 
-                                # Persist the tool result, linked to its call,
-                                # so the next context build sees it.
+                                executed.append((call, result))
+                                if result.control == CONSENT_CONTROL:
+                                    halted = result
+                                    break
+                                # Only a call that actually ran counts as
+                                # used: the halted call is re-issued next
+                                # turn, so this turn must not name it.
+                                tools_used.append(call.name)
+
+                            if halted is not None:
+                                # Consent halts the turn. Persist only the
+                                # question (as ask_user does): no tool call or
+                                # result of this round, so the resume can
+                                # re-issue it verbatim.
+                                question = (
+                                    (halted.metadata or {}).get("question")
+                                    or halted.error
+                                    or f"Approve {halted.tool_name}?"
+                                )
                                 if self._session_repository is not None:
                                     await self._session_repository.add_message(
-                                        session_id,
-                                        MessageRole.TOOL_RESULT,
-                                        (
-                                            result.output or ""
-                                            if result.success
-                                            else f"Error: {result.error}"
-                                        ),
-                                        tool_call_id=call.id,
+                                        session_id, MessageRole.ASSISTANT, question
                                     )
-
-                                # 4. Observe - add tool result to conversation
-                                msg = Message(
-                                    session_id=session_id,
-                                    role=MessageRole.TOOL_RESULT,
-                                    content=(
-                                        result.output or ""
-                                        if result.success
-                                        else f"Error: {result.error}"
-                                    ),
-                                    tool_call_id=call.id,
+                                yield ConsentRequestedEvent(
+                                    session_id,
+                                    tool_name=halted.tool_name,
+                                    tool_call_id=halted.tool_call_id,
+                                    question=question,
+                                    options=list(CONSENT_OPTIONS),
                                 )
-                                messages.append(msg)
+                                yield self._done_event(
+                                    session_id,
+                                    prefix + question,
+                                    tools_used,
+                                    iterations,
+                                    total_usage=total_usage,
+                                    started_at=started_at,
+                                    notice=notice,
+                                )
+                                return
+
+                            # 4. Observe - the round joins the conversation and
+                            # the session store, in one place shared with the
+                            # consent-resume path.
+                            await self._persist_round(session_id, executed, messages)
 
                             iterations += 1
                         else:
@@ -457,6 +463,125 @@ class AgentLoop:
                 code="max_iterations" if isinstance(exc, MaxIterationsError) else None,
             )
             raise exc
+
+    async def _consent_turn(
+        self,
+        session_id: UUID,
+        user_message: str,
+        messages: list[Message] | None = None,
+    ) -> list[LoopEvent]:
+        """Resolve a pending consent before the reasoner runs.
+
+        An empty list means the turn is a normal one: no gate, a message that
+        is not an answer, or no pending consent at all. An answer resumes the
+        exact pending call, persists that round and yields its tool events so
+        the caller sees the resumed call.
+        """
+        gate = self._consent_gate
+        if gate is None:
+            return []
+
+        decision = parse_consent_reply(user_message)
+        if decision is None:
+            return []
+
+        # The read-only view is None for an expired pending, but the resolve
+        # still owes that denial — and the read itself may raise. Both are
+        # inside the try: the loop never sees a gate exception (design residual).
+        call: ToolCall | None = None
+        try:
+            pending = gate.pending_consent(session_id)
+            call = pending.call if pending is not None else None
+            result = await gate.resolve_consent(session_id, decision)
+        except Exception as exc:
+            # A gate may raise anything; consent failure is a failed tool
+            # result, never an exception out of the loop.
+            result = ToolResult(
+                tool_call_id=call.id if call is not None else "",
+                tool_name=call.name if call is not None else "",
+                success=False,
+                error=f"the consent gate failed: {exc}",
+            )
+        if result is None:
+            return []
+
+        if call is not None:
+            await self._persist_round(session_id, [(call, result)], messages)
+        # An expired approval has no pending call to name, and a TOOL_RESULT
+        # must answer a tool-call message, so it persists no tool round: only
+        # the failed tool events reach the human.
+
+        return [
+            ToolStartEvent(
+                session_id,
+                tool_name=result.tool_name,
+                tool_call_id=result.tool_call_id,
+            ),
+            ToolResultEvent(
+                session_id,
+                tool_name=result.tool_name,
+                tool_call_id=result.tool_call_id,
+                success=result.success,
+                output=result.output,
+                error=result.error,
+                execution_time_ms=result.execution_time_ms,
+            ),
+        ]
+
+    async def _persist_round(
+        self,
+        session_id: UUID,
+        executed: list[tuple[ToolCall, ToolResult]],
+        messages: list[Message] | None,
+    ) -> None:
+        """Store one completed tool round: the assistant tool-call message
+        first, then one TOOL_RESULT per call, in order.
+
+        Providers require an assistant message carrying the tool calls to
+        precede the tool messages that answer them, so the order is part of
+        the contract. The round goes to the session repository (when wired)
+        and to the in-memory ``messages`` conversation (when given); the
+        consent-resume path passes one entry and may omit the conversation.
+        """
+        tool_calls_payload: list[dict[str, Any]] = [
+            {"id": call.id, "name": call.name, "arguments": call.arguments}
+            for call, _ in executed
+        ]
+        if self._session_repository is not None:
+            await self._session_repository.add_message(
+                session_id,
+                MessageRole.ASSISTANT,
+                "",
+                tool_calls=tool_calls_payload,
+            )
+        if messages is not None:
+            messages.append(Message(
+                session_id=session_id,
+                role=MessageRole.ASSISTANT,
+                content="",
+                tool_calls=tool_calls_payload,
+            ))
+
+        for call, result in executed:
+            content = (
+                result.output or ""
+                if result.success
+                else f"Error: {result.error}"
+            )
+            if self._session_repository is not None:
+                await self._session_repository.add_message(
+                    session_id,
+                    MessageRole.TOOL_RESULT,
+                    content,
+                    tool_call_id=call.id,
+                )
+            if messages is not None:
+                messages.append(Message(
+                    session_id=session_id,
+                    role=MessageRole.TOOL_RESULT,
+                    content=content,
+                    tool_call_id=call.id,
+                ))
 
     async def run_goal(
         self,
@@ -550,7 +675,12 @@ class AgentLoop:
                                 ],
                             )
 
+                        for call in decision.tool_calls:
+                            call.session_id = session_id
                         results = await self._executor.execute_tools(decision.tool_calls)
+                        # No human is watching a background goal, so a
+                        # consent_required result is passed through as a failed
+                        # tool result and the goal continues; only chat halts.
 
                         # Persist tool results, linked to their calls, so the
                         # next context build sees them.

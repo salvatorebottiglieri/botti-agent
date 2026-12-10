@@ -27,6 +27,12 @@ RECEIVE ─► CONTEXT ─► THINK ─► ACT ─► OBSERVE ─┐
                        RESPOND
 ```
 
+0. **Resume** — before the reasoner runs, `_consent_turn()` offers the user's
+   message to the injected `ConsentGate`: when it parses as a consent answer
+   (`parse_consent_reply`), the gate resolves the session's `PendingConsent` —
+   re-issuing the exact call on approval, answering `permission denied` on
+   denial or expiry — and the resumed round is persisted as a real tool round.
+   Anything else (no gate, no pending, not an answer) is a no-op.
 1. **Context** — `ContextBuilder.build()` assembles conversation history
    (last `max_messages - 1`, default window 20), relevant facts via
    `ContextProvider.get_memory_context()` (default `max_facts=10`), tool schemas,
@@ -39,7 +45,10 @@ RECEIVE ─► CONTEXT ─► THINK ─► ACT ─► OBSERVE ─┐
 2. **Think** — `Reasoner.reason()` (or `reason_stream()`) turns LLM output into a
    typed `Decision`: `RESPOND` or `EXECUTE_TOOLS`. Malformed output fails loudly.
 3. **Act** — `LoopExecutor.execute_single()` runs each tool call, emits
-   `tool_start`/`tool_done`, and returns a `ToolResult` (errors included).
+   `tool_start`/`tool_done`, and returns a `ToolResult` (errors included). A
+   result carrying `control=consent_required` halts the turn instead: the
+   round is not persisted, `consent_requested` + `done` are emitted, and the
+   exact call is re-issued on the next turn's resume (step 0).
 4. **Observe** — results are appended to the conversation (with the assistant's
    tool-call message persisted first) and feed the next iteration.
 5. **Respond** — a `RESPOND` decision emits `text` + `done`; the loop returns.
@@ -53,6 +62,7 @@ RECEIVE ─► CONTEXT ─► THINK ─► ACT ─► OBSERVE ─┐
 | `Reasoner` | `reasoner.py` | `reason(context) -> Decision`; `reason_stream(context) -> AsyncIterator[str \| Decision]` |
 | `LoopExecutor` | `executor.py` | `execute_single(call)`, `execute_tools(calls, *, timeout, parallel)`; `max_parallel=5` |
 | `PromotionNotices` | `notices.py` | `handle(event)` for `rule.promoted` (ignores any other event); `take()` pops one line, FIFO, bounded at 20 (#173) |
+| `ConsentGate` | `consent.py` | Protocol only: `pending_consent(session_id) -> PendingConsent \| None`, `resolve_consent(session_id, decision) -> ToolResult \| None`. The sidecar executor is the production gate; the loop never sees a gate exception |
 
 `Decision` types (`models.py`): `RESPOND`, `EXECUTE_TOOLS`. Clarification is **not**
 a decision type — the model asks by calling the `ask_user` tool, handled as an
@@ -72,6 +82,7 @@ mapping table.
 | `ToolStartEvent` | `tool_start` | tool name, call id |
 | `ToolResultEvent` | `tool_done` | success, output/error, execution time |
 | `AskUserEvent` | `ask_user` | question, suggested options |
+| `ConsentRequestedEvent` | `consent_requested` | tool name, call id, question, options |
 | `ResponseDoneEvent` | `done` | full message, tools used, iterations, usage, latency |
 | `ErrorEvent` | `error` | error text, code (`max_iterations` or `None`) |
 
@@ -98,9 +109,9 @@ Exceeding a cap raises `MaxIterationsError`, surfaced as an `error` event with
 
 The loop exposes one implementation (`stream_chat`) and reduces it via the
 **drain wrapper** (`run_chat`): accumulate `TextDeltaEvent` deltas (and an
-`AskUserEvent`'s question) into the response text, take metadata from
-`ResponseDoneEvent`, ignore progress events. Errors propagate unchanged — the
-drain never swallows or rewraps them.
+`AskUserEvent`'s or `ConsentRequestedEvent`'s question) into the response text,
+take metadata from `ResponseDoneEvent`, ignore progress events. Errors propagate
+unchanged — the drain never swallows or rewraps them.
 
 The **SSE adapter** (`src/cortex/api/routes/chat.py`, `POST /chat/stream`)
 serializes each event to an SSE frame using `event_type` verbatim. It is explicit

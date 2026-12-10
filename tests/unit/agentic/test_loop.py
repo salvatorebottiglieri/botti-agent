@@ -1554,3 +1554,82 @@ class TestPromotionNotices:
             if call.args[1] is MessageRole.ASSISTANT
         ]
         assert assistant == ["Hello!"]
+
+
+class TestSessionStamp:
+    """#203: the loop stamps the session a remote tool call belongs to."""
+
+    @pytest.fixture
+    def executor(self):
+        executor = MagicMock()
+        executor.execute_single = AsyncMock()
+        executor.execute_tools = AsyncMock()
+        return executor
+
+    @pytest.fixture
+    def context_builder(self):
+        builder = MagicMock()
+        builder.build = AsyncMock()
+        return builder
+
+    @pytest.fixture
+    def loop(self, context_builder, executor):
+        return AgentLoop(
+            context_builder=context_builder,
+            reasoner=MagicMock(),
+            executor=executor,
+            event_bus=MagicMock(),
+        )
+
+    @pytest.mark.asyncio
+    async def test_the_chat_path_stamps_the_session_on_every_call(
+        self, loop, context_builder, executor
+    ) -> None:
+        session_id = uuid4()
+        call = ToolCall(id="call_1", name="file_read", arguments={"path": "/tmp/x"})
+
+        context_builder.build = AsyncMock(return_value=Context(session_id=session_id))
+        loop._reasoner.reason = AsyncMock(side_effect=[
+            Decision.execute_tools([call], reasoning="read the file"),
+            Decision.respond("done", reasoning="read it"),
+        ])
+        executor.execute_single = AsyncMock(return_value=ToolResult(
+            tool_call_id="call_1", tool_name="file_read", success=True, output="x",
+        ))
+
+        await loop.run_chat(session_id, "read it")
+
+        handed = executor.execute_single.await_args.args[0]
+        assert handed.session_id == session_id
+
+    @pytest.mark.asyncio
+    async def test_the_goal_path_stamps_the_session_on_every_call(
+        self, loop, context_builder, executor
+    ) -> None:
+        goal_id = uuid4()
+        session_id = uuid4()
+        calls = [
+            ToolCall(id="call_1", name="file_read", arguments={"path": "/tmp/a"}),
+            ToolCall(id="call_2", name="grep", arguments={"pattern": "x"}),
+        ]
+
+        repo = MagicMock()
+        repo.create = AsyncMock(return_value=MagicMock(id=session_id))
+        repo.update_state = AsyncMock(return_value=MagicMock(id=session_id))
+        repo.add_message = AsyncMock(return_value=MagicMock())
+        loop._session_repository = repo
+
+        context_builder.build = AsyncMock(return_value=Context(session_id=session_id))
+        loop._reasoner.reason = AsyncMock(side_effect=[
+            Decision.execute_tools(calls, reasoning="need both"),
+            Decision.respond("done", reasoning="finished"),
+        ])
+        executor.execute_tools = AsyncMock(return_value=[
+            ToolResult(tool_call_id="call_1", tool_name="file_read", success=True, output="a"),
+            ToolResult(tool_call_id="call_2", tool_name="grep", success=True, output="b"),
+        ])
+
+        await loop.run_goal(goal_id, "read and grep")
+
+        handed = executor.execute_tools.await_args.args[0]
+        assert [call.session_id for call in handed] == [session_id, session_id]

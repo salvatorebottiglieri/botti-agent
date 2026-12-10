@@ -49,6 +49,7 @@ class CortexApp:
     event_bus: Any = field(default=None)
     session_repository: Any = field(default=None)
     execution_module: Any = field(default=None)
+    base_executor: Any = field(default=None)
     interaction_service: Any = field(default=None)
     context_provider: Any = field(default=None)
     context_inference: Any = field(default=None)
@@ -291,7 +292,7 @@ async def initialize_app() -> CortexApp:
     )
 
     # 5e. Create tool registry and executor
-    from cortex.tools import ConstraintGuard
+    from cortex.tools import ConstraintGuard, SidecarToolExecutor, read_token
     from cortex.tools.executor import DefaultToolExecutor
     from cortex.tools.interfaces import ToolRegistry
     from cortex.tools.meta import register_meta_tools
@@ -304,6 +305,24 @@ async def initialize_app() -> CortexApp:
     logger.info(f"Registered meta tools: {registered_tools}")
     constraint_guard = ConstraintGuard(tool_registry)
     base_executor: ToolExecutor = DefaultToolExecutor(registry=tool_registry)
+    if settings.access.enabled:
+        # The host access seam: the four filesystem tools go to the sidecar, and
+        # every other tool still reaches the local executor. Off by default, so
+        # a deployment that does not configure the sidecar is unchanged.
+        base_executor = SidecarToolExecutor(
+            local=base_executor,
+            token=read_token(settings.access.token_file),
+            socket_path=None if settings.access.base_url else settings.access.socket,
+            base_url=settings.access.base_url,
+            timeout=settings.access.timeout_seconds,
+            consent_ttl_seconds=settings.access.consent_ttl_seconds,
+        )
+    # The executor below the service: the seam host access swaps.
+    cortex.base_executor = base_executor
+    # One line, no token and no host path: which executor production took.
+    logger.info(
+        "Tool executor: %s", "host access sidecar" if settings.access.enabled else "local"
+    )
     tool_executor_service = ToolExecutorService(
         base_executor=base_executor,
         event_bus=cortex.event_bus,

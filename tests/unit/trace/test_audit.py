@@ -31,6 +31,7 @@ from cortex.llm.models import ChatMessage, ChatResult, Role, UsageStats
 from cortex.sessions.models import MessageRole
 from cortex.shared.loop_events import (
     AskUserEvent,
+    ConsentRequestedEvent,
     ErrorEvent,
     LoopEvent,
     ResponseDoneEvent,
@@ -199,6 +200,16 @@ class TestReconstructEvent:
                 AskUserEvent(uuid4(), question="pick?", options=["a", "b"]),
                 AskUserEvent,
             ),
+            (
+                ConsentRequestedEvent(
+                    uuid4(),
+                    tool_name="shell",
+                    tool_call_id="call_1",
+                    question="approve the call?",
+                    options=["approve", "approve for this session", "deny"],
+                ),
+                ConsentRequestedEvent,
+            ),
             (ErrorEvent(uuid4(), error="boom", code="max_iterations"), ErrorEvent),
         ],
     )
@@ -328,6 +339,45 @@ class TestAuditSession:
         assert f"Task: session-{session_id}" in payload
         assert "Description: Send the report to [TAG_1] (cf [TAG_2])." in payload
         assert "Goal summary: unannotated runtime session — diagnosis only" in payload
+
+    async def test_a_consent_halted_session_is_auditable(self) -> None:
+        """A turn that halted on consent reconstructs and audits: the read
+        side knows every event the recorder writes (issue #204)."""
+        session_id = uuid4()
+        session_repo = InMemorySessionRepository()
+        await _seed_conversation(session_repo, session_id, ["delete /tmp/x"])
+        trace_repo = await _capture_turn(
+            [
+                ThinkingEvent(session_id, message="this needs the host"),
+                ToolStartEvent(session_id, tool_name="shell", tool_call_id="call_1"),
+                ToolResultEvent(
+                    session_id,
+                    tool_name="shell",
+                    tool_call_id="call_1",
+                    success=False,
+                    error="outside the policy",
+                ),
+                ConsentRequestedEvent(
+                    session_id,
+                    tool_name="shell",
+                    tool_call_id="call_1",
+                    question="Approve shell?",
+                    options=["approve", "approve for this session", "deny"],
+                ),
+                ResponseDoneEvent(
+                    session_id, message="Approve shell?", iterations=0
+                ),
+            ]
+        )
+        verdict = await audit_session(
+            session_id,
+            session_repo=session_repo,
+            trace_repo=trace_repo,
+            judge=TrajectoryJudge(_consistent_judge_client()),
+            pseudonymizer=FakePseudonymizer(),
+        )
+        assert type(verdict) is JudgeVerdict
+        assert verdict.consistent is True
 
     async def test_inconsistent_order_swap_escalates_never_passes(self) -> None:
         """Order-swap consistency semantics as in eval: a per-dimension gap

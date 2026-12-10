@@ -84,16 +84,63 @@ See [`docs/specs/agentic-loop.md`](docs/specs/agentic-loop.md) for the full desi
   (battery, network, screen, keyboard) over **MQTT with encrypted events**.
   `laptop-minion/` is a full sub-package with its own tests.
 
-## Host access
+## Host access (optional)
 
 Meta tools are **deny-by-default**: only the names in `TOOLS_ALLOW` are
 registered, and the default set is read-only — `file_read`, `grep`, `ask_user`.
 The `tools: allow:` section of `config.yaml` sets the same list and is an
 equivalent knob (the environment wins). `shell` and `file_write` are not
 advertised until you opt in: `TOOLS_ALLOW=file_read,grep,ask_user,shell`. An
-unknown name aborts startup. Path/argument policy, sandboxing and per-call
-approval are [#120](https://github.com/salvatorebottiglieri/botti-agent/issues/120)
-— this allow-list is the phase-0 mitigation, not a security boundary.
+unknown name aborts startup.
+
+That list decides *which tools the model is offered*; it cannot reach your real
+folders, because the container mounts no user data and `file_read` resolves paths
+inside the container. To let Cortex act on your files, the four filesystem tools
+run on the host through `cortex-host-access`
+([ADR-0027](docs/adr/0027-host-access-sidecar.md)) — a small process with your
+identity that enforces a policy only you own. Three steps:
+
+1. **Write the policy** at `~/.config/cortex/access-policy.yaml`. Nothing on the
+   host is reachable unless it is listed here, and a root marked
+   `read_only: true` refuses every write, approvals included:
+
+   ```yaml
+   version: 1
+   roots:
+     - path: /home/you/projects/my-app
+     - path: /home/you/Documents
+       read_only: true
+   shell_allowlist: [git, ls, cat, rg, pytest, ruff]
+   require_consent: [write, delete, shell-other]
+   ```
+
+2. **Start the sidecar**: `cortex-host-access`. It serves on
+   `$XDG_RUNTIME_DIR/cortex/access.sock` (or `127.0.0.1:8787` with `--tcp`),
+   creates `~/.config/cortex/access-token` on first start, and appends every
+   decision — with the canonical path or the exact command, and why — to
+   `~/.local/state/cortex/access-audit.jsonl` (`$XDG_STATE_HOME/cortex/` when it
+   is set). The trail is deliberately not under `~/.local/share/cortex`: that
+   directory is the safety store, mounted read-write into the container, and a
+   trail the container can rewrite is not evidence. Without a policy file it
+   answers `503` and nothing executes. Start it before the first `up`: Docker
+   creates a missing bind source as a root-owned directory, so a container
+   started first leaves a directory where the token belongs.
+
+3. **Turn it on in the container**: set `ACCESS_ENABLED=true` (in `.env` or the
+   environment) and restart. Compose mounts the socket directory and the token
+   file read-only; the policy is never mounted.
+
+When a call needs consent the chat asks, and you answer **approve**, **approve
+for this session**, or **deny**. Approve runs that exact call and nothing else;
+approve for this session covers the same command or path for the rest of the
+session; deny returns `permission denied`. Nothing of the halted round runs
+before you answer, and an unanswered approval expires into a denial.
+
+`shell_allowlist` is a grant: an allowlisted program runs as you, with your own
+rights over all your files — the policy constrains the paths the tools receive,
+not what a granted program does with its arguments — so list only programs you
+are happy to run unattended. This is policy and consent, not OS confinement;
+the Unix socket (or a `127.0.0.1` port) is the entire network surface.
 
 ## Design decisions (ADRs)
 
@@ -116,8 +163,9 @@ evidence, rules, minions, eval, trace, safety net).
 | [0018](docs/adr/0018-ask-user-tool-and-token-streaming.md) | ask_user tool + token streaming (refines 0002, supersedes 0005's `[QUESTION]`) |
 | [0020](docs/adr/0020-learned-rules.md) | Learned rules — staged, scored by outcome |
 | [0021](docs/adr/0021-safety-net.md) | Safety net — external backups, fail-closed migrations, deny-list shell guard |
+| [0027](docs/adr/0027-host-access-sidecar.md) | Host access sidecar — policy and consent at a process boundary |
 
-(Full list, 0001–0021, in the folder.)
+(Full list, 0001–0027, in the folder.)
 
 ## Architecture at a glance
 

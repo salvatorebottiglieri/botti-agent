@@ -12,6 +12,7 @@ table:
 * ``tool_done``   — a tool call finished (success or failure)
 * ``done``        — the response is complete
 * ``ask_user``    — the loop paused to ask the user a clarifying question
+* ``consent_requested`` — the loop paused until the user approves or denies a host call
 * ``error``       — the loop failed
 
 Instances are JSON-ready via :meth:`LoopEvent.to_dict`.
@@ -125,6 +126,23 @@ class AskUserEvent(LoopEvent):
     """
 
     event_type: ClassVar[str] = "ask_user"
+    question: str
+    options: list[str] = field(default_factory=list)
+
+
+@dataclass
+class ConsentRequestedEvent(LoopEvent):
+    """The loop is pausing until the user approves or denies a host call.
+
+    Emitted when a tool result carries ``control=CONSENT_CONTROL``. The round
+    that raised it is not persisted: the pending call is re-issued verbatim on
+    approval. Terminal for the turn, like ``done`` — the loop stops and waits
+    for the user's next message.
+    """
+
+    event_type: ClassVar[str] = "consent_requested"
+    tool_name: str
+    tool_call_id: str
     question: str
     options: list[str] = field(default_factory=list)
 

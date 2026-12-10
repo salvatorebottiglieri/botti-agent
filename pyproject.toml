@@ -41,6 +41,7 @@ dev = [
 
 [project.scripts]
 cortex = "cortex.cli:cli"
+cortex-host-access = "cortex.hostaccess.__main__:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/cortex"]
@@ -99,6 +100,7 @@ layers = [
     "cortex.eval : cortex.trace",
     "cortex.agentic",
     "cortex.services",
+    "cortex.hostaccess",
     "cortex.sessions : cortex.memory : cortex.validation : cortex.goals : cortex.minions : cortex.rules : cortex.learning",
     "cortex.events : cortex.llm : cortex.tools : cortex.db",
     "cortex.config : cortex.logging : cortex.safety",
@@ -174,6 +176,7 @@ protected_modules = [
     "cortex.tools.registry",
     "cortex.tools.constraints",
     "cortex.tools.meta",
+    "cortex.tools.access_client",
 ]
 allowed_importers = ["cortex.tools", "cortex.main", "cortex.cli"]
 
@@ -212,6 +215,7 @@ forbidden_modules = [
     "cortex.events",
     "cortex.execution",
     "cortex.goals",
+    "cortex.hostaccess",
     "cortex.interaction",
     "cortex.learning",
     "cortex.llm",
@@ -227,3 +231,39 @@ forbidden_modules = [
     "cortex.trace",
     "cortex.validation",
 ]
+
+# L6: the container never holds host path authority. The layers check alone
+# cannot stop `main`/`cli`, which sit above the modules group, from wiring the
+# sidecar into the container's graph; this contract is the second lock.
+
+[[tool.importlinter.contracts]]
+name = "the container never imports the host access sidecar"
+type = "forbidden"
+source_modules = [
+    "cortex.api",
+    "cortex.agentic",
+    "cortex.cli",
+    "cortex.eval",
+    "cortex.execution",
+    "cortex.interaction",
+    "cortex.main",
+    "cortex.services",
+    "cortex.tools",
+    "cortex.trace",
+]
+forbidden_modules = ["cortex.hostaccess"]
+
+# `cortex.main`/`cortex.cli` are listed below only because the module-contract shape
+# requires the composition root; the `forbidden` contract above is what keeps them out.
+
+[[tool.importlinter.contracts]]
+name = "hostaccess internals are private to hostaccess"
+type = "protected"
+protected_modules = [
+    "cortex.hostaccess.policy",
+    "cortex.hostaccess.service",
+    "cortex.hostaccess.audit",
+    "cortex.hostaccess.server",
+    "cortex.hostaccess.__main__",
+]
+allowed_importers = ["cortex.hostaccess", "cortex.main", "cortex.cli"]

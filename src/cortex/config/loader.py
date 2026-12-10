@@ -40,6 +40,7 @@ _SETTINGS_SECTIONS = (
     "learning",
     "tools",
     "safety",
+    "access",
 )
 
 

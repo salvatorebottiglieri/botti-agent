@@ -32,9 +32,24 @@ COPY migrations/ ./migrations/
 # Copy migrations to expected location (migrations runner looks for src/../migrations)
 RUN mkdir -p src/migrations && cp -r migrations/* src/migrations/
 
+# Non-root app user (#120, ADR-0025). The uid/gid come in as build args so the
+# running user is the host user who owns the bind mounts (the safety store); the
+# compose `user:` must name the same pair. The image keeps a writable home for
+# libraries that want a cache dir, and PYTHONDONTWRITEBYTECODE so a read-only
+# rootfs never needs a __pycache__ under /app.
+ARG UID_ARG=1000
+ARG GID_ARG=1000
+RUN groupadd -g "${GID_ARG}" cortex \
+    && useradd -u "${UID_ARG}" -g "${GID_ARG}" -m -d /home/cortex -s /usr/sbin/nologin cortex
+
 # Set Python path and use the uv-managed venv
 ENV PYTHONPATH=/app/src
 ENV PATH="/app/.venv/bin:$PATH"
+ENV HOME=/home/cortex
+ENV PYTHONDONTWRITEBYTECODE=1
 
 # Run the application (__main__ serves uvicorn)
 CMD ["python", "-m", "cortex"]
+
+# Last directive on purpose: nothing after this runs as root.
+USER ${UID_ARG}:${GID_ARG}

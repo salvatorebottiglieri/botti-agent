@@ -8,7 +8,9 @@ the test pins the wiring, not the infrastructure.
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import uuid4
 
 import pytest
 
@@ -26,8 +28,8 @@ class FakeMinionService:
 MINION_SERVICE = FakeMinionService()
 
 
-@pytest.fixture
-async def wired_app(monkeypatch):
+@asynccontextmanager
+async def _wired(monkeypatch, settings: Settings):
     """``initialize_app`` with the drain loop held open, so it can be observed."""
     bus = MagicMock()
     bus.start = AsyncMock()
@@ -61,7 +63,7 @@ async def wired_app(monkeypatch):
     monkeypatch.setattr("cortex.main._initialize_minion_service", fake_minion_init)
 
     with (
-        patch("cortex.main.get_settings", return_value=SETTINGS),
+        patch("cortex.main.get_settings", return_value=settings),
         patch("cortex.db.pool.create_pool", AsyncMock(return_value=MagicMock())),
         patch("cortex.db.migrations.runner.run_migrations", AsyncMock()),
         patch("cortex.events.bus.EventBus", return_value=bus),
@@ -71,8 +73,30 @@ async def wired_app(monkeypatch):
 
         cortex = await initialize_app()
 
-    yield cortex, started, seen, patterns_seen
-    await cortex.shutdown()
+    try:
+        yield cortex, started, seen, patterns_seen
+    finally:
+        await cortex.shutdown()
+
+
+@pytest.fixture
+async def wired_app(monkeypatch):
+    async with _wired(monkeypatch, SETTINGS) as wired:
+        yield wired
+
+
+@pytest.fixture
+async def access_wired_app(monkeypatch, tmp_path):
+    """The same composition root with ``ACCESS_ENABLED=true`` and a token file."""
+    token_file = tmp_path / "install-token"
+    token_file.write_text("a" * 64, encoding="utf-8")
+    settings = Settings(
+        llm={"api_key": "test-key"},
+        access={"enabled": True, "token_file": str(token_file)},
+    )
+    async with _wired(monkeypatch, settings) as wired:
+        yield wired
+
 
 
 async def test_the_root_builds_the_run_the_queue_and_the_drain(wired_app):
@@ -306,3 +330,53 @@ async def test_the_entry_point_shuts_the_app_down_when_serve_fails(entry_point, 
 
     shutdown.assert_awaited_once()
     exit_code.assert_called_once_with(1)
+
+
+FIVE_TOOLS = ("file_read", "file_write", "grep", "shell", "ask_user")
+
+
+async def test_access_off_keeps_todays_local_executor(wired_app):
+    """``ACCESS_ENABLED=false`` (the default) leaves the composition root as it was."""
+    from cortex.tools import DefaultToolExecutor
+
+    cortex, *_ = wired_app
+
+    assert isinstance(cortex.base_executor, DefaultToolExecutor)
+
+
+async def test_access_on_wires_the_sidecar_over_the_local_executor(access_wired_app):
+    """``ACCESS_ENABLED=true`` swaps the executor and keeps everything else."""
+    from cortex.tools import DefaultToolExecutor, SidecarToolExecutor
+
+    cortex, *_ = access_wired_app
+    executor = cortex.base_executor
+
+    assert isinstance(executor, SidecarToolExecutor)
+    # It wraps the executor that ran before, so `ask_user` still reaches it.
+    assert isinstance(executor.local_executor, DefaultToolExecutor)
+
+
+@pytest.mark.parametrize("access_enabled", [False, True], ids=["local", "sidecar"])
+async def test_host_access_keeps_the_five_tool_definitions(
+    monkeypatch, tmp_path, access_enabled
+):
+    """L8: the swap lives below the executor seam, so the reasoner sees the same five."""
+    from cortex.tools import get_meta_tools
+
+    token_file = tmp_path / "install-token"
+    token_file.write_text("b" * 64, encoding="utf-8")
+    settings = Settings(
+        llm={"api_key": "test-key"},
+        tools={"allow": list(FIVE_TOOLS)},
+        access={"enabled": access_enabled, "token_file": str(token_file)},
+    )
+
+    async with _wired(monkeypatch, settings) as (cortex, *_):
+        definitions = (
+            cortex.execution_module._agent_loop._context_builder._satisfiable_tools(uuid4())
+        )
+
+    assert {definition.name for definition in definitions} == set(FIVE_TOOLS)
+    assert {definition.name: definition.input_schema for definition in definitions} == {
+        tool.name: tool.input_schema for tool in get_meta_tools(settings.safety)
+    }

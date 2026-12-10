@@ -40,6 +40,19 @@ class TestToolCall:
         call = ToolCall(name="test", arguments={})
         assert call.arguments == {}
 
+    def test_session_id_defaults_to_none(self):
+        """A locally built call belongs to no session until the loop stamps it."""
+        call = ToolCall(name="file_read", arguments={"path": "/tmp/x"})
+        assert call.session_id is None
+
+    def test_session_id_is_carried(self):
+        """The loop can carry the session the host sidecar needs (#203)."""
+        session_id = uuid4()
+        call = ToolCall(
+            name="file_read", arguments={"path": "/tmp/x"}, session_id=session_id
+        )
+        assert call.session_id == session_id
+
 
 class TestToolResult:
     """Tests for ToolResult dataclass."""

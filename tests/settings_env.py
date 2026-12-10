@@ -18,6 +18,7 @@ fails the suite instead of leaking silently into every test.
 #: ``CIRCUIT_BREAKER_`` are aliases of one slice, and the unprefixed
 #: ``DatabaseSettings`` reads its field names directly.
 SETTINGS_ENV_PREFIXES = (
+    "ACCESS_",
     "APP_",
     "CIRCUIT_BREAKER_",
     "DATABASE_",
@@ -35,6 +36,7 @@ SETTINGS_ENV_PREFIXES = (
 #: these reaches a nested slice as the whole field value (``APP=1`` fails app
 #: validation) or a scalar field (``VERSION=1``).
 SETTINGS_ENV_NAMES = frozenset(SETTINGS_ENV_PREFIXES) | {
+    "ACCESS",
     "APP",
     "DATABASE",
     "LLM",

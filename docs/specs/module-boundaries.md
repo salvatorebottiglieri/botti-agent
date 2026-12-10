@@ -66,7 +66,8 @@ a check with an empty exception list.
   boundary and cannot invent a cycle.
 - **Two contracts, zero `ignore_imports`.** A `layers` contract in the order
   `integration → orchestration → consumers (eval, trace) → agentic → services →
-  modules → primitives → foundation → shared`, and an `acyclic_siblings` for
+  modules → primitives → foundation → shared` (the later `hostaccess` group
+  (#202) sits between `services` and `modules`), and an `acyclic_siblings` for
   the same groups. Each is proven red by a control violation before it is kept.
 - **The document follows the check.** `docs/specs/architecture.md` is
   reconciled with the enforced order — including `Eval --> Loop` as a declared
@@ -208,10 +209,15 @@ legal only if it does not close a cycle (`acyclic_siblings`).
 | 3 | consumers | `eval`, `trace` |
 | 4 | agentic core | `agentic` |
 | 5 | services | `services` |
-| 6 | modules | `sessions`, `memory`, `validation`, `goals`, `minions`, `rules`, `learning` |
-| 7 | primitives | `events`, `llm`, `tools`, `db` |
-| 8 | foundation | `config`, `logging`, `safety` |
-| 9 | shared | `shared` |
+| 6 | host access | `hostaccess` (the host sidecar process, #120) |
+| 7 | modules | `sessions`, `memory`, `validation`, `goals`, `minions`, `rules`, `learning` |
+| 8 | primitives | `events`, `llm`, `tools`, `db` |
+| 9 | foundation | `config`, `logging`, `safety` |
+| 10 | shared | `shared` |
+
+Group 6 is the host sidecar (#120): it is a separate deployable, so it sits above the primitives
+it executes with (`tools`) and below the container's own modules; a `forbidden` contract keeps
+every container module out of it, and `tests/unit/test_access_boundary.py` proves the runtime fact.
 
 `eval` and `trace` sit above `agentic` because they *drive or consume* the loop
 (the harness builds a real `AgentLoop`; the recorder consumes its event stream).
@@ -234,7 +240,7 @@ the only one between the two modules after the move.
 
 - `[tool.importlinter]` gains the global `exclude_type_checking_imports = true`,
   so an annotation alias is not a runtime edge and cannot invent a cycle.
-- `layers`: the nine groups above, in order.
+- `layers`: the ten groups above, in order.
 - `acyclic_siblings`: no cycle among the modules of one group.
 - Both with no `ignore_imports`; each proven red by a control violation before
   it is kept (an upward import; then a two-module cycle).
@@ -252,12 +258,13 @@ the only one between the two modules after the move.
 | `trace` | pseudonymized event persistence and audit | import `agentic` for the event types (they live in `shared`) |
 | `eval` | the harness | import `orchestration` or `integration` |
 | `api` | HTTP contracts | import `agentic` for the event types (they live in `shared`) |
+| `hostaccess` | the host access policy, its audit trail and the sidecar process | be imported by any container module (a `forbidden` contract names them all) |
 
 ### System invariants
 
 | Law | Negation → test | Verified in |
 |---|---|---|
-| **I1** — a runtime import only points down the nine groups | one module imports a module in a higher group and the contract fails | `pyproject.toml` `layers` contract, run by `lint-imports` in CI |
+| **I1** — a runtime import only points down the ten groups | one module imports a module in a higher group and the contract fails | `pyproject.toml` `layers` contract, run by `lint-imports` in CI |
 | **I2** — no runtime cycle between two modules, and none among a group's siblings | two modules in one group import each other and the contract fails | `pyproject.toml` `acyclic_siblings` contract |
 | **I3** — a `TYPE_CHECKING` import is not an edge | a type-only upward import fails the contract | `[tool.importlinter]` `exclude_type_checking_imports = true`, proven by the negative control |
 | **I4** — the contracts carry no exception list | an `ignore_imports` appears in either whole-map contract | `tests/unit/test_module_boundaries.py` (added in phase 6) |

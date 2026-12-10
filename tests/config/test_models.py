@@ -23,6 +23,7 @@ import pytest
 from pydantic import ValidationError
 from pydantic_settings import BaseSettings
 
+from cortex.config.access import HostAccessSettings
 from cortex.config.app import AppSettings
 from cortex.config.database import DatabaseSettings
 from cortex.config.learning import LearningSettings
@@ -402,6 +403,48 @@ class TestAmbientEnvGuard:
 
         assert slice_prefixes <= SETTINGS_ENV_NAMES
         assert root_field_names <= SETTINGS_ENV_NAMES
+
+
+class TestAccessSettings:
+    """#203: the host access slice is deny-by-default and reads ``ACCESS_*``."""
+
+    def test_defaults_keep_todays_wiring(self) -> None:
+        access = HostAccessSettings(_env_file=None)
+
+        assert access.enabled is False
+        assert access.socket == "/run/cortex/access.sock"
+        assert access.base_url is None
+        assert access.token_file == "/run/cortex/access-token"
+        assert access.timeout_seconds == 30.0
+        assert access.consent_ttl_seconds == 900.0
+
+    def test_the_env_namespace_is_access(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("ACCESS_ENABLED", "true")
+        monkeypatch.setenv("ACCESS_SOCKET", "/run/other/access.sock")
+        monkeypatch.setenv("ACCESS_BASE_URL", "http://127.0.0.1:9000")
+        monkeypatch.setenv("ACCESS_TOKEN_FILE", "/tmp/install-token")
+        monkeypatch.setenv("ACCESS_TIMEOUT_SECONDS", "2.5")
+        monkeypatch.setenv("ACCESS_CONSENT_TTL_SECONDS", "60")
+
+        access = HostAccessSettings(_env_file=None)
+
+        assert access.enabled is True
+        assert access.socket == "/run/other/access.sock"
+        assert access.base_url == "http://127.0.0.1:9000"
+        assert access.token_file == "/tmp/install-token"
+        assert access.timeout_seconds == 2.5
+        assert access.consent_ttl_seconds == 60.0
+
+    def test_the_root_holds_the_slice(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("LLM_API_KEY", "k")
+
+        settings = Settings()
+
+        assert isinstance(settings.access, HostAccessSettings)
+        assert settings.access.enabled is False
 
 
 class TestLearningSettings:

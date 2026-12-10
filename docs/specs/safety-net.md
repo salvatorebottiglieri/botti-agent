@@ -54,23 +54,25 @@ The agent acts through three seams; each needs a net.
 A backup id is the file stem (`cortex-20261110T101500Z`). `backup:restore`
 accepts an id or a path.
 
-The compose `cortex` service still runs as root for now: it writes
-`/mosquitto/config/passwd.conf`, a volume owned by mosquitto, and the
-non-root container is #120's companion change. A one-shot `safety-store`
-service creates `backups/` and `snapshots/` and chowns the host store to the
-host user; `BackupService` then best-effort chowns each new dump to the store
-directory's owner (mode `0600`) so the host CLI can read it.
+The compose `cortex` service runs as the host uid/gid since #120 (ADR-0027), so
+both root-owned stores it writes are handed over before it starts: a one-shot
+`safety-store` service creates `backups/` and `snapshots/` and chowns the host
+store to the host user, and a one-shot `mosquitto-config` service chowns the
+named mosquitto config volume it writes `passwd.conf` into. `BackupService` then
+best-effort chowns each new dump to the store directory's owner (mode `0600`) so
+the host CLI can read it.
 The host CLI uses the same directory (`SAFETY_STORE_DIR`, default
 `~/.local/share/cortex`), so a pre-migration dump taken in the container is
 restorable from the host.
 
 Compose notes: the mount path is `~/.local/share/cortex` (the default);
 `SAFETY_HOST_STORE_DIR` is not wired, so a custom `SAFETY_STORE_DIR` applies to
-host CLI runs only. The init uses `${UID:-1000}:${GID:-1000}`; on a host whose
-user is not 1000, export `UID`/`GID` or set them in `.env`. Rootless Docker
+host CLI runs only. The inits use `${UID_ARG:-1000}:${GID_ARG:-1000}` (the same
+pair compose runs the app as); on a host whose user is not 1000, set
+`UID_ARG`/`GID_ARG` in `.env` or the environment. Rootless Docker
 maps UIDs, and NFS root-squash can refuse the chown: the dump then stays
-root-owned and the host CLI cannot read it — a known residual until the
-non-root/#120 work lands.
+root-owned and the host CLI cannot read it — a known residual of running as a
+non-root user.
 
 ## Configuration (`SAFETY_` namespace)
 

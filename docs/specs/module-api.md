@@ -104,7 +104,7 @@ The doors that exist are unused, which is the strongest argument for a check rat
 
 ### Module map
 
-The five modules this feature surfaces, with the interface each one publishes. `+` marks what this feature adds, `~` what it changes, `-` what it removes.
+The five modules this feature surfaces, plus `cortex.hostaccess` (#202, a sixth surface of the same shape), with the interface each one publishes. `+` marks what this feature adds, `~` what it changes, `-` what it removes.
 
 | Module | Bounded context (`CONTEXT.md`) | Published interface | Owns (stored data) | Depends on | Publishes events |
 |---|---|---|---|---|---|
@@ -113,8 +113,9 @@ The five modules this feature surfaces, with the interface each one publishes. `
 | tools | Tools — `Tool`, `ToolRegistry`, `ToolExecutor` | `~` `cortex.tools` unchanged, plus `ASK_USER_TOOL_NAME` | — | `config`, `safety` | — |
 | goals | Goals — `Goal` | `+` `cortex.goals`: `GoalRepository`, `PostgresGoalRepository`, `InMemoryGoalRepository` + `models` | `goals`, `goal_steps` | `db` | `goal.created` (consumed, not published here) |
 | trace | Loop trace — `TraceEvent` | `cortex.trace` unchanged: `TraceRepository`, `TraceEvent`, `PostgresTraceRepository` | `loop_events` | `db`, `llm`, ripple sidecar | — |
+| hostaccess | Host access sidecar — the host's policy (`PolicyDecision`) | `cortex.hostaccess`: `AccessPolicy`, `AccessService`, `AuditLog`, `AuditRecord`, `PolicyDecision`, `PolicyError`, `create_access_app`, `decide`, `load_policy` | — | `tools` (the four meta tools it executes), `shared` (the wire vocabulary) | — |
 
-Edges this feature touches, as a diff on the existing map (`architecture.md` § module map): no edge is added or removed at module level; every changed edge keeps its direction and only changes *which file* it lands on.
+Edges this feature touches, as a diff on the existing map (`architecture.md` § module map): no edge is added or removed at module level; every changed edge keeps its direction and only changes *which file* it lands on. The later `hostaccess` group (#202) adds two edges of its own — `hostaccess → tools`, because it executes those tools, and `hostaccess → shared`, for the wire vocabulary — and no container module points at it.
 
 | Consumer | Was | Becomes | Edge direction |
 |---|---|---|---|
