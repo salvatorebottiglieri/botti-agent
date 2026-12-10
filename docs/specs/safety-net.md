@@ -54,7 +54,7 @@ The agent acts through three seams; each needs a net.
 A backup id is the file stem (`cortex-20261110T101500Z`). `backup:restore`
 accepts an id or a path.
 
-The compose `cortex` service runs as the host uid/gid since #120 (ADR-0025), so
+The compose `cortex` service runs as the host uid/gid since #120 (ADR-0027), so
 both root-owned stores it writes are handed over before it starts: a one-shot
 `safety-store` service creates `backups/` and `snapshots/` and chowns the host
 store to the host user, and a one-shot `mosquitto-config` service chowns the

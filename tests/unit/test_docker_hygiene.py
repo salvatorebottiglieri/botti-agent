@@ -1,4 +1,4 @@
-"""The deployment's half of the trust boundary (#120 T4, ADR-0025).
+"""The deployment's half of the trust boundary (#120 T4, ADR-0027).
 
 Static checks over `docker-compose.yml` and `Dockerfile`. The boundary has two
 halves and neither is a Python module: the container runs as the host user with

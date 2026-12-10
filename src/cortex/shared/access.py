@@ -1,4 +1,4 @@
-"""The wire vocabulary both processes speak (ADR-0022, ADR-0023, ADR-0025).
+"""The wire vocabulary both processes speak (ADR-0022, ADR-0023, ADR-0027).
 
 `cortex.shared` is the bottom layer and imports no `cortex` module at runtime
 (Law 6), so the container can hold this contract without gaining any host

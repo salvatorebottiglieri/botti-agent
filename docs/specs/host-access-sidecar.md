@@ -103,7 +103,7 @@ sequenceDiagram
 
 ## System Architecture
 
-### Boundary decision — three homes, one law each (ADR-0022, ADR-0023, ADR-0025)
+### Boundary decision — three homes, one law each (ADR-0022, ADR-0023, ADR-0027)
 
 The trust boundary is a **code boundary**, and the module map pays for it: the container and the
 host sidecar are two processes, so the pieces they share cannot be the pieces either one owns.

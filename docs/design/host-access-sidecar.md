@@ -95,7 +95,7 @@ returns a `ToolResult`.
 +  └── test_main_wiring.py          # MODIFIED — the five definitions survive the swap
 ~ Dockerfile · docker-compose.yml  # MODIFIED — non-root, caps, read-only rootfs, the mounts
  docs
-+  ├── adr/0025-host-access-sidecar.md
++  ├── adr/0027-host-access-sidecar.md
 +  └── models/host-access-sidecar.md
 ```
 

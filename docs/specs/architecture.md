@@ -259,12 +259,12 @@ inverse.
 
 | Piece | Path | Role |
 |---|---|---|
-| The bundle | `src/cortex/shared/bundle.py` | `MemoryContext` (facts, personality, ambient, rules, `degraded_dimensions`), `PersonalityContext`, `AmbientContext` — what the Memory Module contributes to a reasoning step |
+| The bundle | `src/cortex/shared/bundle.py` | `MemoryContext` (facts, personality, ambient, rules, `context`, `degraded_dimensions`), `PersonalityContext`, `AmbientContext` — what the Memory Module contributes to a reasoning step |
 | The loop's events | `src/cortex/shared/loop_events.py` | `LoopEvent` and its eight subclasses (`thinking`, `text`, `tool_start`, `tool_done`, `done`, `ask_user`, `consent_requested`, `error`); `event_type` is the wire name, `to_dict()` the JSON form |
-| The access wire | `src/cortex/shared/access.py` | `AccessRequest` / `AccessResponse` / `AccessStatus`, the consent vocabulary and `CONSENT_CONTROL` — the envelope the container's executor and the host sidecar both speak (#120, ADR-0025); it carries no path, no policy and no secret |
+| The access wire | `src/cortex/shared/access.py` | `AccessRequest` / `AccessResponse` / `AccessStatus`, the consent vocabulary and `CONSENT_CONTROL` — the envelope the container's executor and the host sidecar both speak (#120, ADR-0027); it carries no path, no policy and no secret |
 
 `shared` imports nothing from `cortex` at runtime: its only `cortex` imports
-are `Fact`, `Rule` and `UsageStats` under `if TYPE_CHECKING:`. A type it needs
+are `Fact`, `Rule`, `UsageStats` and `ContextPosterior` under `if TYPE_CHECKING:`. A type it needs
 at runtime would have to move down with it.
 
 ### Group 9 — foundation
@@ -289,7 +289,7 @@ at runtime would have to move down with it.
 | Module | Path | Public seam |
 |---|---|---|
 | Sessions | `src/cortex/sessions/` | `SessionRepository`; lifecycle free functions in `policy.py` (`create_session`, `resume_session`, `add_user_message`, `end_session`, `get_or_create_session`, ADR-0011) |
-| Memory | `src/cortex/memory/` | `FactStore` (CRUD + dedup; records each observation through `PostgresEvidenceStore`, which owns `facts.confidence`, ADR-0013), `EvidenceStore` (synchronous in-memory E1 contract), `ContextProvider` (the bundle seam, personality/ambient; the bundle types it returns live in `shared`), `FactExtractor` (ingestion); split from `MemoryService` per ADR-0003 |
+| Memory | `src/cortex/memory/` | `FactStore` (CRUD + dedup; records each observation through `PostgresEvidenceStore`, which owns `facts.confidence`, ADR-0013), `EvidenceStore` (synchronous in-memory E1 contract), `ContextProvider` (the bundle seam, personality/ambient; the bundle types it returns live in `shared`), `FactExtractor` (ingestion), the latent-context inference (`ContextInferenceService`, `render_context`, the `FactType.CONTEXT` posterior as one Fact; see [bayesian-context.md](bayesian-context.md), ADR-0026); split from `MemoryService` per ADR-0003 |
 | Validation | `src/cortex/validation/` | LogicEngine (strict Datalog parser + PyDatalog, and the general `evaluate_rule` seam the pattern detectors use), ConceptValidationService (ADR-0007) and ConceptDerivationService (LLM revision loop, `concept.validated`/`concept.rejected` events, #28/#29); `ContextProvider.store_concept` stores only validated concepts |
 | Goals | `src/cortex/goals/` | `Goal`, `GoalStep`, `GoalStatus` (`models.py`), `GoalRepository`, persistent/resumable goals (ADR-0004) |
 | Minions | `src/cortex/minions/` | `MinionGateway`, `MinionRegistry`, `MinionEventHandler`; `MinionMQTTClient`. See [minion-protocol.md](minion-protocol.md) |
@@ -359,7 +359,7 @@ because building the concretes is its job.
 
 | Module | Published interface (`cortex.<module>`) | Private (protected) submodules |
 |---|---|---|
-| `memory` | `ContextProvider`, `FactStore`, `SUPPORTED_EVENT_TYPES` | `context_provider`, `fact_store`, `fact_extractor`, `conversation_extractor`, `evidence_store`, `repository`, `backfill` |
+| `memory` | `ContextProvider`, `FactStore`, `SUPPORTED_EVENT_TYPES`, `render_context` | `context_provider`, `fact_store`, `fact_extractor`, `conversation_extractor`, `evidence_store`, `inference`, `repository`, `backfill` |
 | `rules` | `RuleService`, `render_rules`, `enqueue_turn` | `service`, `queue`, `render`, `scoring`, `repository`, `attribution`, `conflicts`, `feedback`, `splits`, `constants` |
 | `tools` | 33 names — the `Tool` interfaces, the registry, the two executors (`DefaultToolExecutor` and the host-access `SidecarToolExecutor` with `PendingConsent` / `read_token`), `ConstraintContext` / `ConstraintGuard` / `ToolPrecondition`, the five meta tools and the three control constants (`ASK_USER_CONTROL`, `ASK_USER_TOOL_NAME`, `CONSENT_CONTROL`); `src/cortex/tools/__init__.py::__all__` is the list | `executor`, `registry`, `access_client`, `constraints`, `meta` |
 | `goals` | `GoalRepository`, `InMemoryGoalRepository`, `PostgresGoalRepository` | `repository` |
@@ -557,6 +557,7 @@ Migrations in `migrations/` (raw SQL, applied by `src/cortex/db/migrations/runne
 | `api_keys` | Admin API tokens (hashed) |
 | `loop_events` | Pseudonymized runtime traces (ADR-0017) |
 | `rules`, `rule_uses` | Learned rules and the ledger of their applications (ADR-0020, [rule-system.md](rule-system.md)) |
+| `bn_cpts` | The latent-context network's learnable cells: one Dirichlet `counts` per (node, parent_state); the CPT is `counts / sum(counts)` at read time, `samples_seen` is derived (ADR-0026, [bayesian-context.md](bayesian-context.md)) |
 
 ## API surface
 
@@ -572,7 +573,7 @@ SSE wire contract for `/chat/stream` is in [agentic-loop.md](agentic-loop.md).
 |---|---|---|
 | `postgres` | `pgvector/pgvector:pg16` | Port 5432 (host: `${POSTGRES_HOST_PORT:-5433}`) |
 | `mosquitto` | `eclipse-mosquitto:2` | Port 1883; broker config in `docker/mosquitto.conf` |
-| `cortex` | built from `Dockerfile` | Port 8000; runs as the host uid/gid (`UID_ARG`/`GID_ARG` build args), `cap_drop: ALL`, `no-new-privileges`, read-only rootfs with tmpfs `/tmp` and `/home/cortex`; host safety store mounted at `/var/lib/cortex/safety`; depends on healthy postgres + mosquitto and the one-shot `safety-store` and `mosquitto-config` services (#120, ADR-0025) |
+| `cortex` | built from `Dockerfile` | Port 8000; runs as the host uid/gid (`UID_ARG`/`GID_ARG` build args), `cap_drop: ALL`, `no-new-privileges`, read-only rootfs with tmpfs `/tmp` and `/home/cortex`; host safety store mounted at `/var/lib/cortex/safety`; depends on healthy postgres + mosquitto and the one-shot `safety-store` and `mosquitto-config` services (#120, ADR-0027) |
 | `safety-store`, `mosquitto-config` | `busybox:1.36` | One-shot init containers: they create the safety store's subdirectories and hand both writable stores to the app user before it starts |
 | `rizzo-pii` | pinned upstream `Rizzo-AI-Academy/rizzo-pii@v2.0.0` | Opt-in `--profile trace`; pseudonymization sidecar for trace capture |
 
@@ -585,7 +586,7 @@ Backups and the safety store live at `SAFETY_STORE_DIR`
 a backup inside the volume dies with `docker compose down -v`. The one-shot
 `safety-store` service creates `backups/` and `snapshots/` and chowns the store
 to the host user; each new dump is chowned to the store owner, mode `0600`.
-The app runs as the host user (#120, ADR-0025), so the stores it writes are
+The app runs as the host user (#120, ADR-0027), so the stores it writes are
 handed over first: `safety-store` owns the safety store, and the one-shot
 `mosquitto-config` service chowns the mosquitto config volume (where the app
 writes `passwd.conf`) before `cortex` starts. `backup:*`
@@ -604,7 +605,7 @@ the host, running with their identity, serving `POST /v1/execute` and
 `GET /v1/health` over a Unix socket (`$XDG_RUNTIME_DIR/cortex/access.sock`, or
 `127.0.0.1:8787` with `--tcp`) and authenticating every call with the bearer
 token in `~/.config/cortex/access-token`
-([ADR-0025](adr/0025-host-access-sidecar.md)). It is used only when
+([ADR-0027](adr/0027-host-access-sidecar.md)). It is used only when
 `ACCESS_ENABLED=true`; off, the four filesystem tools execute in the container as
 before. Compose gives the app five mounts — one named volume and four host
 paths — and only one of the host paths is readable **and writable**:

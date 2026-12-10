@@ -97,7 +97,7 @@ That list decides *which tools the model is offered*; it cannot reach your real
 folders, because the container mounts no user data and `file_read` resolves paths
 inside the container. To let Cortex act on your files, the four filesystem tools
 run on the host through `cortex-host-access`
-([ADR-0025](docs/adr/0025-host-access-sidecar.md)) — a small process with your
+([ADR-0027](docs/adr/0027-host-access-sidecar.md)) — a small process with your
 identity that enforces a policy only you own. Three steps:
 
 1. **Write the policy** at `~/.config/cortex/access-policy.yaml`. Nothing on the
@@ -163,9 +163,9 @@ evidence, rules, minions, eval, trace, safety net).
 | [0018](docs/adr/0018-ask-user-tool-and-token-streaming.md) | ask_user tool + token streaming (refines 0002, supersedes 0005's `[QUESTION]`) |
 | [0020](docs/adr/0020-learned-rules.md) | Learned rules — staged, scored by outcome |
 | [0021](docs/adr/0021-safety-net.md) | Safety net — external backups, fail-closed migrations, deny-list shell guard |
-| [0025](docs/adr/0025-host-access-sidecar.md) | Host access sidecar — policy and consent at a process boundary |
+| [0027](docs/adr/0027-host-access-sidecar.md) | Host access sidecar — policy and consent at a process boundary |
 
-(Full list, 0001–0025, in the folder.)
+(Full list, 0001–0027, in the folder.)
 
 ## Architecture at a glance
 

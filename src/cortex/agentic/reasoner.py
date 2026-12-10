@@ -11,6 +11,7 @@ from cortex.agentic.models import (
     Decision,
 )
 from cortex.llm.models import ChatMessage, ChatResult, Role
+from cortex.memory import render_context
 from cortex.rules import render_rules
 from cortex.sessions.models import MessageRole
 from cortex.tools.interfaces import ToolCall
@@ -146,6 +147,11 @@ class Reasoner:
                     role=Role.SYSTEM,
                     content=f"Context: {', '.join(ambient_parts)}"
                 ))
+
+        # The inferred state reads as the reading of the raw evidence above it.
+        inferred = render_context(context.memory.context)
+        if inferred is not None:
+            messages.append(ChatMessage(role=Role.SYSTEM, content=inferred))
 
         personality = context.memory.personality
         if personality:

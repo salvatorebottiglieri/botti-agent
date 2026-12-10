@@ -12,7 +12,7 @@ filesystem. The feature is #120; this model is the one its lifecycle inventory
 asks for — `PendingConsent`, the record of the call awaiting an answer, and the
 lifecycle of that pending tool call — plus the records around it. Spec:
 `docs/specs/host-access-sidecar.md`; design: `docs/design/host-access-sidecar.md`;
-decision: [ADR-0025](../adr/0025-host-access-sidecar.md).
+decision: [ADR-0027](../adr/0027-host-access-sidecar.md).
 
 ## Lifecycle inventory
 

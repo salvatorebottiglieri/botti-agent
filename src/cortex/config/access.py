@@ -1,4 +1,4 @@
-"""Host access sidecar settings slice (ADR-0025, issue #203).
+"""Host access sidecar settings slice (ADR-0027, issue #203).
 
 Deny by default: ``enabled`` is ``False``, which is today's wiring — the four
 filesystem tools keep executing locally through ``DefaultToolExecutor``. Turning

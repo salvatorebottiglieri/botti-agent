@@ -93,6 +93,40 @@ _Avoid_: confidence engine, scorer, confidence store
 The per-source constant encoding how strongly a full-strength Evidence of that source moves a Fact's confidence — the calibration point of the Bayesian update.
 _Avoid_: weight, importance, source reliability
 
+## Context inference
+
+Term definitions for the latent-context Bayesian network. Specified in
+[`docs/specs/bayesian-context.md`](docs/specs/bayesian-context.md); decision in
+[`docs/adr/0026-bayesian-context-inference.md`](docs/adr/0026-bayesian-context-inference.md).
+
+**Latent context**:
+The user's probable state — working, commuting, resting, socialising or sleeping —
+which nothing observes directly; it is inferred from a location, an activity and a
+calendar entry. `ContextState` is the closed set of values the network can answer.
+_Avoid_: mood, situation, user mode
+
+**Posterior**:
+The distribution `P(latent context | evidence)` computed by variable elimination over
+the hand-crafted network, together with the evidence it came from. It is persisted as
+one `FactType.CONTEXT` Fact, refreshed every reasoning step — never a history
+(`ContextPosterior`). The *Confidence* entry applies — here the posterior probability
+of the named state — with the one difference that it is written by the model rather
+than by the evidence engine.
+_Avoid_: prediction, guess, score, best state
+
+**CPT cell**:
+One `bn_cpts` row: the Dirichlet `counts` of a node given its parents. The conditional
+distribution is derived at read time (`counts / sum(counts)`) and `samples_seen` is
+their sum — the sufficient statistic, never a stored normalisation. Only `location`
+and `activity` have cells; the diagnostic `user_state` table is hand-written.
+_Avoid_: probability table, weight, frequency
+
+**Prior fallback**:
+The rule that a cell below `SAMPLE_THRESHOLD` contributes exactly its hand-written
+prior — the same posterior as if the stored row did not exist — so sparse data cannot
+produce a confidently wrong posterior.
+_Avoid_: smoothing, default value, cold start, shrinkage
+
 ## Rules
 
 Term definitions for the learned-rule system. The decision is in
@@ -194,7 +228,7 @@ _Avoid_: announcement, notice, trace
 
 Term definitions for the symbolic pattern detectors. The format and invariants
 are in [`docs/specs/datalog-detectors.md`](docs/specs/datalog-detectors.md); the
-decision in ADR-0025. Distinct from the learned-rule system above: a Rule is a
+decision in ADR-0027. Distinct from the learned-rule system above: a Rule is a
 prescription scored by its uses, a Pattern rule is a query that fires over facts.
 
 **Pattern rule**:

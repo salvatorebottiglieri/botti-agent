@@ -67,8 +67,8 @@ of adding it.
 3. **`shared` holds the vocabulary the system speaks, not the implementation.**
    `shared/bundle.py` carries `MemoryContext`, `PersonalityContext` and
    `AmbientContext`; `shared/loop_events.py` carries `LoopEvent` and its seven
-   subclasses. Its only `cortex` imports are `Fact`, `Rule` and `UsageStats`
-   under `if TYPE_CHECKING:`. `agentic` keeps the loop, the reasoner, the
+   subclasses. Its only `cortex` imports are `ContextPosterior`, `Fact`, `Rule`
+   and `UsageStats` under `if TYPE_CHECKING:`. `agentic` keeps the loop, the reasoner, the
    executor and `Decision`, `Context`, `ChatResponse`, `GoalResult`;
    `Goal`, `GoalStep` and `GoalStatus` live in `goals` (#182). The cycle becomes
    `memory → shared` plus `agentic → memory`, and `api`, `trace` and `eval` take

@@ -1,4 +1,4 @@
-# ADR-0025: Host access sidecar — policy and consent at a process boundary
+# ADR-0027: Host access sidecar — policy and consent at a process boundary
 
 ## Status
 
@@ -14,6 +14,12 @@ container itself."
 Implemented by #202 (the host half), #203 (the container's executor), #204 (the
 consent halt) and #205 (the deployment, this record and the model). Spec:
 [`docs/specs/host-access-sidecar.md`](../specs/host-access-sidecar.md).
+
+## Note on the number
+
+This record was written as ADR-0025 and renumbered to 0027 when #122 merged: that work had
+already taken 0025 (`0025-datalog-pattern-detectors.md`) and #211 took 0026. Nothing else
+changed; every reference in the repo points at this file.
 
 ## Context
 

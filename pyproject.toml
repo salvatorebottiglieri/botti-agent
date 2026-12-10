@@ -145,6 +145,7 @@ protected_modules = [
     "cortex.memory.fact_extractor",
     "cortex.memory.conversation_extractor",
     "cortex.memory.evidence_store",
+    "cortex.memory.inference",
     "cortex.memory.repository",
     "cortex.memory.backfill",
 ]

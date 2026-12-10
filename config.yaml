@@ -80,7 +80,7 @@ safety:
   shell_guard: true
 
 access:
-  # Host access sidecar (ADR-0025, #203). Off by default: the four filesystem
+  # Host access sidecar (ADR-0027, #203). Off by default: the four filesystem
   # tools keep executing locally. On, they are sent to the host process over
   # `socket` (or the `base_url` loopback fallback) authenticated with the install
   # token mounted read-only at `token_file`; `TOOLS_ALLOW` plus the host-side
