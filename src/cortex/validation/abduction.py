@@ -1,29 +1,56 @@
-"""The abduction gate: does this hypothesis, if true, explain the observation?
+"""Abduction: the model proposes an explanation, the engine judges it.
 
 The model proposes a slug and the bridging rules; the engine judges. Two calls to
 :class:`ConceptValidationService` decide a candidate (ADR-0028 § Decision 1): the
 observation must follow *with* the hypothesis, and must not follow *without* it.
 The atoms are built here, so the model never chooses what it is asked to prove.
+:class:`AbductionService` is the one orchestration: prompt, parse, judge, and a
+write only for the survivor (ADR-0028 § Decision 2).
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import re
+import time
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Final
 
+from cortex.events.emitter import EventEmitter
+from cortex.events.types import EventTypes
 from cortex.llm.models import ChatMessage, Role
-from cortex.memory.models import Concept, ConceptDerivation, Fact
+from cortex.memory.models import Concept, ConceptDerivation, Fact, FactMutability, FactType
 from cortex.validation.logic_engine import fact_atom, ground_atom, sanitize_value
 from cortex.validation.models import Hypothesis, HypothesisVerdict
 from cortex.validation.service import ConceptValidationService
 
 if TYPE_CHECKING:
+    from cortex.llm.base import LLMClient
+    from cortex.memory.fact_store import FactStore
     from cortex.memory.inference import ContextPosterior
+    from cortex.memory.interfaces import ConceptRepository, FactRepository
+
+logger = logging.getLogger(__name__)
 
 _SUBJECT = "user"
 _HYPOTHESIS_PREDICATE = "hypothesis"
+
+ABDUCTION_PRIOR: Final = 0.4
+"""The strength of the LLM's observation, handed to the evidence engine.
+
+A hypothesis is a guess, not a fact: at 0.4 the logit update over the 0.5 prior
+leaves the belief just below it (≈0.45 from source ``llm``), so only real
+evidence can raise it. The model's own confidence is never read — a model's
+confidence in itself is not calibrated (ADR-0028 § Decision 4).
+"""
+
+ABDUCTION_SALIENCE: Final = 0.6
+"""The event's salience: notable enough to surface, not an alert.
+
+An abduced explanation changes how Cortex reads the context, so a subscriber
+that prioritises by salience must see it above a routine fact write, and below
+the events that report what the user actually did."""
 
 MAX_HYPOTHESES: Final = 3
 """The most candidates one response may contribute: the gate runs twice each."""
@@ -241,3 +268,150 @@ class AbductionGate:
             )
 
         return HypothesisVerdict(accepted=True, proof_chain=tuple(with_hypothesis))
+
+
+class AbductionService:
+    """The one orchestration of the stage: propose, judge, store only survivors.
+
+    It owns no policy of its own. The prompt and the parser bound what the model
+    may say, the gate decides what is true, the evidence engine owns the
+    belief's confidence, and the concept repository owns the explanation. A
+    failure here can cost a pass, never a write that was not judged
+    (ADR-0028 § Decision 2).
+    """
+
+    def __init__(
+        self,
+        llm_client: LLMClient,
+        *,
+        fact_repository: FactRepository,
+        fact_store: FactStore,
+        concept_repository: ConceptRepository,
+        gate: AbductionGate,
+        emitter: EventEmitter | None = None,
+    ) -> None:
+        self._llm_client = llm_client
+        self._fact_repository = fact_repository
+        self._fact_store = fact_store
+        self._concept_repository = concept_repository
+        self._gate = gate
+        self._emitter = emitter
+
+    async def abduce(
+        self,
+        observation: Fact,
+        *,
+        background: Sequence[Fact] = (),
+        posterior: ContextPosterior | None = None,
+    ) -> list[Fact]:
+        """The beliefs this pass stored: one per hypothesis the engine accepted.
+
+        The order is the contract: build the atoms, ask the model, judge, then
+        write the belief, the explanation and the announcement. Every step
+        that can fail because of the model degrades to no candidates, so a bad
+        answer is never a stored guess and never an exception; a store failure
+        propagates, because half a write must be retried, not swallowed.
+        """
+        atom = fact_atom(observation)
+        if atom is None:
+            logger.warning(
+                "Skipping abduction for observation %r: it is not a ground atom",
+                observation.symbolic_repr,
+            )
+            return []
+
+        prompt = abduction_prompt(observation, background=background, posterior=posterior)
+        try:
+            result = await self._llm_client.chat(prompt)
+        except Exception:
+            logger.warning(
+                "Abduction prompt failed for observation %s; no candidates this pass",
+                observation.id,
+                exc_info=True,
+            )
+            return []
+
+        hypotheses = parse_hypotheses(result.message.content)
+        beliefs: list[Fact] = []
+        for hypothesis in hypotheses:
+            slug = sanitize_value(hypothesis.symbolic_repr)
+            if not slug:
+                continue
+
+            # The idempotence guard: a hypothesis that already exists as an
+            # active fact was proposed (and judged) before, so re-running this
+            # pass must not record evidence for its own guess.
+            existing = await self._fact_repository.get_by_symbolic_repr(slug)
+            if existing is not None and existing.is_active():
+                logger.debug("Hypothesis %r is already a belief; skipping it", slug)
+                continue
+
+            verdict = self._gate.judge(observation, hypothesis, background=background)
+            if not verdict.accepted:
+                logger.info(
+                    "Abduction rejected hypothesis %r: %s",
+                    hypothesis.symbolic_repr,
+                    verdict.reason,
+                )
+                continue
+
+            # MUTABLE, not EPHEMERAL: the belief must outlive the day so later
+            # evidence can confirm it (the evidence window for MUTABLE is 182
+            # days). Its confidence is the evidence engine's, from ABDUCTION_PRIOR.
+            belief = Fact(
+                type=FactType.CONCEPT,
+                mutability=FactMutability.MUTABLE,
+                symbolic_repr=slug,
+                natural_lang_repr=(
+                    f"{hypothesis.natural_lang_repr} "
+                    f"(explains: {observation.natural_lang_repr})"
+                ),
+                payload={
+                    "derivation_method": "abduction",
+                    "explains": {"fact_id": str(observation.id), "atom": atom},
+                    "proof_chain": list(verdict.proof_chain),
+                },
+                confidence=ABDUCTION_PRIOR,
+                layer=1,
+            )
+            stored = await self._fact_store.add_fact(
+                belief,
+                source_type="llm",
+                source_id=f"abduction:{observation.id}",
+            )
+
+            # The explanation is the judged chain with the two rows it names as
+            # sources: retracting either retracts it through the existing cascade.
+            concept = await self._concept_repository.store(
+                Concept(
+                    symbolic_repr=slug,
+                    natural_lang_repr=belief.natural_lang_repr,
+                    derivation_method="abduction",
+                    proof_chain="\n".join(verdict.proof_chain),
+                    payload={
+                        "explains": belief.payload["explains"],
+                        "hypothesis_fact_id": str(stored.id),
+                    },
+                    confidence=stored.confidence,
+                    source_facts=[observation.id, stored.id],
+                    validated=True,
+                )
+            )
+
+            if self._emitter is not None:
+                await self._emitter.emit(
+                    EventTypes.CONCEPT_ABDUCED,
+                    {
+                        "concept_id": str(concept.id),
+                        "fact_id": str(stored.id),
+                        "hypothesis": slug,
+                        "observation_fact_id": str(observation.id),
+                        "proof_chain": list(verdict.proof_chain),
+                        "confidence": stored.confidence,
+                        "timestamp": time.time(),
+                    },
+                    salience=ABDUCTION_SALIENCE,
+                )
+
+            beliefs.append(stored)
+        return beliefs

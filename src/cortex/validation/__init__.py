@@ -1,8 +1,11 @@
 """Public surface of the symbolic validation package."""
 
 from cortex.validation.abduction import (
+    ABDUCTION_PRIOR,
+    ABDUCTION_SALIENCE,
     MAX_HYPOTHESES,
     AbductionGate,
+    AbductionService,
     abduction_prompt,
     parse_hypotheses,
 )
@@ -23,7 +26,10 @@ from cortex.validation.models import (
 from cortex.validation.service import ConceptValidationService
 
 __all__ = [
+    "ABDUCTION_PRIOR",
+    "ABDUCTION_SALIENCE",
     "AbductionGate",
+    "AbductionService",
     "ConceptDerivationService",
     "ConceptValidationService",
     "DerivationOutcome",
