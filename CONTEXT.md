@@ -93,6 +93,18 @@ _Avoid_: confidence engine, scorer, confidence store
 The per-source constant encoding how strongly a full-strength Evidence of that source moves a Fact's confidence — the calibration point of the Bayesian update.
 _Avoid_: weight, importance, source reliability
 
+**Abduced hypothesis**:
+A candidate explanation Cortex is considering for an observation it cannot yet account for: "the user may be unwell" explains being at home at 14:32. It is proposed by the model, accepted only when the logic engine proves that it, if true, would entail the observation, and stored as a low-confidence `FactType.CONCEPT` belief (`confidence` from the EvidenceStore, never the model's number) whose `payload` names the observation and the judged proof chain. Later Evidence with the same `symbolic_repr` confirms or raises it through the normal path; retraction removes it.
+_Avoid_: guess, hypothesis concept, theory
+
+**Abduction gate**:
+The two engine calls that decide a candidate: the observation must follow from the hypothesis and its bridging rules, and must *not* follow without the hypothesis. A hypothesis that explains nothing is rejected, and a rejected candidate is never stored and never shown.
+_Avoid_: validator, entailment check, hypothesis filter
+
+**Explanation**:
+The `Concept` an accepted Abduced hypothesis leaves behind: `derivation_method="abduction"`, the judged proof chain and, as source facts, the observation and the belief. Its `confidence` is a snapshot of the belief at derivation time — the Fact is the live belief.
+_Avoid_: justification, rationale, derivation
+
 ## Context inference
 
 Term definitions for the latent-context Bayesian network. Specified in

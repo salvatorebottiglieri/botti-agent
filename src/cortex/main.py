@@ -13,6 +13,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 from cortex.config.loader import get_settings
 from cortex.config.models import Settings
@@ -30,6 +31,11 @@ logger = logging.getLogger(__name__)
 EVIDENCE_SWEEP_INTERVAL_SECONDS = 3600
 FEEDBACK_DRAIN_INTERVAL_SECONDS = 60
 PATTERN_SCAN_INTERVAL_SECONDS = 3600
+#: Abduction costs one prompt a pass, so it runs at scan rate, not per event
+#: (ADR-0028 § Decision 3): a pass with no new observation makes no LLM call.
+ABDUCTION_INTERVAL_SECONDS = 900
+#: The most recent facts the abduction prompt carries — the prompt's own cap.
+ABDUCTION_BACKGROUND_LIMIT = 20
 #: The most recent active facts of each projected type a scan reads; each rule
 #: then applies its own window.
 PATTERN_SCAN_FACT_LIMIT = 500
@@ -68,6 +74,8 @@ class CortexApp:
     concept_derivation_service: Any = field(default=None)
     pattern_detector: Any = field(default=None)
     pattern_scan_task: Any = field(default=None)
+    abduction: Any = field(default=None)
+    abduction_task: Any = field(default=None)
 
     async def shutdown(self) -> None:
         """Shutdown all components in reverse order."""
@@ -88,6 +96,11 @@ class CortexApp:
             self.pattern_scan_task.cancel()
             with suppress(asyncio.CancelledError):
                 await self.pattern_scan_task
+
+        if self.abduction_task:
+            self.abduction_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await self.abduction_task
 
         if self.minion_service:
             try:
@@ -477,6 +490,24 @@ async def initialize_app() -> CortexApp:
         _pattern_scan_loop(cortex.pattern_detector, fact_repo)
     )
 
+    # Abduction proposes explanations for the newest observation (#221). It runs
+    # at scan rate, not per event: the prompt is the cost, and a reasoning step
+    # never pays it (ADR-0028 § Decision 3). The gate is the one LogicEngine, and
+    # the writes go through the same stores as every other belief.
+    from cortex.validation import AbductionGate, AbductionService
+
+    cortex.abduction = AbductionService(
+        cortex.llm_client,
+        fact_repository=fact_repo,
+        fact_store=fact_store,
+        concept_repository=concept_repo,
+        gate=AbductionGate(ConceptValidationService(LogicEngine())),
+        emitter=EventEmitter(cortex.event_bus, "validation"),
+    )
+    cortex.abduction_task = asyncio.create_task(
+        _abduction_loop(cortex.abduction, fact_repo, cortex.context_inference)
+    )
+
     logger.info("Cortex initialization complete")
     return cortex
 
@@ -576,6 +607,73 @@ async def _pattern_scan_loop(detector: Any, fact_repository: Any) -> None:
         except Exception:
             logger.warning("Pattern scan failed; retrying next interval", exc_info=True)
         await asyncio.sleep(PATTERN_SCAN_INTERVAL_SECONDS)
+
+
+async def _abduction_loop(
+    abducer: Any, fact_repository: Any, context_inference: Any = None
+) -> None:
+    """Abduce explanations for the newest observation, surviving every failure.
+
+    The observation is the newest active ``LOCATION`` / ``ACTIVITY`` /
+    ``CALENDAR`` fact — the three types the network reads. A pass with nothing
+    newer than the last one handled does nothing at all, so the prompt is paid
+    for an observation, never for the clock. A failure in any step costs one
+    pass, not the process: the observation is remembered only once the pass got
+    through, so the next interval retries it.
+    """
+    from cortex.memory.models import FactType
+
+    observation_types = (FactType.LOCATION, FactType.ACTIVITY, FactType.CALENDAR)
+    last_seen: datetime | None = None
+    last_observation_id: UUID | None = None
+
+    while True:
+        try:
+            newest: Any = None
+            for fact_type in observation_types:
+                found = await fact_repository.get_by_type(fact_type, limit=1)
+                if found and (newest is None or found[0].created_at > newest.created_at):
+                    newest = found[0]
+
+            handled = (
+                newest is None
+                or newest.id == last_observation_id
+                or (last_seen is not None and newest.created_at <= last_seen)
+            )
+            if not handled:
+                # The posterior is one line of the prompt: a dead network costs
+                # the line, not the pass (ADR-0028 § Decision 3).
+                posterior = None
+                if context_inference is not None:
+                    try:
+                        posterior = await context_inference.infer()
+                    except Exception:
+                        logger.warning(
+                            "Context inference failed for observation %s; "
+                            "abducing without a posterior",
+                            newest.id,
+                            exc_info=True,
+                        )
+
+                beliefs = await abducer.abduce(
+                    newest,
+                    background=await fact_repository.get_recent(
+                        limit=ABDUCTION_BACKGROUND_LIMIT
+                    ),
+                    posterior=posterior,
+                )
+                # Remembered only once the pass got through: a store or gate
+                # failure is retried next interval instead of losing the observation.
+                last_seen = newest.created_at
+                last_observation_id = newest.id
+                logger.info(
+                    "Abduced %d candidate beliefs from observation %s",
+                    len(beliefs),
+                    newest.id,
+                )
+        except Exception:
+            logger.warning("Abduction pass failed; retrying next interval", exc_info=True)
+        await asyncio.sleep(ABDUCTION_INTERVAL_SECONDS)
 
 
 async def _initialize_minion_service(cortex: CortexApp) -> None:

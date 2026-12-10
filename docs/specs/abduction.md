@@ -176,7 +176,7 @@ No new table and no migration. Two existing rows per accepted candidate:
 --   payload         = {'derivation_method': 'abduction',
 --                      'explains': {'fact_id': <observation id>, 'atom': "location('user','home')"},
 --                      'proof_chain': [...]}
---   confidence      = update_rule(0.5, ABDUCTION_PRIOR, 'llm')  -- ≈0.42, never the model's number
+--   confidence      = update_rule(0.5, ABDUCTION_PRIOR, 'llm')  -- ≈0.445, never the model's number
 --   layer           = 1
 --   retracted_at    = NULL until refuted
 
@@ -187,6 +187,11 @@ No new table and no migration. Two existing rows per accepted candidate:
 --   validated         = TRUE   -- the entailment was validated, not the belief
 --   confidence        = the belief's confidence at derivation time (a snapshot)
 ```
+
+`FactStore.add_fact` overwrites `payload` on an existing row: a confirming fact (which carries its own
+payload) replaces `payload.explains` on the belief. That is deliberate and harmless — the *belief* is what
+later evidence moves, and the durable justification is the explanation row, whose `proof_chain` and
+`source_facts` never change. The invariant below says so instead of pretending the payload is immutable.
 
 `concepts.derivation_method` is `VARCHAR(20)`: `'abduction'` fits. `facts.type` is a `VARCHAR(50)`
 with no `CHECK`, so `FactType.CONCEPT` needs no migration. The invariants below are what stop the
@@ -201,7 +206,7 @@ one the gate returned, and its source facts are the two rows it names.
 | It must always be true that the conclusion is the code's: the observation atom is `fact_atom(observation)` and the hypothesis atom is `hypothesis('user', <slug>)`, never a clause the model supplied | a stored proof chain whose final clause is not `fact_atom(observation)`, or one whose hypothesis atom is a string from the response | `tests/validation/abduction/test_gate.py`, `tests/validation/abduction/test_service.py` |
 | It must always be true that the observation is not an axiom of its own validation: with the observation Fact in the loaded background, the without-hypothesis call is valid and every hypothesis would be rejected as redundant | a gate that loads the observation fact, proven by the same hypothesis being accepted when the background contains it | `tests/validation/abduction/test_gate.py` |
 | It must always be true that a stored belief is low-confidence and that its confidence is not the model's number: the abducer passes `ABDUCTION_PRIOR` as the observation's strength, whatever the response said | a stored belief with `confidence >= 0.5`, or a stored belief whose confidence equals a proposed value the model sent | `tests/validation/abduction/test_service.py` |
-| It must always be true that no hypothesis is stored without a justification referencing the observation: every abduced Fact's `payload.explains.fact_id` is the observation's id and its `payload.proof_chain` ends in the observation atom, and every abduced Concept's `source_facts` are exactly the observation and the belief | an abduced Fact whose payload has no observation, or a Concept whose source facts do not contain the observation and the belief | `tests/validation/abduction/test_service.py` |
+| It must always be true that no hypothesis is stored without a justification referencing the observation: **when the belief is written** its `payload.explains.fact_id` is the observation's id and its `payload.proof_chain` ends in the observation atom, its Concept's `source_facts` are exactly the observation and the belief, and **the explanation keeps that observation as a source fact after any later write to the belief** | an abduced Fact written with no observation in its payload, a Concept whose source facts do not contain the observation and the belief, or a Concept that loses the observation after a confirmation | `tests/validation/abduction/test_service.py`, `tests/validation/abduction/test_confirmation.py` |
 | It must always be true that abducing is idempotent for a hypothesis that already exists as an active fact: a second pass writes no row and records no evidence, so the model never confirms itself | two abduction passes over the same observation leaving two facts, an updated `natural_lang_repr`, or a changed confidence | `tests/validation/abduction/test_service.py` |
 | It must always be true that confirmation raises the belief's confidence through the evidence engine and through nothing else: a later observation with the same `symbolic_repr` upserts the same fact row and the logit update raises its confidence, and no code path writes an abduced fact's confidence directly | a confirming fact that leaves the confidence unchanged, or an abduced belief written through `store_inferred` / with a supplied confidence | `tests/validation/abduction/test_confirmation.py` |
 | It must always be true that a refuted belief disappears: retracting either source fact retracts the belief (soft delete, `is_active()` false) and invalidates the explanation through `invalidate_from_fact` | a retracted belief still active, or an explanation still validated after its source fact is retracted | `tests/validation/abduction/test_confirmation.py` |

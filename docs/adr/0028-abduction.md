@@ -72,7 +72,7 @@ The **Fact** is the belief: `FactType.CONCEPT`, `symbolic_repr` = the
 hypothesis slug, `payload = {"derivation_method": "abduction", "explains":
 {"fact_id", "atom"}, "proof_chain"}`, written through `FactStore.add_fact`. Its
 confidence is the evidence engine's (ADR-0013): strength `ABDUCTION_PRIOR` from
-source `llm`, so ~0.42, not the model's number. Later evidence with the same
+source `llm`, so ~0.445, not the model's number. Later evidence with the same
 `symbolic_repr` (a calendar "WFH", a chat message extracted as `user.sick`)
 upserts the same row and the engine raises the confidence — *the* normal path,
 no second mechanism.
@@ -95,7 +95,11 @@ issue forbids.
 
 Consequence, stated: the Concept's `confidence` is a snapshot of the belief at
 derivation time, not a live number — the Fact is the live belief. The two are
-not kept equal after confirmation, and no reader pretends otherwise.
+not kept equal after confirmation, and no reader pretends otherwise. A
+confirming write also replaces the belief's `payload` (that is `add_fact`'s
+existing dedup-on-write rule), so the justification the belief carried is not
+permanent; the Concept — proof chain and `source_facts` — is, and the invariant
+in the spec says exactly that.
 
 ## Decision 3 — the stage is a periodic loop in the composition root
 

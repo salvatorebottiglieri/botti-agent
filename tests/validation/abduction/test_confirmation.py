@@ -27,7 +27,7 @@ from cortex.memory.evidence_store import PRIOR, update_rule
 from cortex.memory.fact_store import FactStore
 from cortex.memory.models import Concept, Fact, FactType
 from cortex.validation.abduction import ABDUCTION_PRIOR, AbductionGate, AbductionService
-from cortex.validation.logic_engine import LogicEngine
+from cortex.validation.logic_engine import LogicEngine, fact_atom
 from cortex.validation.service import ConceptValidationService
 from tests.validation.abduction.test_service import (
     HOME,
@@ -130,6 +130,38 @@ class TestConfirmation:
         assert await harness.evidence.get_confidence(belief.id) == row.confidence
         # The write that raised the confidence carried none: the engine owns it.
         assert "confidence" not in harness.repository.update_keys[-1]
+
+    async def test_a_confirmation_leaves_the_observation_in_the_explanation(self):
+        """Invariant 5: the durable justification survives a later write to the belief.
+
+        A confirming fact replaces the belief's ``payload`` (``add_fact``'s dedup
+        rule), so ``payload.explains`` is gone. The explanation — the judged proof
+        chain and the two rows it names — is what keeps the observation.
+        """
+        harness = Harness(response(SICK))
+        (belief,) = await harness.service.abduce(HOME)
+        (explanation,) = harness.concepts.concepts
+        judged_chain = explanation.proof_chain
+
+        await harness.fact_store.add_fact(
+            Fact(
+                type=FactType.USER_FACT,
+                symbolic_repr="user.sick",
+                natural_lang_repr="The user told me they are unwell",
+                confidence=CONFIRMING_STRENGTH,
+            ),
+            source_type="user_confirm",
+            source_id="chat-1",
+        )
+
+        (row,) = harness.active("user.sick")
+        assert row.id == belief.id
+        assert "explains" not in row.payload
+        assert explanation.source_facts == [HOME.id, belief.id]
+        assert HOME.id in explanation.source_facts
+        assert explanation.proof_chain == judged_chain
+        assert explanation.proof_chain.splitlines()[-1] == fact_atom(HOME)
+        assert explanation.validated is True
 
     async def test_a_confirmation_for_another_slug_leaves_the_belief_untouched(self):
         """Witness: a separate row and a separate evidence log; the belief does not move."""

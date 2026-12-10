@@ -44,7 +44,7 @@ The **belief** is a `Fact` written by `FactStore.add_fact`:
 
 ```
 type = FactType.CONCEPT              layer = 1
-symbolic_repr = hypothesis slug      confidence = update_rule(0.5, ABDUCTION_PRIOR, "llm")  ≈ 0.42
+symbolic_repr = hypothesis slug      confidence = update_rule(0.5, ABDUCTION_PRIOR, "llm")  ≈ 0.445
 payload = {"derivation_method": "abduction",
            "explains": {"fact_id": <observation id>, "atom": <observation atom>},
            "proof_chain": [...]}
