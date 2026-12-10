@@ -117,4 +117,8 @@ Model skipped — no flow, no interaction, no state: a module move behind an unc
 
 ## Delivery
 
-To be filled by phase 6.
+One PR against `develop`, not merged by the implementing agent. The
+`AttributionRun` half of the original Solution is the falsified premise P5 and
+stays out of scope; the door and every contract are unchanged.
+
+- #233 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/234 · Model: n/a — no flow, no interaction, no state (the spec's `Model skipped` line stands; the moved types keep every field, default and enum member, so no statechart changes) · Mutation: rules-boundary-move-mutation-r2
