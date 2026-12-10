@@ -10,9 +10,9 @@ that directory (ADR-0029), which is why it is pinned here as the only service
 allowed to, and as one-shot.
 
 A compose file is only as true as the next edit; these assertions are what keeps
-the next edit honest. `docker compose config` is the other half of the check, run
-in CI's deployment step, not here (it needs a Docker daemon's parser, not a
-daemon, but not every CI runner has the CLI).
+the next edit honest. `docker compose config -q` is the other half of the check —
+it validates the file with compose's own parser, no daemon needed — and it runs by
+hand and in the task's gate list, not in this suite: CI has no compose step.
 """
 
 from __future__ import annotations
