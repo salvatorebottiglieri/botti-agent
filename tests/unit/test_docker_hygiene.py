@@ -6,7 +6,7 @@ no capabilities and a read-only root filesystem (so a manipulated container has
 little to escalate with), and the host access sidecar's socket and token are the
 only host paths it receives — read-only. The policy file is the sidecar's: it
 never reaches the app. The one-shot that prepares the token's directory does see
-that directory (ADR-0028), which is why it is pinned here as the only service
+that directory (ADR-0029), which is why it is pinned here as the only service
 allowed to, and as one-shot.
 
 A compose file is only as true as the next edit; these assertions are what keeps
@@ -27,7 +27,7 @@ ROOT = Path(__file__).parents[2]
 COMPOSE = ROOT / "docker-compose.yml"
 DOCKERFILE = ROOT / "Dockerfile"
 
-#: One uid/gid knob, used by `user:`, the build args and both one-shot chowns.
+#: One uid/gid knob, used by `user:`, the build args and the one-shot chowns.
 APP_USER = "${UID_ARG:-1000}:${GID_ARG:-1000}"
 
 #: The sidecar's two mounts: the socket directory and the token file, both read-only.
@@ -146,17 +146,11 @@ def test_the_sidecar_socket_and_token_are_mounted_read_only():
         assert mount.endswith(":ro"), f"{mount} must be read-only"
 
 
-def _runs_the_access_paths_init(service: dict[str, Any]) -> bool:
-    """Whether this service is the one-shot that runs the shipped script."""
-    command = [str(part) for part in service.get("command") or []]
-    return any(part.endswith("access-paths.sh") for part in command)
-
-
 def test_the_policy_never_enters_the_app():
     """No mount names the policy; only the token one-shot may mount the directory.
 
     `~/.config/cortex` holds the token the one-shot must create, so it reaches
-    that container (ADR-0028). The widening stays narrow: the one that runs the
+    that container (ADR-0029). The widening stays narrow: the one that runs the
     shipped script and nothing else, and it must stay one-shot. The app itself
     never sees the directory, so the policy still never reaches it.
     """
@@ -169,9 +163,9 @@ def test_the_policy_never_enters_the_app():
             # Mounting the directory would carry the policy with it.
             if not source.rstrip("/").endswith(".config/cortex"):
                 continue
-            assert _runs_the_access_paths_init(service), (
-                f"{name} mounts the whole config directory without being the init: {mount}"
-            )
+            assert any(
+                str(part).endswith("access-paths.sh") for part in service.get("command") or []
+            ), f"{name} mounts the whole config directory without being the init: {mount}"
             assert str(service.get("restart")) == "no", (
                 f"{name} mounts the config directory and is not one-shot: "
                 f"restart: {service.get('restart')!r}"

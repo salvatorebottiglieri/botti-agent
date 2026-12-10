@@ -66,8 +66,9 @@ services:
     restart: "no"
 
   # One-shot: docker creates a missing bind source as a root-owned directory, and
-  # both host access paths are mounted read-only by the app below (#216). This hands
-  # them to the host user and puts a real token where docker would put a directory.
+  # both host access paths are mounted read-only by the app below (#216, ADR-0029).
+  # This hands them to the host user and puts a real token where docker would put
+  # a directory.
   access-paths:
     image: busybox:1.36
     container_name: cortex-access-paths
@@ -137,13 +138,8 @@ services:
       - mosquitto_config:/mosquitto/config:rw
       - ./src/cortex/api/static:/app/src/cortex/api/static:ro
       - ${HOME}/.local/share/cortex:/var/lib/cortex/safety
-      # The sidecar's socket directory and its bearer token, read-only. The
-      # policy file is host-owned and is never mounted: the container has no
-      # host path authority (ADR-0025, spec L6). The `access-paths` one-shot
-      # above prepares both paths (token mode 0600) before these read-only
-      # mounts attach, so the token is created by whichever starts first —
-      # `docker compose up` or `cortex-host-access` — and this mounts it
-      # read-only. Recovery from an older checkout is the same `up`.
+      # The access-paths one-shot's two host paths, mounted read-only (ADR-0029);
+      # the policy is never mounted (ADR-0027, spec L6).
       - ${XDG_RUNTIME_DIR:-/run/user/1000}/cortex:/run/cortex:ro
       - ${HOME}/.config/cortex/access-token:/run/cortex/access-token:ro
     ports:

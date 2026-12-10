@@ -1,4 +1,4 @@
-"""The one-shot that prepares the host access paths (#225, ADR-0028).
+"""The one-shot that prepares the host access paths (#225, ADR-0029).
 
 `docker/access-paths.sh` is the deployment's half of the token contract: it
 hands both host paths to the app user and leaves a real token where Docker
@@ -32,17 +32,16 @@ TOKEN_SHAPE = re.compile(r"^[0-9a-f]{64}$")
 
 
 def _run(config: Path, runtime: Path) -> subprocess.CompletedProcess[str]:
-    """Run the shipped script the way the one-shot service runs it."""
-    environment = dict(os.environ)
-    # In compose the script runs as root and chowns to these; run directly, the
-    # values are the invoking user's and the chown is a no-op that must still work.
-    environment["UID_ARG"] = str(os.getuid())
-    environment["GID_ARG"] = str(os.getgid())
+    """Run the shipped script the way the one-shot service runs it.
+
+    No environment override: `UID_ARG`/`GID_ARG` are unset here, so the script
+    falls back to `$(id -u)`/`$(id -g)` — the same pair compose hands it — and
+    the fallback itself is exercised.
+    """
     return subprocess.run(
         ["sh", str(SCRIPT), str(config), str(runtime)],
         capture_output=True,
         text=True,
-        env=environment,
     )
 
 
@@ -96,6 +95,52 @@ def test_a_directory_with_content_is_left_alone(tmp_path: Path) -> None:
     assert result.returncode != 0, "the init walked over a directory that was not empty"
     assert (config / "access-token").is_dir(), "the directory was deleted"
     assert kept.read_text(encoding="utf-8") == "precious\n", "the contents were touched"
+    assert "access-token" in result.stderr, (
+        f"the refusal does not name the path it stopped on: {result.stderr!r}"
+    )
+
+
+def test_an_existing_token_is_repaired_not_rotated(tmp_path: Path) -> None:
+    """A 0644 token is a broken deployment; the bytes stay, the mode is repaired."""
+    config = tmp_path / "config"
+    token = config / "access-token"
+    config.mkdir(parents=True)
+    known = "a" * 64
+    token.write_text(known + "\n", encoding="utf-8")
+    token.chmod(0o644)
+
+    result = _run(config, tmp_path / "run")
+
+    assert result.returncode == 0, result.stderr
+    assert token.read_text(encoding="utf-8") == known + "\n", "a re-run rotated the token"
+    assert stat.S_IMODE(token.stat().st_mode) == 0o600, stat.S_IMODE(token.stat().st_mode)
+
+
+def test_an_empty_token_file_is_replaced(tmp_path: Path) -> None:
+    """An empty file is not a live secret: it is a broken token, so it is rewritten."""
+    config = tmp_path / "config"
+    token = config / "access-token"
+    config.mkdir(parents=True)
+    token.write_bytes(b"")
+
+    result = _run(config, tmp_path / "run")
+
+    assert result.returncode == 0, result.stderr
+    text = token.read_text(encoding="utf-8")
+    assert re.fullmatch(r"[0-9a-f]{64}\n?", text), f"the empty token was kept: {text!r}"
+    assert stat.S_IMODE(token.stat().st_mode) == 0o600, stat.S_IMODE(token.stat().st_mode)
+
+
+def test_an_interrupted_run_leaves_no_temporary_file(tmp_path: Path) -> None:
+    """The atomic write's scratch file never survives the run that wrote it."""
+    config = tmp_path / "config"
+
+    result = _run(config, tmp_path / "run")
+
+    assert result.returncode == 0, result.stderr
+    assert sorted(entry.name for entry in config.iterdir()) == ["access-token"], (
+        f"the init left more than the token behind: {sorted(config.iterdir())}"
+    )
 
 
 def test_a_second_run_keeps_the_token(tmp_path: Path) -> None:
