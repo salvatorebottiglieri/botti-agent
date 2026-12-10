@@ -34,6 +34,9 @@ class FactType(StrEnum):
 
     # Derived
     CONCEPT = "concept"
+    # The latent-context posterior (#121): `payload` carries the distribution
+    # `{"state", "distribution", "evidence", "samples"}` (ADR-0026 § Decision 3).
+    CONTEXT = "context"
 
     # Other
     CUSTOM = "custom"

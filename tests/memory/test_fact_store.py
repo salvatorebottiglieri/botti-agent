@@ -308,3 +308,140 @@ class TestFactStoreListFacts:
         )
         assert len(result) == 600
         assert result == facts
+
+
+def _posterior_fact(
+    *, state: str = "sleeping", confidence: float = 0.7, natural_lang_repr: str = ""
+) -> Fact:
+    """The fact `ContextInferenceService.infer` hands to `store_inferred`."""
+    return Fact(
+        type=FactType.CONTEXT,
+        mutability=FactMutability.EPHEMERAL,
+        symbolic_repr="context.inferred",
+        natural_lang_repr=natural_lang_repr or f"User is probably {state} (P={confidence:.2f})",
+        payload={
+            "state": state,
+            "distribution": {
+                "working": 0.1,
+                "commuting": 0.05,
+                "resting": 0.1,
+                "socialising": 0.05,
+                "sleeping": 0.7,
+            },
+            "evidence": {"location": "home"},
+            "samples": {},
+        },
+        confidence=confidence,
+        layer=1,
+    )
+
+
+class TestStoreInferred:
+    """store_inferred is the only writer of a posterior's confidence (ADR-0026 § Decision 5).
+
+    The evidence engine owns every other fact's confidence (ADR-0013), so this
+    seam refuses anything that is not a `CONTEXT` fact — invariant 5.
+    """
+
+    @pytest.fixture
+    def repo(self):
+        """Create a mock fact repository."""
+        return MagicMock(spec=FactRepository)
+
+    @pytest.fixture
+    def store(self, repo):
+        """Create a FactStore over the mock repository."""
+        return FactStore(repo)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "fact_type",
+        [FactType.LOCATION, FactType.ACTIVITY, FactType.TIME, FactType.CONCEPT],
+    )
+    async def test_refuses_every_type_but_context(self, store, repo, fact_type):
+        """A fact the evidence engine owns is refused, and nothing is written."""
+        fact = Fact(type=fact_type, symbolic_repr=f"{fact_type.value}.x", confidence=0.9)
+
+        with pytest.raises(ValueError, match=fact_type.value):
+            await store.store_inferred(fact)
+
+        repo.get_by_symbolic_repr.assert_not_called()
+        repo.store.assert_not_called()
+        repo.update.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_a_new_posterior_is_stored_with_its_distribution(self, store, repo):
+        """The first inference inserts one `CONTEXT` fact carrying the distribution."""
+        repo.get_by_symbolic_repr = AsyncMock(return_value=None)
+        fact = _posterior_fact()
+        repo.store.return_value = fact
+
+        result = await store.store_inferred(fact)
+
+        repo.store.assert_awaited_once_with(fact)
+        repo.update.assert_not_called()
+        assert result == fact
+        assert result.type is FactType.CONTEXT
+        assert sum(result.payload["distribution"].values()) == pytest.approx(1.0)
+
+    @pytest.mark.asyncio
+    async def test_a_second_posterior_updates_the_first_in_place(self, store, repo):
+        """One row per posterior: the first call stores, the second updates it."""
+        existing = _posterior_fact(state="working", confidence=0.55)
+        repo.get_by_symbolic_repr = AsyncMock(side_effect=[None, existing])
+        repo.store.side_effect = lambda fact: fact
+        updated = _posterior_fact()
+        repo.update.return_value = updated
+
+        first = await store.store_inferred(_posterior_fact(state="working", confidence=0.55))
+        second = await store.store_inferred(_posterior_fact())
+
+        repo.store.assert_awaited_once_with(first)
+        repo.update.assert_awaited_once_with(
+            existing.id,
+            {
+                "natural_lang_repr": "User is probably sleeping (P=0.70)",
+                "payload": updated.payload,
+                "confidence": 0.7,
+            },
+        )
+        assert second == updated
+
+    @pytest.mark.asyncio
+    async def test_a_retracted_posterior_is_not_updated(self, store, repo):
+        """Only an *active* fact is refreshed; a retracted one is left alone."""
+        retracted = _posterior_fact()
+        retracted.retracted_at = retracted.created_at
+        repo.get_by_symbolic_repr = AsyncMock(return_value=retracted)
+        fact = _posterior_fact(state="working", confidence=0.55)
+        repo.store.return_value = fact
+
+        result = await store.store_inferred(fact)
+
+        repo.update.assert_not_called()
+        repo.store.assert_awaited_once_with(fact)
+        assert result == fact
+
+    @pytest.mark.asyncio
+    async def test_does_not_record_evidence_nor_generate_an_embedding(self):
+        """A posterior has no semantic-search value and its confidence is the model's.
+
+        Called with both collaborators wired, precisely so their absence is the
+        assertion (ADR-0026 § Decision 5).
+        """
+        repo = MagicMock(spec=FactRepository)
+        repo.get_by_symbolic_repr = AsyncMock(return_value=None)
+        evidence_store = MagicMock()
+        evidence_store.record = AsyncMock()
+        llm_client = MagicMock()
+        llm_client.embed = AsyncMock(return_value=[0.1, 0.2])
+        store = FactStore(repo, llm_client=llm_client, evidence_store=evidence_store)
+        fact = _posterior_fact()
+        repo.store.return_value = fact
+
+        result = await store.store_inferred(fact)
+
+        evidence_store.record.assert_not_called()
+        llm_client.embed.assert_not_called()
+        assert result.embedding is None
+        assert result.confidence == pytest.approx(0.7)

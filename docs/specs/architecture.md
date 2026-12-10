@@ -252,11 +252,11 @@ inverse.
 
 | Piece | Path | Role |
 |---|---|---|
-| The bundle | `src/cortex/shared/bundle.py` | `MemoryContext` (facts, personality, ambient, rules, `degraded_dimensions`), `PersonalityContext`, `AmbientContext` — what the Memory Module contributes to a reasoning step |
+| The bundle | `src/cortex/shared/bundle.py` | `MemoryContext` (facts, personality, ambient, rules, `context`, `degraded_dimensions`), `PersonalityContext`, `AmbientContext` — what the Memory Module contributes to a reasoning step |
 | The loop's events | `src/cortex/shared/loop_events.py` | `LoopEvent` and its seven subclasses (`thinking`, `text`, `tool_start`, `tool_done`, `done`, `ask_user`, `error`); `event_type` is the wire name, `to_dict()` the JSON form |
 
 `shared` imports nothing from `cortex` at runtime: its only `cortex` imports
-are `Fact`, `Rule` and `UsageStats` under `if TYPE_CHECKING:`. A type it needs
+are `Fact`, `Rule`, `UsageStats` and `ContextPosterior` under `if TYPE_CHECKING:`. A type it needs
 at runtime would have to move down with it.
 
 ### Group 8 — foundation
@@ -281,7 +281,7 @@ at runtime would have to move down with it.
 | Module | Path | Public seam |
 |---|---|---|
 | Sessions | `src/cortex/sessions/` | `SessionRepository`; lifecycle free functions in `policy.py` (`create_session`, `resume_session`, `add_user_message`, `end_session`, `get_or_create_session`, ADR-0011) |
-| Memory | `src/cortex/memory/` | `FactStore` (CRUD + dedup; records each observation through `PostgresEvidenceStore`, which owns `facts.confidence`, ADR-0013), `EvidenceStore` (synchronous in-memory E1 contract), `ContextProvider` (the bundle seam, personality/ambient; the bundle types it returns live in `shared`), `FactExtractor` (ingestion); split from `MemoryService` per ADR-0003 |
+| Memory | `src/cortex/memory/` | `FactStore` (CRUD + dedup; records each observation through `PostgresEvidenceStore`, which owns `facts.confidence`, ADR-0013), `EvidenceStore` (synchronous in-memory E1 contract), `ContextProvider` (the bundle seam, personality/ambient; the bundle types it returns live in `shared`), `FactExtractor` (ingestion), the latent-context inference (`ContextInferenceService`, `render_context`, the `FactType.CONTEXT` posterior as one Fact; see [bayesian-context.md](bayesian-context.md), ADR-0026); split from `MemoryService` per ADR-0003 |
 | Validation | `src/cortex/validation/` | LogicEngine (strict Datalog parser + PyDatalog, and the general `evaluate_rule` seam the pattern detectors use), ConceptValidationService (ADR-0007) and ConceptDerivationService (LLM revision loop, `concept.validated`/`concept.rejected` events, #28/#29); `ContextProvider.store_concept` stores only validated concepts |
 | Goals | `src/cortex/goals/` | `Goal`, `GoalStep`, `GoalStatus` (`models.py`), `GoalRepository`, persistent/resumable goals (ADR-0004) |
 | Minions | `src/cortex/minions/` | `MinionGateway`, `MinionRegistry`, `MinionEventHandler`; `MinionMQTTClient`. See [minion-protocol.md](minion-protocol.md) |
@@ -339,7 +339,7 @@ because building the concretes is its job.
 
 | Module | Published interface (`cortex.<module>`) | Private (protected) submodules |
 |---|---|---|
-| `memory` | `ContextProvider`, `FactStore`, `SUPPORTED_EVENT_TYPES` | `context_provider`, `fact_store`, `fact_extractor`, `conversation_extractor`, `evidence_store`, `repository`, `backfill` |
+| `memory` | `ContextProvider`, `FactStore`, `SUPPORTED_EVENT_TYPES`, `render_context` | `context_provider`, `fact_store`, `fact_extractor`, `conversation_extractor`, `evidence_store`, `inference`, `repository`, `backfill` |
 | `rules` | `RuleService`, `render_rules`, `enqueue_turn` | `service`, `queue`, `render`, `scoring`, `repository`, `attribution`, `conflicts`, `feedback`, `splits`, `constants` |
 | `tools` | 29 names — the `Tool` interfaces, the registry, the executor, `ConstraintContext` / `ConstraintGuard` / `ToolPrecondition`, the five meta tools and the two `ask_user` constants; `src/cortex/tools/__init__.py::__all__` is the list | `executor`, `registry`, `constraints`, `meta` |
 | `goals` | `GoalRepository`, `InMemoryGoalRepository`, `PostgresGoalRepository` | `repository` |

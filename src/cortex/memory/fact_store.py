@@ -162,6 +162,46 @@ class FactStore:
         refreshed = await self._fact_repo.get(stored.id)
         return refreshed or stored
 
+    async def store_inferred(self, fact: Fact) -> Fact:
+        """Store a derived posterior, writing its confidence as given.
+
+        The one narrow bypass of the evidence engine's ownership of
+        ``facts.confidence`` (ADR-0026 § Decision 5): a posterior's confidence
+        *is* the model's number, and routing it through the ``update_rule``
+        logistic would map ``P=0.9`` to ``0.71`` and destroy the calibration.
+        Every other type is refused, so the exception cannot spread to the facts
+        the engine genuinely owns (invariant 5).
+
+        Upserts by ``symbolic_repr``: an existing active fact is updated in
+        place, so there is one row per posterior and never a growing history
+        (invariant 4). The evidence store is not called and no embedding is
+        generated — a posterior has no evidence to record and no semantic-search
+        value.
+        """
+        if fact.type != FactType.CONTEXT:
+            raise ValueError(
+                f"store_inferred refuses a {fact.type.value!r} fact: only "
+                f"{FactType.CONTEXT.value!r} may be written with a model-supplied "
+                "confidence (ADR-0026 § Decision 5)"
+            )
+
+        existing = await self._fact_repo.get_by_symbolic_repr(fact.symbolic_repr)
+        if existing is not None and existing.is_active():
+            updated = await self._fact_repo.update(
+                existing.id,
+                {
+                    "natural_lang_repr": fact.natural_lang_repr,
+                    "payload": fact.payload,
+                    "confidence": fact.confidence,
+                },
+            )
+            if updated is None:
+                logger.warning("Inferred fact update did not return the new fact")
+                raise Exception("Fact update not return the new fact")
+            return updated
+
+        return await self._fact_repo.store(fact)
+
     async def get_fact(self, fact_id: UUID) -> Fact | None:
         """Get a fact by ID."""
         return await self._fact_repo.get(fact_id)

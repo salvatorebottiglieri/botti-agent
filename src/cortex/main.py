@@ -51,6 +51,7 @@ class CortexApp:
     execution_module: Any = field(default=None)
     interaction_service: Any = field(default=None)
     context_provider: Any = field(default=None)
+    context_inference: Any = field(default=None)
     fact_store: Any = field(default=None)
     fact_extractor: Any = field(default=None)
     conversation_extractor: Any = field(default=None)
@@ -321,6 +322,8 @@ async def initialize_app() -> CortexApp:
     # Create fact store and context provider (needed for context builder)
     from cortex.memory.context_provider import ContextProvider
     from cortex.memory.fact_store import FactStore
+    from cortex.memory.inference import ContextInferenceService
+    from cortex.memory.inference.store import PostgresCPTStore
 
     fact_store = FactStore(
         fact_repo,
@@ -337,6 +340,15 @@ async def initialize_app() -> CortexApp:
     cortex.conversation_extractor = ConversationFactExtractor(
         cortex.fact_extractor, fact_store
     )
+
+    # The latent-context inference (#210): the service writes the posterior Fact
+    # and announces it, so the bundle can carry it and the prompt can render it.
+    cortex.context_inference = ContextInferenceService(
+        fact_repo,
+        PostgresCPTStore(),
+        fact_store=fact_store,
+        emitter=EventEmitter(cortex.event_bus, "memory"),
+    )
     cortex.context_provider = ContextProvider(
         fact_repository=fact_repo,
         fact_store=fact_store,
@@ -344,6 +356,7 @@ async def initialize_app() -> CortexApp:
         rule_service=cortex.rule_service,
         concept_derivation_service=cortex.concept_derivation_service,
         llm_client=cortex.llm_client,
+        context_inference=cortex.context_inference,
     )
 
     context_builder = ContextBuilder(

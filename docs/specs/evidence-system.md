@@ -13,7 +13,8 @@
 >   contract (`tests/eval/test_evidence_invariants.py`), and
 > - the asynchronous `PostgresEvidenceStore` — the production store used by
 >   `FactStore` and the hourly sweep.
-> `facts.confidence` is now recomputed by the rule below.
+> `facts.confidence` is now recomputed by the rule below, for every fact but a
+> `CONTEXT` posterior (see § Ingestion flow).
 
 ## Purpose
 
@@ -31,7 +32,8 @@ to synonyms the glossary avoids.
 ## Data model
 
 - `facts` (existing): `confidence` is now the posterior over *active* evidence, kept fresh
-  by ingestion and the sweep.
+  by ingestion and the sweep — except in a `CONTEXT` fact, whose confidence is its model's
+  posterior (§ Ingestion flow).
 - `evidence` (migration `010_evidence.sql`): one row per accepted observation —
   `fact_id` (FK), `source_type` (`sensor` | `user_confirm` | `llm`), `source_id`,
   `value_hash` (the value the observation supported), `strength` (the ingested fact's
@@ -52,6 +54,14 @@ store through the same seam: `FactStore.add_fact` → `EvidenceStore.record(fact
 4. **Recompute**: the posterior over active evidence replaces `facts.confidence`.
 5. **Static Fact**: skip everything — no evidence recorded, confidence stays 1.0, retraction
    refused.
+
+The one exception, by design, is a `FactType.CONTEXT` fact: it is written by
+`FactStore.store_inferred`, never by `add_fact`, because its confidence *is* the model's
+posterior over the latent state, not a posterior over evidence rows. The logit update below
+is therefore never applied to it, and the evidence engine remains the only writer of every
+other type's confidence. The seam, its refusal of every type but `CONTEXT`, and the reason it
+exists are ADR-0026 § Decision 5 and `docs/specs/bayesian-context.md` § Architecture notes
+("The confidence writer").
 
 ## Update rule
 
@@ -112,7 +122,7 @@ facts).
 
 | Law | Negation → test |
 |---|---|
-| Stored confidence equals the posterior over active evidence | recompute from `evidence` and compare, after sweep |
+| Stored confidence equals the posterior over active evidence, **for every fact whose type is not `CONTEXT`** — a `CONTEXT` fact's confidence is its model's posterior | recompute from `evidence` and compare, after sweep; and `store_inferred` refuses a non-`CONTEXT` fact — `tests/memory/test_fact_store_evidence.py` for the evidence half, `tests/memory/test_fact_store.py::TestStoreInferred` for the refusal |
 | Static Facts: confidence 1.0, zero evidence rows, never retracted | `SELECT` over static facts |
 | No evidence contributes after its window expires | posterior over active evidence ignores it |
 | No evidence with a non-matching `value_hash` contributes | posterior unchanged after value change |

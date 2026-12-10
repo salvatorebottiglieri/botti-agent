@@ -6,6 +6,7 @@ from uuid import uuid4
 import pytest
 
 from cortex.memory.context_provider import ContextProvider
+from cortex.memory.inference.models import ContextPosterior, ContextState
 from cortex.memory.interfaces import ConceptRepository, FactRepository
 from cortex.memory.models import Concept, Fact, FactType
 from cortex.rules.models import Rule, RuleState
@@ -436,4 +437,112 @@ class TestRulesDimension:
         bundle = await provider.get_memory_context(None, "anything")
 
         assert bundle.rules == []
+        assert bundle.degraded_dimensions == []
+
+
+class TestContextDimension:
+    """The posterior is the fifth dimension (docs/design/bayesian-context.md).
+
+    Built with the same per-dimension isolation as facts/personality/ambient/rules:
+    a failing inference degrades `context` and leaves the other four intact
+    (invariant 6), because a wrong-but-fresh posterior is worse than none.
+    """
+
+    @pytest.fixture
+    def posterior(self) -> ContextPosterior:
+        return ContextPosterior(
+            state=ContextState.SLEEPING,
+            distribution={
+                ContextState.WORKING: 0.10,
+                ContextState.COMMUTING: 0.05,
+                ContextState.RESTING: 0.10,
+                ContextState.SOCIALISING: 0.05,
+                ContextState.SLEEPING: 0.70,
+            },
+            evidence={"location": "home"},
+        )
+
+    @pytest.fixture
+    def mock_fact_repo(self):
+        repo = MagicMock(spec=FactRepository)
+        repo.search = AsyncMock(return_value=[])
+        repo.get_by_type = AsyncMock(return_value=[])
+        return repo
+
+    @pytest.fixture
+    def mock_inference(self, posterior):
+        service = MagicMock()
+        service.infer = AsyncMock(return_value=posterior)
+        return service
+
+    @pytest.fixture
+    def rules(self):
+        return [
+            Rule(
+                condition="the user asks to book a table",
+                action="ask for confirmation before booking",
+                state=RuleState.DEFINITIVE,
+            )
+        ]
+
+    @pytest.fixture
+    def provider_with_context(self, mock_fact_repo, mock_inference, rules):
+        rule_service = MagicMock(spec=RuleService)
+        rule_service.list_active = AsyncMock(return_value=rules)
+        return ContextProvider(
+            fact_repository=mock_fact_repo,
+            fact_store=MagicMock(),
+            rule_service=rule_service,
+            context_inference=mock_inference,
+        )
+
+    @pytest.mark.asyncio
+    async def test_bundle_carries_the_posterior(
+        self, provider_with_context, posterior
+    ):
+        """Witness: without the fifth block the bundle's context stays None and the
+        prompt never sees a posterior."""
+        bundle = await provider_with_context.get_memory_context(None, "anything")
+
+        assert bundle.context == posterior
+        assert bundle.degraded_dimensions == []
+
+    @pytest.mark.asyncio
+    async def test_get_inferred_context_returns_the_posterior(
+        self, provider_with_context, posterior
+    ):
+        assert await provider_with_context.get_inferred_context() == posterior
+
+    @pytest.mark.asyncio
+    async def test_context_dimension_degrades_alone(
+        self, provider_with_context, mock_inference, mock_fact_repo
+    ):
+        """Invariant 6: a failing inference must not fail the bundle."""
+        mock_inference.infer = AsyncMock(side_effect=RuntimeError("cpt table gone"))
+        mock_fact_repo.search.return_value = [
+            Fact(symbolic_repr="fact.a", natural_lang_repr="Alpha fact")
+        ]
+        mock_fact_repo.get_by_type.side_effect = lambda fact_type, **kwargs: (
+            [Fact(type=FactType.TIME, natural_lang_repr="morning")]
+            if fact_type is FactType.TIME
+            else []
+        )
+
+        bundle = await provider_with_context.get_memory_context(None, "anything")
+
+        assert bundle.context is None
+        assert bundle.degraded_dimensions == ["context"]
+        assert bundle.facts
+        assert bundle.personality is not None
+        assert bundle.ambient is not None
+        assert bundle.rules
+
+    @pytest.mark.asyncio
+    async def test_no_service_means_no_posterior_and_no_degradation(self, mock_fact_repo):
+        """An install without the inference package renders no line, and is not broken."""
+        provider = ContextProvider(fact_repository=mock_fact_repo, fact_store=MagicMock())
+
+        assert await provider.get_inferred_context() is None
+        bundle = await provider.get_memory_context(None, "anything")
+        assert bundle.context is None
         assert bundle.degraded_dimensions == []
