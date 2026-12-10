@@ -238,7 +238,7 @@ class TestFactStoreDedup:
         repo.get_by_symbolic_repr.return_value = existing
         repo.update.return_value = None
 
-        with pytest.raises(Exception, match="Fact update not return the new fact"):
+        with pytest.raises(RuntimeError, match="Fact update not return the new fact"):
             await store.add_fact(Fact(symbolic_repr="location.home"))
 
 
@@ -406,6 +406,16 @@ class TestStoreInferred:
             },
         )
         assert second == updated
+
+    @pytest.mark.asyncio
+    async def test_a_failed_inferred_update_raises_runtime_error(self, store, repo):
+        """An update of an existing active posterior that returns nothing raises."""
+        existing = _posterior_fact()
+        repo.get_by_symbolic_repr = AsyncMock(return_value=existing)
+        repo.update.return_value = None
+
+        with pytest.raises(RuntimeError, match="Fact update not return the new fact"):
+            await store.store_inferred(_posterior_fact(state="working", confidence=0.55))
 
     @pytest.mark.asyncio
     async def test_a_retracted_posterior_is_not_updated(self, store, repo):
