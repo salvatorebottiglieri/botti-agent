@@ -93,8 +93,12 @@ acceptance criterion ("stored candidates are low-confidence and retractable")
 depend on a JSON payload with no schema. **A new table**: the parallel store the
 issue forbids.
 
-Consequence, stated: the Concept's `confidence` is a snapshot of the belief at
-derivation time, not a live number — the Fact is the live belief. The two are
+Consequence, stated: retracting the belief soft-deletes it and invalidates the
+explanation, while retracting the observation invalidates the explanation and
+leaves the belief — the belief is about the user, not about the observation, and
+a fact→fact retraction cascade would be a second mechanism. The Concept's
+`confidence` is a snapshot of the belief at derivation time, not a live number —
+the Fact is the live belief. The two are
 not kept equal after confirmation, and no reader pretends otherwise. A
 confirming write also replaces the belief's `payload` (that is `add_fact`'s
 existing dedup-on-write rule), so the justification the belief carried is not
@@ -106,7 +110,7 @@ in the spec says exactly that.
 `_abduction_loop` starts beside `_pattern_scan_loop`, with
 `ABDUCTION_INTERVAL_SECONDS` (900 s). Each pass reads the newest active fact of
 the three evidence types the network already reads (LOCATION, ACTIVITY,
-CALENDAR); if it is not newer than the last observation handled, the pass does
+CALENDAR); if it is the observation the last pass already handled, the pass does
 nothing. A pass that finds a new observation asks `ContextInferenceService` for
 the posterior, proposes hypotheses, judges them and stores the survivors.
 
@@ -155,7 +159,7 @@ abduction strength is a constant).
 
 Rejected: reusing `concept.validated` — that event says "a derivation passed the
 validator", which is true of an abduced explanation, but its payload has no
-observation, and a subscriber would not be able to tell an abduced guess from a
+observation, and a subscriber would not be able to tell an abduced belief from a
 derived concept. A new type is additive and the enum is free text.
 
 Consequence: a subscriber can react to "Cortex is considering an explanation"

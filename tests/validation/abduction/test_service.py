@@ -324,7 +324,7 @@ class TestIdempotence:
     """A second pass over the same observation writes no row and records no evidence."""
 
     async def test_two_passes_leave_one_fact_one_confidence_and_one_event(self):
-        """Witness: the confidence is unchanged, so no evidence was recorded for our own guess."""
+        """Witness: the confidence is unchanged, so no evidence was recorded for our own hypothesis."""
         harness = Harness(response(SICK), response(SICK))
 
         first = await harness.service.abduce(HOME)

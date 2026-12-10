@@ -59,7 +59,7 @@ through the existing cascade. No new table, no new column, no confidence writer.
 ## Where the loop runs
 
 `_abduction_loop` starts beside `_pattern_scan_loop` (`ABDUCTION_INTERVAL_SECONDS = 900`). A pass
-reads the newest active fact of the three evidence types; if it is not newer than the last one
+reads the newest active fact of the three evidence types; if it is the observation the last pass
 handled, the pass returns without an LLM call. Otherwise it asks `ContextInferenceService.infer()`
 for the posterior (a failure costs the prompt line, not the pass) and calls `abduce`. Every
 exception is logged and retried next interval, the way the pattern scan and the sweep already do.
@@ -329,7 +329,7 @@ proof chain's final atom, and the loop's new-observation gate.
      "callee": "logic_engine.sanitize_value",
      "exits": [
        {"kind": "returns", "type": "str in the character set PyDatalog transports", "handled_at": "src/cortex/validation/abduction.py:abduce uses it as the belief's symbolic_repr and the hypothesis atom's value"},
-       {"kind": "absent", "type": "empty string for a symbolic_repr with no safe character", "handled_at": "src/cortex/validation/abduction.py:abduce skips the hypothesis when the slug is empty"},
+       {"kind": "absent", "type": "empty string for a symbolic_repr with no safe character", "handled_at": "src/cortex/validation/abduction.py:abduce passes the slug to the gate, which rejects it with a reason"},
        {"kind": "raises", "type": "cannot raise: it is a regex substitution over str(value)", "handled_at": "src/cortex/validation/logic_engine.py:sanitize_value"},
        {"kind": "effect", "type": "pure"}
      ]},
@@ -353,7 +353,7 @@ proof chain's final atom, and the loop's new-observation gate.
      "callee": "logic_engine.ground_atom",
      "exits": [
        {"kind": "returns", "type": "str — hypothesis('user', <slug>)", "handled_at": "src/cortex/validation/abduction.py:judge puts it in the with-hypothesis chain"},
-       {"kind": "absent", "type": "cannot be absent: the slug is non-empty when judge is called", "handled_at": "src/cortex/validation/abduction.py:abduce skips an empty slug before calling judge"},
+       {"kind": "absent", "type": "cannot be absent: judge rejects an unusable slug before building the atom", "handled_at": "src/cortex/validation/abduction.py:judge rejects an empty slug with a reason, then calls ground_atom"},
        {"kind": "raises", "type": "ValueError for an unsafe predicate or no argument", "handled_at": "src/cortex/validation/abduction.py:judge rejects the hypothesis with the ValueError as the reason"},
        {"kind": "effect", "type": "pure"}
      ]},

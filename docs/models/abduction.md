@@ -19,7 +19,7 @@ ADR-0028.
 | Entity | Moves in time? | Statechart |
 |---|---|---|
 | `Abduced belief` | yes — later evidence with the same `symbolic_repr` raises its confidence through the evidence engine, and retraction soft-deletes it (proposed → stored → confirmed · refuted) | required, see [Abduced belief](#abduced-belief) |
-| `Explanation` | no — it is written once with the judged chain and never updated; a retracted source fact invalidates it through `invalidate_from_fact`, which is a flag, not a transition between two explanations | — |
+| `Explanation` | yes — `validated` drops to false when a source fact is retracted | required, see [Explanation](#explanation) |
 | The observation | no — it is the puzzle the pass reads, never a row abduction writes | — |
 
 ## Elements
@@ -44,7 +44,7 @@ ADR-0028.
 flowchart LR
   Facts[(LOCATION / ACTIVITY / CALENDAR facts)] --> Loop
   Loop[Loop: the newest observation of the three types]
-  Loop -->|nothing newer than the last handled| Idle[nothing this pass, no prompt]
+  Loop -->|the observation already handled| Idle[nothing this pass, no prompt]
   Loop -->|a new observation| Infer[ContextInferenceService.infer]
   Loop -->|the recent facts, capped| Service
   Infer -->|ContextPosterior, or none when it fails| Service
@@ -60,8 +60,9 @@ flowchart LR
   ConceptWrite --> Explanation[Explanation]
   Service --> Event[Event: concept.abduced]
   Evidence[Later evidence: same symbolic_repr] --> Belief
-  Retraction[Retraction of a source fact] --> Belief
+  Retraction[Retraction of the belief] --> Belief
   Retraction --> Explanation
+  ObservationRetraction[Retraction of the observation] --> Explanation
 ```
 
 ### Sequence
@@ -132,6 +133,22 @@ stateDiagram-v2
   refuted --> [*] : the slug is free again for a later pass
 ```
 
+### Explanation
+
+The explanation is written once with the judged chain and never rewritten; the
+only thing that moves is its `validated` flag, which `invalidate_from_fact`
+drops when either source fact is retracted. It never returns to validated: the
+cascade has no inverse, and the surviving justification is the explanation's own
+proof chain and `source_facts` (spec invariant 5).
+
+```mermaid
+stateDiagram-v2
+  %% Explanation
+  [*] --> validated : the engine accepts, the judged chain is stored
+  validated --> invalidated : a source fact is retracted
+  invalidated --> [*] : the flag never returns to validated
+```
+
 ## Model changes
 
 | # | Element | Change | Why | Approval |
@@ -141,7 +158,7 @@ stateDiagram-v2
 | 3 | `Prompt` | + | #218 fixes what the model sees: the observation in both forms, up to 20 background facts, one posterior line exactly when a posterior exists | https://github.com/salvatorebottiglieri/botti-agent/issues/218 |
 | 4 | `Parser` | + | #218 makes a malformed answer no candidates — strict JSON, a fenced body unwrapped, at most `MAX_HYPOTHESES` and `MAX_CLAUSES` — so the model can never break a pass | https://github.com/salvatorebottiglieri/botti-agent/issues/218 |
 | 5 | `Service` | + | #219 adds the one orchestration: prompt, parse, judge, then the write — and the idempotence guard that skips a slug already active | https://github.com/salvatorebottiglieri/botti-agent/issues/219 |
-| 6 | `Event` | + | #219 adds `concept.abduced` (salience 0.6) with the concept, the belief, the hypothesis and the observation, so a subscriber can tell an abduced guess from a derived concept | https://github.com/salvatorebottiglieri/botti-agent/issues/219 |
+| 6 | `Event` | + | #219 adds `concept.abduced` (salience 0.6) with the concept, the belief, the hypothesis and the observation, so a subscriber can tell an abduced belief from a derived concept | https://github.com/salvatorebottiglieri/botti-agent/issues/219 |
 | 7 | `Abduced belief` | + | #219 stores the candidate as a `FactType.CONCEPT` fact whose confidence the evidence engine owns; #220 moves it — a confirming fact raises it, a retraction soft-deletes it | https://github.com/salvatorebottiglieri/botti-agent/issues/219 |
 | 8 | `Explanation` | + | #219 writes the judged proof chain as a `Concept` with the observation and the belief as source facts; #220 invalidates it through `invalidate_from_fact` when either is retracted, so the justification outlives the belief's mutable payload | https://github.com/salvatorebottiglieri/botti-agent/issues/220 |
 | 9 | `Loop` | + | #221 starts the pass beside the pattern scan at `ABDUCTION_INTERVAL_SECONDS` (900): one prompt a pass, none when the newest observation is the one already handled, and every failure costs a pass | https://github.com/salvatorebottiglieri/botti-agent/issues/221 |

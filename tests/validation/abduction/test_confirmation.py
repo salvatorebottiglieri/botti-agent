@@ -250,6 +250,29 @@ class TestRefutation:
         assert explanation.validated is False
         assert unrelated.validated is True
 
+    async def test_retracting_the_observation_invalidates_the_explanation_only(self):
+        """Witness: the surrender is one-sided — the belief outlives its observation.
+
+        The belief is about the user, not about the observation: ``user.sick``
+        still stands after the location that prompted it is retracted. Only the
+        explanation — the chain that named the observation — is invalidated.
+        """
+        harness = Harness(response(SICK))
+        observation = await harness.fact_store.add_fact(HOME)
+        (belief,) = await harness.service.abduce(observation)
+        (explanation,) = harness.concepts.concepts
+        assert explanation.source_facts == [observation.id, belief.id]
+        assert explanation.validated is True
+
+        assert await harness.provider.retract_fact(observation.id) is True
+
+        assert observation.is_active() is False
+        assert belief.is_active() is True
+        (row,) = harness.active("user.sick")
+        assert row.id == belief.id
+        assert harness.concepts.invalidated == [observation.id]
+        assert explanation.validated is False
+
 
 class TestARefutedBeliefIsNoLongerABelief:
     """The idempotence guard reads active facts only, so retraction frees the slug."""
