@@ -8,7 +8,7 @@ the real ``LogicEngine`` — the gate has no semantics of its own.
 from __future__ import annotations
 
 from cortex.memory.models import Fact, FactType
-from cortex.validation.abduction import AbductionGate
+from cortex.validation import AbductionGate
 from cortex.validation.logic_engine import LogicEngine, fact_atom, sanitize_value
 from cortex.validation.models import Hypothesis
 from cortex.validation.service import ConceptValidationService

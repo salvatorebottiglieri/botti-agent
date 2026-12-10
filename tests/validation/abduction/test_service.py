@@ -12,10 +12,9 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 
@@ -24,10 +23,10 @@ from cortex.events.bus import EventBus
 from cortex.events.emitter import EventEmitter
 from cortex.events.types import EventTypes
 from cortex.llm.models import ChatMessage, ChatResult, Role
-from cortex.memory.evidence_store import PRIOR, Evidence, EvidenceStore, Observation, update_rule
+from cortex.memory.evidence_store import PRIOR, update_rule
 from cortex.memory.fact_store import FactStore
 from cortex.memory.models import Concept, Fact, FactMutability, FactType
-from cortex.validation.abduction import (
+from cortex.validation import (
     ABDUCTION_PRIOR,
     ABDUCTION_SALIENCE,
     AbductionGate,
@@ -36,104 +35,8 @@ from cortex.validation.abduction import (
 from cortex.validation.logic_engine import LogicEngine, fact_atom
 from cortex.validation.service import ConceptValidationService
 
-
-class FakeFactRepository:
-    """In-memory ``FactRepository`` stand-in that generates ids like Postgres.
-
-    Mirrors ``tests/memory/test_fact_store_evidence.py``: the write returns a
-    copy with a fresh id, so a test can never mistake the object it passed for
-    the row that was stored.
-    """
-
-    def __init__(self) -> None:
-        self.facts: dict[UUID, Fact] = {}
-        self.stored_confidences: list[float] = []
-        self.update_keys: list[set[str]] = []
-        self.retracted: list[UUID] = []
-
-    async def get_by_symbolic_repr(self, symbolic_repr: str) -> Fact | None:
-        for fact in self.facts.values():
-            if fact.symbolic_repr == symbolic_repr and fact.retracted_at is None:
-                return fact
-        return None
-
-    async def store(self, fact: Fact) -> Fact:
-        self.stored_confidences.append(fact.confidence)
-        stored = replace(fact)
-        stored.id = uuid4()  # the repository's INSERT does not send the model id
-        self.facts[stored.id] = stored
-        return stored
-
-    async def update(self, fact_id: UUID, updates: dict[str, Any]) -> Fact | None:
-        self.update_keys.append(set(updates))
-        fact = self.facts.get(fact_id)
-        if fact is None:
-            return None
-        for key, value in updates.items():
-            setattr(fact, key, value)
-        return fact
-
-    async def get(self, fact_id: UUID) -> Fact | None:
-        return self.facts.get(fact_id)
-
-    async def retract(self, fact_id: UUID, reason: str | None = None) -> None:
-        self.retracted.append(fact_id)
-        fact = self.facts.get(fact_id)
-        if fact is not None:
-            fact.retracted_at = datetime.now(UTC)
-
-
-class FakeAsyncEvidenceStore:
-    """Async adapter over the real in-memory ``EvidenceStore``.
-
-    The real Postgres store reads the fact's current value from ``facts`` on
-    every recompute and writes the posterior back to ``facts.confidence``; this
-    adapter mirrors both effects, so the confidence under test is the evidence
-    engine's own number and the rule is the one every fact goes through.
-    """
-
-    def __init__(self, repository: FakeFactRepository) -> None:
-        self._repository = repository
-        self._store = EvidenceStore()
-
-    async def record(
-        self, fact: Fact, observation: Observation | None = None
-    ) -> Evidence | None:
-        row = self._store.record(fact, observation)
-        if row is not None or FactMutability(fact.mutability) == FactMutability.STATIC:
-            await self._sync_confidence(fact.id)
-        return row
-
-    async def get_confidence(self, fact_id: UUID) -> float:
-        return self._store.get_confidence(fact_id)
-
-    async def recompute(self, fact_id: UUID | None = None, *, now: datetime) -> None:
-        if fact_id is None:
-            await self.sweep(now)
-            return
-        await self._sync_value(fact_id)
-        self._store.recompute(fact_id, now=now)
-        await self._sync_confidence(fact_id)
-
-    async def sweep(self, now: datetime) -> None:
-        for fact_id in list(self._repository.facts):
-            await self._sync_value(fact_id)
-        self._store.sweep(now)
-        for fact_id in list(self._repository.facts):
-            await self._sync_confidence(fact_id)
-
-    async def evidence_for(self, fact_id: UUID) -> list[Evidence]:
-        return self._store.evidence_for(fact_id)
-
-    async def _sync_value(self, fact_id: UUID) -> None:
-        fact = await self._repository.get(fact_id)
-        if fact is not None and fact_id in self._store._facts:
-            self._store.record(fact)  # value-change sync: no evidence, no recompute
-
-    async def _sync_confidence(self, fact_id: UUID) -> None:
-        fact = await self._repository.get(fact_id)
-        if fact is not None:
-            fact.confidence = self._store.get_confidence(fact_id)
+if TYPE_CHECKING:
+    from tests.conftest import FakeAsyncEvidenceStore, FakeFactRepository
 
 
 class FakeConceptRepository:
@@ -215,11 +118,13 @@ class Harness:
     def __init__(
         self,
         *contents: str | None,
+        repository: FakeFactRepository,
+        evidence: FakeAsyncEvidenceStore,
         raises: Exception | None = None,
         announce: bool = True,
     ) -> None:
-        self.repository = FakeFactRepository()
-        self.evidence = FakeAsyncEvidenceStore(self.repository)
+        self.repository = repository
+        self.evidence = evidence
         self.fact_store = FactStore(self.repository, evidence_store=self.evidence)
         self.concepts = FakeConceptRepository()
         self.llm = ScriptedLLM(*contents, raises=raises)
@@ -240,9 +145,13 @@ class Harness:
 class TestAcceptedCandidate:
     """One accepted hypothesis is a belief, an explanation and one announcement."""
 
-    async def test_one_valid_and_one_invalid_hypothesis_store_exactly_the_valid_one(self):
+    async def test_one_valid_and_one_invalid_hypothesis_store_exactly_the_valid_one(
+        self, fact_repository, evidence_store
+    ):
         """Witness: the count is 1 everywhere, so a gate verdict, not the parser, decides."""
-        harness = Harness(response(SICK, TIRED))
+        harness = Harness(
+            response(SICK, TIRED), repository=fact_repository, evidence=evidence_store
+        )
 
         beliefs = await harness.service.abduce(HOME)
 
@@ -278,9 +187,13 @@ class TestAcceptedCandidate:
         assert isinstance(event.payload["timestamp"], float)
         assert event.metadata.salience == ABDUCTION_SALIENCE
 
-    async def test_the_invalid_hypothesis_leaves_nothing_anywhere(self):
+    async def test_the_invalid_hypothesis_leaves_nothing_anywhere(
+        self, fact_repository, evidence_store
+    ):
         """Witness: asserted over the whole store, not only the returned list."""
-        harness = Harness(response(SICK, TIRED))
+        harness = Harness(
+            response(SICK, TIRED), repository=fact_repository, evidence=evidence_store
+        )
 
         await harness.service.abduce(HOME)
 
@@ -289,10 +202,12 @@ class TestAcceptedCandidate:
         assert [event.payload["hypothesis"] for event in harness.events] == ["user.sick"]
         assert all(event.type == EventTypes.CONCEPT_ABDUCED for event in harness.events)
 
-    async def test_the_stored_confidence_is_the_evidence_engines_and_never_the_models(self):
+    async def test_the_stored_confidence_is_the_evidence_engines_and_never_the_models(
+        self, fact_repository, evidence_store
+    ):
         """Witness: 0.99 in the body is ignored; the strength handed over is ABDUCTION_PRIOR."""
         body = response({**SICK, "confidence": 0.99})
-        harness = Harness(body)
+        harness = Harness(body, repository=fact_repository, evidence=evidence_store)
 
         (belief,) = await harness.service.abduce(HOME)
 
@@ -304,9 +219,11 @@ class TestAcceptedCandidate:
         assert row.source_type == "llm"
         assert row.source_id == f"abduction:{HOME.id}"
 
-    async def test_the_payload_names_the_observation_it_explains(self):
+    async def test_the_payload_names_the_observation_it_explains(
+        self, fact_repository, evidence_store
+    ):
         """Witness: no belief without a justification — the id and the atom are the observation's."""
-        harness = Harness(response(SICK))
+        harness = Harness(response(SICK), repository=fact_repository, evidence=evidence_store)
 
         (belief,) = await harness.service.abduce(HOME)
 
@@ -323,9 +240,13 @@ class TestAcceptedCandidate:
 class TestIdempotence:
     """A second pass over the same observation writes no row and records no evidence."""
 
-    async def test_two_passes_leave_one_fact_one_confidence_and_one_event(self):
+    async def test_two_passes_leave_one_fact_one_confidence_and_one_event(
+        self, fact_repository, evidence_store
+    ):
         """Witness: the confidence is unchanged, so no evidence was recorded for our own hypothesis."""
-        harness = Harness(response(SICK), response(SICK))
+        harness = Harness(
+            response(SICK), response(SICK), repository=fact_repository, evidence=evidence_store
+        )
 
         first = await harness.service.abduce(HOME)
         (confidence_after_first,) = [fact.confidence for fact in harness.repository.facts.values()]
@@ -349,16 +270,26 @@ class TestTheModelNeverBreaksTheStage:
         "casualty",
         ["raises", "content-none", "not-json", "empty-list"],
     )
-    async def test_a_failure_is_an_empty_answer_and_no_write(self, casualty: str):
+    async def test_a_failure_is_an_empty_answer_and_no_write(
+        self, fact_repository, evidence_store, casualty: str
+    ):
         """Witness: every failure mode returns [] and the whole store stays empty."""
         if casualty == "raises":
-            harness = Harness(raises=RuntimeError("provider is down"))
+            harness = Harness(
+                repository=fact_repository,
+                evidence=evidence_store,
+                raises=RuntimeError("provider is down"),
+            )
         elif casualty == "content-none":
-            harness = Harness(None)
+            harness = Harness(None, repository=fact_repository, evidence=evidence_store)
         elif casualty == "not-json":
-            harness = Harness("not json")
+            harness = Harness("not json", repository=fact_repository, evidence=evidence_store)
         else:
-            harness = Harness('{"hypotheses": []}')
+            harness = Harness(
+                '{"hypotheses": []}',
+                repository=fact_repository,
+                evidence=evidence_store,
+            )
 
         beliefs = await harness.service.abduce(HOME)
 
@@ -367,9 +298,11 @@ class TestTheModelNeverBreaksTheStage:
         assert harness.concepts.concepts == []
         assert harness.events == []
 
-    async def test_an_observation_that_is_not_a_datalog_atom_is_no_question_at_all(self):
+    async def test_an_observation_that_is_not_a_datalog_atom_is_no_question_at_all(
+        self, fact_repository, evidence_store
+    ):
         """Witness: chat is never called, so an unanswerable observation costs no tokens."""
-        harness = Harness(response(SICK))
+        harness = Harness(response(SICK), repository=fact_repository, evidence=evidence_store)
         not_an_atom = Fact()
 
         beliefs = await harness.service.abduce(not_an_atom)
@@ -383,9 +316,13 @@ class TestTheModelNeverBreaksTheStage:
 class TestAnnouncement:
     """Without an emitter the write still happens; nothing is announced."""
 
-    async def test_no_emitter_still_stores_and_announces_nothing(self):
+    async def test_no_emitter_still_stores_and_announces_nothing(
+        self, fact_repository, evidence_store
+    ):
         """Witness: the belief is stored and the bus saw nothing, so the emit is optional."""
-        harness = Harness(response(SICK), announce=False)
+        harness = Harness(
+            response(SICK), repository=fact_repository, evidence=evidence_store, announce=False
+        )
 
         beliefs = await harness.service.abduce(HOME)
 

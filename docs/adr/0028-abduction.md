@@ -192,3 +192,15 @@ owner in chat — 'voglio che tu faccia da orchestratore automatico dove possibi
 workflow ovviamente'"* — the same authorisation ADR-0026 records for the
 complementary stage. The spec's § Premises P1–P5 record that no premise was
 falsified; § Architecture notes records each consequence above before the code.
+
+## Amendments
+
+Append-only: the records above stand as accepted. This section names the
+statements this work extends, instead of editing them in place.
+
+- **Decision 6** — "the module is `cortex.validation.abduction`" is now **three**
+  sibling modules: `cortex.validation.abduction_prompt` (the prompt and the
+  parser), `cortex.validation.abduction_gate` and
+  `cortex.validation.abduction_service` — split by #224. The decision stands:
+  they live inside `cortex.validation`, are reached only through its door, and
+  join the same protected contract, with the same importers.
