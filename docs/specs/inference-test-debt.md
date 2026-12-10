@@ -11,15 +11,15 @@ tracker: #213
 
 ## Problem Statement
 
-Three test files under `tests/memory/inference/` each rebuild the same fake repository and CPT store (~33 duplicated lines), so a change to the store contract has to be made three times. And `FactStore.store_inferred` (and its sibling `add_fact`) raise a bare `Exception("Fact update not return the new fact")`, which no caller can distinguish from a bug.
+Two of the three test modules under `tests/memory/inference/` each rebuilt the same fake repository and CPT store — 44 non-blank lines across the two class bodies (25 in `test_service.py`, 19 in `test_labelled_periods.py`) — so a change to the store contract has to be made twice; the third, `test_store.py`, builds the real `PostgresCPTStore` over a `MagicMock` session instead of a fake. The two copies had already drifted: one carried `load_calls`/`observed`, the other carried neither. And `FactStore.store_inferred` (and its sibling `add_fact`) raise a bare `Exception("Fact update not return the new fact")`, which no caller can distinguish from a bug.
 
 ## Solution
 
-One shared fake per concern, visible to the three test modules through a `conftest.py` fixture (the package has an `__init__.py`, so a fixture is the smallest thing that works). The two bare `raise Exception` sites become `RuntimeError`, fixed in one pass so both paths stay symmetric.
+One shared fake per concern in `tests/memory/inference/conftest.py`, imported by the two modules that build it (`from .conftest import FakeCPTStore, FakeFactRepository`; `tests/memory/inference/__init__.py` makes it the same module pytest loads as `inference.conftest`). A plain `pytest.fixture` is not the mechanism: the fakes are constructed inside the modules' `_service`/`_wired`/`_infer` helpers with arguments a fixture cannot supply, so fixtures would have rewritten every one of the 18 call sites those helpers serve. `test_store.py`'s `mock_session`/`store` fixtures are not duplicated anywhere and stay local. The two bare `raise Exception` sites become `RuntimeError`, fixed in one pass so both paths stay symmetric.
 
 ## User Stories
 
-1. As the maintainer, the store contract lives in one fake, not three.
+1. As the maintainer, the store contract lives in one fake, not two.
 2. As a caller, a failed fact update raises a type I can catch and distinguish.
 
 ## Premises
@@ -28,7 +28,7 @@ Measured on 2026-12-10 against `origin/develop@8170e28` by the coordinator.
 
 | # | Premise | Command | Output | Verdict |
 |---|---|---|---|---|
-| P1 | The three inference test files each build their own fakes | `grep -ln "class Fake" tests/memory/inference/*.py` | `test_labelled_periods.py` and `test_service.py` define fakes; `test_store.py` builds its store inline | Confirmed |
+| P1 | Two of the three inference test modules each define their own fake repository and CPT store; the third builds the real store over a mocked session | `grep -ln "class Fake" tests/memory/inference/*.py` | `test_labelled_periods.py` and `test_service.py` define fakes; `test_store.py` builds its store inline | Confirmed |
 | P2 | The package can host a shared `conftest.py` | `ls tests/memory/inference/__init__.py` | present | Confirmed |
 | P3 | The bare `Exception` sites are exactly two, in the same file, same message | `grep -n "raise Exception" src/cortex/memory/fact_store.py` | `:118` and `:200`, both `Exception("Fact update not return the new fact")` | Confirmed |
 | P4 | No production caller catches `Exception` narrowly around these calls (so the type change is safe) | `grep -rn "Fact update not return" src tests` | only the two raise sites; no `except Exception` handler keys on the message | Confirmed |
@@ -41,7 +41,7 @@ Measured on 2026-12-10 against `origin/develop@8170e28` by the coordinator.
 | 2 · Product review | skip | no UI |
 | 3 · System architecture | skip | no new component, boundary or contract; test scaffolding and an exception type |
 | 4 · Tickets | skip | two small edits under one issue; a split is ceremony |
-| 5 · Program design | skip | no new signature: a fixture and a raise-site change |
+| 5 · Program design | skip | no new signature: a shared fake and a raise-site change |
 | 6 · Implement-loop | run | — |
 
 Approved: 2026-12-09, owner in chat — "voglio che tu faccia da orchestratore automatico dove possibile ... le issue attualmente aperte fino a esaurirle" and "ogni agente deve usare il workflow ovviamente".
