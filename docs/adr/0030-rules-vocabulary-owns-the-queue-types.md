@@ -100,19 +100,12 @@ the cycle to a bigger one.
   `interfaces` for a dataclass it fills. `models` is the package's bottom and
   already the home of `RuleUse`, which is the same kind of thing (a row of the
   persistence seam).
-- **Teach the map to drop type-only edges, as `import-linter` does.** It
-  makes this red turn green with no code change, and it hides the next one:
-  the map's job is to show the static graph, and a vocabulary module reaching
-  into an implementation is exactly what it should show. It also punishes the
-  reader twice — the module stays impossible to read bottom-up.
-- **An `ignore_imports` entry for `interfaces → queue`.** The rest of the
-  graph is checked with no exception list, by test
-  (`tests/unit/test_module_boundaries.py::test_whole_map_contracts_carry_no_exception_list`).
-  One exception turns that invariant into a list of exceptions.
-- **A `Protocol` for the run in `models`, so `queue` stops importing
-  `attribution`.** It removes an edge nothing complains about, adds a public
-  name to the vocabulary, and leaves `FeedbackDrain`'s constructor typed by a
-  shape only `AttributionRun` implements. Not in this ticket.
+- **Silence the guard instead of moving the type: teach `system_map.py` to
+  drop type-only edges, or add an `ignore_imports`-style exception for
+  `interfaces → queue`.** Both fail for one reason: I4 forbids an exception
+  list, and hiding the edge hides the next one.
+- **A `Protocol` for the run in `models`.** The nearest legitimate reading of
+  the spec's "interfaces no longer names queue or attribution", but out of scope.
 
 ## Consequences
 
