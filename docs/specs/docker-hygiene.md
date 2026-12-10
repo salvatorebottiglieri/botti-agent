@@ -29,7 +29,7 @@ Measured on 2026-12-09 against `origin/develop@46df3ed` by the coordinator.
 | # | Premise | Command | Output | Verdict |
 |---|---|---|---|---|
 | P1 | There is no `.dockerignore` | `ls -a` | no `.dockerignore` entry | Confirmed |
-| P2 | The `Dockerfile` copies exactly three paths | `grep -n COPY Dockerfile` | `:20` `pyproject.toml uv.lock`, `:29` `src/`, `:30` `migrations/` | Confirmed |
+| P2 | The `Dockerfile` copies exactly four sources | `grep -n COPY Dockerfile` | `:20` `pyproject.toml uv.lock`, `:29` `src/`, `:30` `migrations/` | Confirmed |
 | P3 | The context is large today | `du -sh .git .venv` | 12M `.git`, 130M `.venv` | Confirmed |
 | P4 | CI builds the image on every PR | `grep -n "docker build" .github/workflows/ci.yml` | the `build` job runs `docker build -t cortex:ci .` | Confirmed |
 

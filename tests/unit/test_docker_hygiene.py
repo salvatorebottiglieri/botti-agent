@@ -14,7 +14,7 @@ daemon, but not every CI runner has the CLI).
 
 The build context is the same boundary's other direction (#214): `.dockerignore`
 decides what leaves this machine for the daemon, and a context that still
-carries `.git` or `.venv` ships history and 126 MB of wheels to every build. The
+carries `.git` or `.venv` ships history and the venv's wheels to every build. The
 checks below read the ignore file the way Docker's own matcher does, so the file
 and the assertions cannot drift apart.
 """
@@ -247,19 +247,17 @@ def _ignore_patterns() -> list[str]:
     ]
 
 
+#: Docker's glob tokens; `**/` spans zero or more directories, `*` and `?` do not.
+_TOKENS = re.compile(r"\*\*/|\*\*|\*|\?|.", re.DOTALL)
+_TRANSLATION = {"**/": r"(?:.*/)?", "**": r".*", "*": r"[^/]*", "?": r"[^/]"}
+
+
 def _pattern_matches(pattern: str, path: str) -> bool:
-    """Docker's match on a `/`-separated path: `**` spans `/`, `*` and `?` do not."""
+    """Docker's match on a `/`-separated path: `**/__pycache__` also matches the root."""
     pattern = pattern.removeprefix("!").strip("/")
-    expression, index = "", 0
-    while index < len(pattern):
-        if pattern.startswith("**", index):
-            expression, index = expression + ".*", index + 2
-        elif pattern[index] == "*":
-            expression, index = expression + "[^/]*", index + 1
-        elif pattern[index] == "?":
-            expression, index = expression + "[^/]", index + 1
-        else:
-            expression, index = expression + re.escape(pattern[index]), index + 1
+    expression = "".join(
+        _TRANSLATION.get(token, re.escape(token)) for token in _TOKENS.findall(pattern)
+    )
     return re.fullmatch(expression, path.strip("/")) is not None
 
 
