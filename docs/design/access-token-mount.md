@@ -25,7 +25,7 @@ service_completed_successfully`). The service definition is in `docker-compose.y
 read-write, the script itself is mounted read-only, `user: "0:0"` (a docker-created path is
 root-owned) and `restart: "no"`.
 
-The script is ~50 lines of POSIX shell. Its contract is postconditions, not a signature:
+The script is POSIX shell. Its contract is postconditions, not a signature:
 
 | Input | Default | Meaning |
 |---|---|---|
@@ -122,7 +122,7 @@ def test_the_sidecar_reads_the_init_token(tmp_path: Path) -> None: ...
 # added by the first review round: the repair path and the interrupted run
 def test_an_existing_token_is_repaired_not_rotated(tmp_path: Path) -> None: ...
 def test_an_empty_token_file_is_replaced(tmp_path: Path) -> None: ...
-def test_an_interrupted_run_leaves_no_temporary_file(tmp_path: Path) -> None: ...
+def test_an_interrupted_run_never_leaves_a_half_written_token(tmp_path: Path) -> None: ...
 
 # tests/unit/test_docker_hygiene.py
 def test_the_access_paths_are_prepared_before_the_app_starts() -> None: ...
@@ -165,37 +165,32 @@ one-shot (`restart: "no"`, no `profiles`) and must run the shipped script.
 
 ## Decision — a one-shot init, not a compose profile
 
-- **Choice**: the host-access paths are prepared by a one-shot service the app waits for, which
-  hands both paths to the host user and creates the token (mode 0600) when it is missing, repairing
-  the empty directory an earlier `up` left. The app's mounts stay as they are, read-only. The default
-  command stays `docker compose up`; the README's "start the sidecar before the first `up`" step is
-  deleted, and the operator's recovery from a checkout broken by an earlier version is the same
-  command.
-- **Alternatives rejected**:
-  - **A compose profile for the host-access mounts.** A service cannot conditionally mount, so the
-    profile needs a second, near-duplicate `cortex` definition (or a heavy `extends`/anchor
-    arrangement) and a new operator command, `docker compose --profile access up`. Worse, it removes
-    the failure only for the operator who never turns host access on: the operator who does turn it
-    on still mounts the missing file and still gets the directory, and the README step stays
-    necessary for exactly the person the sidecar exists for. It trades a real fix for a smaller
-    blast radius and a new command in the operational contract.
-  - **`create_host_path: false` on the two mounts, alone.** It turns the silent directory into a
-    failed `up` — but for everyone: on a fresh machine the default `up` would refuse to start until
-    the sidecar had run once, which is the documented workaround promoted to a hard requirement.
-    It also re-specifies both mounts in long syntax, so the shape lives in two places. Not used even
-    in combination: the one-shot is what makes the source exist, and the compose invariants in
-    `tests/unit/test_docker_hygiene.py` are what catch a regression to the directory shape.
-  - **Both.** The profile adds the new command and the duplicated service without removing anything
-    the one-shot does not already remove.
+- **Choice**: the host-access paths are prepared by a one-shot service the app waits for. It hands
+  both paths to the host user and writes the token (mode 0600) through a scratch file renamed into
+  place when no token is there — or the one there is empty — repairing the empty directory an
+  earlier `up` left and never rotating a live secret. The app's mounts stay as they are, read-only.
+  The default command stays `docker compose up`; the README's "start the sidecar before the first
+  `up`" ordering step is deleted, and the operator's recovery from a checkout broken by an earlier
+  version is the same command.
+- **Alternatives rejected** (the full argument is ADR-0029 § Alternatives rejected):
+  - **A compose profile for the host-access mounts** — a service cannot conditionally mount, so it
+    needs a near-duplicate `cortex` service and `--profile access up`, and it removes the failure
+    only for the operator who never enables host access.
+  - **`create_host_path: false` on the two mounts, alone** — a failed `up` on every fresh machine,
+    since the default `up` would then require the sidecar to have run first.
+  - **Both** — the profile adds a command and a duplicated service without removing anything the
+    one-shot does not already remove.
 - **Consequences**: a fresh `up` writes a 0600 token into `~/.config/cortex` even when
   `ACCESS_ENABLED=false` — unavoidable, because the app's mount source must exist and the token is
-  the only thing that may occupy the path. The token file is now created by whichever starts first
-  (`docker compose up` or `cortex-host-access`) and read by the other, so the format contract is
-  shared by two generators and pinned by a round-trip test rather than by convention. The
-  `~/.config/cortex` directory reaches one trusted, one-shot container and still never reaches the
-  app. And the deployment gains a third init service to keep honest: the new hygiene test fails if
-  the ordering edge disappears, if the one-shot gains a restart policy, or if another service mounts
-  the config directory.
+  the only thing that may occupy the path. The mode and owner are repaired on every run, an empty
+  file is replaced, and one residual is documented rather than coded (the spec's Architecture
+  notes): a sidecar starting in the same instant can lose its token to the repair, at the price of
+  one sidecar restart. The token file is created by whichever starts first (`docker compose up` or
+  `cortex-host-access`) and read by the other, so the format contract is shared by two generators
+  and pinned by a round-trip test rather than by convention. The `~/.config/cortex` directory
+  reaches one trusted, one-shot container and still never reaches the app. And the deployment gains
+  a third init service to keep honest: the hygiene test fails if the ordering edge disappears, if
+  the one-shot gains a restart policy, or if another service mounts the config directory.
 - **Owner sign-off**: the spec's own approval, 2026-12-09, owner in chat — "voglio che tu faccia da
   orchestratore automatico dove possibile ... le issue attualmente aperte fino ad esaurirle", with
   the spec's `## Solution` delegating exactly this choice: "a compose profile …, an init step …, or
@@ -245,7 +240,7 @@ body, not pinned by a captured sample.
     {
       "module": "tests/unit/test_access_paths_init.py",
       "language": "python",
-      "code": "def test_the_init_leaves_a_token_file_mode_0600(tmp_path: Path) -> None: ...\n\ndef test_an_empty_directory_is_replaced_by_the_file(tmp_path: Path) -> None: ...\n\ndef test_a_directory_with_content_is_left_alone(tmp_path: Path) -> None: ...\n\ndef test_a_second_run_keeps_the_token(tmp_path: Path) -> None: ...\n\ndef test_the_sidecar_reads_the_init_token(tmp_path: Path) -> None: ...\n\ndef test_an_existing_token_is_repaired_not_rotated(tmp_path: Path) -> None: ...\n\ndef test_an_empty_token_file_is_replaced(tmp_path: Path) -> None: ...\n\ndef test_an_interrupted_run_leaves_no_temporary_file(tmp_path: Path) -> None: ..."
+      "code": "def test_the_init_leaves_a_token_file_mode_0600(tmp_path: Path) -> None: ...\n\ndef test_an_empty_directory_is_replaced_by_the_file(tmp_path: Path) -> None: ...\n\ndef test_a_directory_with_content_is_left_alone(tmp_path: Path) -> None: ...\n\ndef test_a_second_run_keeps_the_token(tmp_path: Path) -> None: ...\n\ndef test_the_sidecar_reads_the_init_token(tmp_path: Path) -> None: ...\n\ndef test_an_existing_token_is_repaired_not_rotated(tmp_path: Path) -> None: ...\n\ndef test_an_empty_token_file_is_replaced(tmp_path: Path) -> None: ...\n\ndef test_an_interrupted_run_never_leaves_a_half_written_token(tmp_path: Path) -> None: ..."
     },
     {
       "module": "tests/unit/test_docker_hygiene.py",
@@ -289,18 +284,18 @@ body, not pinned by a captured sample.
   "contracts": [
     {
       "site": "paths.test_the_init_leaves_a_token_file_mode_0600",
-      "call": "subprocess.run([\"sh\", SCRIPT, config, runtime], env=env)",
+      "call": "subprocess.run([\"sh\", SCRIPT, config, runtime])",
       "exits": [
         {"kind": "returns", "type": "CompletedProcess(returncode=0)", "handled_at": "tests/unit/test_access_paths_init.py: assert returncode == 0, then stat() the token"},
         {"kind": "absent", "type": "the token file does not exist", "handled_at": "tests/unit/test_access_paths_init.py: is_file() and read_text() fail the test"},
         {"kind": "raises", "type": "subprocess.SubprocessError / OSError", "handled_at": "tests/unit/test_access_paths_init.py: pytest reports it as an error; the case it would hide — a script that cannot start — is also the red this test is written from"},
         {"kind": "effect", "type": "writes one file and chowns three paths under tmp_path", "handled_at": null}
       ],
-      "residual": "the script's exit status and the filesystem are the whole contract: the test never asserts on stderr text, so a clearer message cannot break it"
+      "residual": "the script's exit status and the filesystem are the contract; the one stderr assertion is that the refusal names the token path, so a clearer message keeps it green"
     },
     {
       "site": "paths.test_an_empty_directory_is_replaced_by_the_file",
-      "call": "subprocess.run([\"sh\", SCRIPT, config, runtime], env=env)",
+      "call": "subprocess.run([\"sh\", SCRIPT, config, runtime])",
       "exits": [
         {"kind": "returns", "type": "CompletedProcess(returncode=0)", "handled_at": "tests/unit/test_access_paths_init.py: assert returncode == 0 and not config.joinpath(\"access-token\").is_dir()"},
         {"kind": "absent", "type": "the rmdir did not happen", "handled_at": "tests/unit/test_access_paths_init.py: the directory assertion fails"},
@@ -311,7 +306,7 @@ body, not pinned by a captured sample.
     },
     {
       "site": "paths.test_a_directory_with_content_is_left_alone",
-      "call": "subprocess.run([\"sh\", SCRIPT, config, runtime], env=env)",
+      "call": "subprocess.run([\"sh\", SCRIPT, config, runtime])",
       "exits": [
         {"kind": "returns", "type": "CompletedProcess(returncode=1)", "handled_at": "tests/unit/test_access_paths_init.py: assert returncode != 0 — the run must fail, not proceed over data"},
         {"kind": "absent", "type": "the script exits 0 anyway", "handled_at": "tests/unit/test_access_paths_init.py: the non-zero assertion fails"},
@@ -322,7 +317,7 @@ body, not pinned by a captured sample.
     },
     {
       "site": "paths.test_a_second_run_keeps_the_token",
-      "call": "subprocess.run([\"sh\", SCRIPT, config, runtime], env=env)",
+      "call": "subprocess.run([\"sh\", SCRIPT, config, runtime])",
       "exits": [
         {"kind": "returns", "type": "CompletedProcess(returncode=0) twice", "handled_at": "tests/unit/test_access_paths_init.py: the two runs both succeed and the bytes are equal"},
         {"kind": "absent", "type": "the second run rotates the token", "handled_at": "tests/unit/test_access_paths_init.py: the byte comparison fails"},

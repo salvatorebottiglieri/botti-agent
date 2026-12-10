@@ -35,13 +35,17 @@ service and a different `up` command for the operator.
 
 A one-shot service, `access-paths`, runs `docker/access-paths.sh` as root before
 the app starts, and the app declares it with `depends_on: condition:
-service_completed_successfully`. The script exists and is handed over both host
-directories (`mkdir -p` + `chown` to the app user), removes an **empty**
-directory sitting at the token path (the artifact of an earlier `up`, and the
-one shape `rmdir` can remove safely), and creates the token — 32 random bytes,
-hex, mode 0600, owner the app user — only when no file is there. A directory that
-holds anything stops the run with a message naming the path; an existing token is
-never rewritten, so a running sidecar and the container keep agreeing.
+service_completed_successfully`. The script hands both host directories over
+(`mkdir -p` + `chown` to the app user) and removes an **empty** directory sitting
+at the token path — the artifact of an earlier `up`, and the one shape `rmdir`
+can remove safely. When no token is there, or the one there is empty, it writes
+one — 32 random bytes, hex, mode 0600, owner the app user — to a scratch file and
+renames it into place with no-clobber, so a killed run never leaves a half-written
+token as the state and a token created in the window is not overwritten. On every
+run it also repairs the mode and the owner of the token that ends up there: the
+secret is never rotated, so a running sidecar and the container keep agreeing. A
+directory that holds anything stops the run with a message naming the path, in
+its container and host form.
 
 The app's mounts do not change: both stay read-only; the token stays mode 0600;
 the policy file still never reaches the app. The default command stays
