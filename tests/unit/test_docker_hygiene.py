@@ -11,6 +11,12 @@ A compose file is only as true as the next edit; these assertions are what keeps
 the next edit honest. `docker compose config` is the other half of the check, run
 in CI's deployment step, not here (it needs a Docker daemon's parser, not a
 daemon, but not every CI runner has the CLI).
+
+The build context is the same boundary's other direction (#214): `.dockerignore`
+decides what leaves this machine for the daemon, and a context that still
+carries `.git` or `.venv` ships history and 126 MB of wheels to every build. The
+checks below read the ignore file the way Docker's own matcher does, so the file
+and the assertions cannot drift apart.
 """
 
 from __future__ import annotations
@@ -24,6 +30,7 @@ import yaml
 ROOT = Path(__file__).parents[2]
 COMPOSE = ROOT / "docker-compose.yml"
 DOCKERFILE = ROOT / "Dockerfile"
+DOCKERIGNORE = ROOT / ".dockerignore"
 
 #: One uid/gid knob, used by `user:`, the build args and both one-shot chowns.
 APP_USER = "${UID_ARG:-1000}:${GID_ARG:-1000}"
@@ -39,6 +46,22 @@ AUDIT_DIR = "${HOME}/.local/state/cortex"
 HOST_HOME = "/host/home"
 
 ROOT_USERS = {"0", "0:0", "root", "root:root"}
+
+#: What must never reach the daemon: history, the local venv, tool caches, local state.
+BUILD_CONTEXT_JUNK = [
+    ".git",
+    ".git/config",
+    ".venv",
+    ".venv/bin/python",
+    "__pycache__/x.pyc",
+    ".pytest_cache/x",
+    ".ruff_cache/x",
+    ".mypy_cache/x",
+    "src/cortex/__pycache__/x.pyc",
+    "cortex.sqlite",
+    "cortex.db",
+    "data/local.sqlite",
+]
 
 
 def _compose() -> dict[str, Any]:
@@ -213,6 +236,91 @@ def test_the_root_owned_volumes_are_chowned_before_the_app_starts():
     assert (depends_on.get("safety-store") or {}).get("condition") == (
         "service_completed_successfully"
     ), depends_on
+
+
+def _ignore_patterns() -> list[str]:
+    """`.dockerignore`'s patterns, comments and blank lines dropped."""
+    return [
+        line.strip()
+        for line in DOCKERIGNORE.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+
+
+def _pattern_matches(pattern: str, path: str) -> bool:
+    """Docker's match on a `/`-separated path: `**` spans `/`, `*` and `?` do not."""
+    pattern = pattern.removeprefix("!").strip("/")
+    expression, index = "", 0
+    while index < len(pattern):
+        if pattern.startswith("**", index):
+            expression, index = expression + ".*", index + 2
+        elif pattern[index] == "*":
+            expression, index = expression + "[^/]*", index + 1
+        elif pattern[index] == "?":
+            expression, index = expression + "[^/]", index + 1
+        else:
+            expression, index = expression + re.escape(pattern[index]), index + 1
+    return re.fullmatch(expression, path.strip("/")) is not None
+
+
+def _ancestors(path: str) -> list[str]:
+    """The path and each of its parents, root first (`a/b/c` -> `a`, `a/b`, `a/b/c`)."""
+    parts = path.strip("/").split("/")
+    return ["/".join(parts[:depth]) for depth in range(1, len(parts) + 1)]
+
+
+def _excluded(path: str) -> bool:
+    """Docker's rule: the last pattern matching the path or one of its parents wins."""
+    excluded = False
+    for pattern in _ignore_patterns():
+        if any(_pattern_matches(pattern, parent) for parent in _ancestors(path)):
+            excluded = not pattern.startswith("!")
+    return excluded
+
+
+def _copy_sources() -> list[str]:
+    """The sources of the Dockerfile's COPY instructions, as context-relative paths."""
+    sources: list[str] = []
+    for line in _dockerfile_lines():
+        if not line.upper().startswith("COPY "):
+            continue
+        operands = [operand for operand in line.split()[1:] if not operand.startswith("--")]
+        sources.extend(operands[:-1])  # the last operand is the destination
+    return sources
+
+
+def test_the_ignore_file_exists_and_is_not_empty():
+    """No `.dockerignore` means the whole working tree is the build context."""
+    assert DOCKERIGNORE.is_file(), "there is no .dockerignore, so `docker build` sends .git/.venv"
+    assert _ignore_patterns(), ".dockerignore has no patterns: it excludes nothing"
+
+
+def test_the_build_context_carries_no_history_venv_cache_or_local_database():
+    """The context is the image's input, not a copy of the developer's working tree."""
+    leaked = [path for path in BUILD_CONTEXT_JUNK if not _excluded(path)]
+    assert not leaked, f"the build context would still carry {leaked}"
+
+
+def test_the_ignore_file_covers_every_source_the_dockerfile_copies():
+    """Deny-by-default is only safe if the allowlist covers what the build copies."""
+    sources = _copy_sources()
+    assert sources, "the Dockerfile has no COPY instruction to check against"
+
+    for source in sources:
+        path = source.rstrip("/")
+        assert not _excluded(path), f"the context drops {path!r}, which the Dockerfile copies"
+
+        directory = ROOT / path
+        if not directory.is_dir():
+            continue
+        dropped = [
+            candidate.relative_to(ROOT).as_posix()
+            for candidate in directory.rglob("*")
+            if candidate.is_file()
+            and "__pycache__" not in candidate.parts
+            and _excluded(candidate.relative_to(ROOT).as_posix())
+        ]
+        assert not dropped, f"the context drops files under {path!r}: {dropped[:5]}"
 
 
 def test_the_dockerfile_creates_the_user_from_the_args_and_ends_non_root():

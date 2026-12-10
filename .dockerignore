@@ -1,0 +1,14 @@
+# Deny by default: the Dockerfile's COPY list is the contract, so the context is
+# `pyproject.toml`, `uv.lock`, `src/` and `migrations/` and nothing else. `.git`,
+# `.venv` (126 MB), `__pycache__`, the tool caches and local databases are out by
+# construction rather than by a list that rots.
+#
+# Guarded by tests/unit/test_docker_hygiene.py (the build-context checks).
+*
+!pyproject.toml
+!uv.lock
+!src/
+!migrations/
+
+# A re-included tree still keeps its bytecode out: `*` only guards the root.
+**/__pycache__
