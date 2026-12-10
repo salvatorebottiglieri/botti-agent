@@ -168,6 +168,7 @@ proof chain's final atom, and the loop's new-observation gate.
       {"name": "main._abduction_loop", "note": "one pass per interval, only when a new observation exists",
        "children": [
          {"name": "memory.FactRepository.get_by_type", "note": "LOCATION, ACTIVITY, CALENDAR — the newest row of each"},
+         {"name": "memory.FactRepository.get_recent", "note": "the background the prompt carries, MAX_CONTEXT_FACTS newest"},
          {"name": "inference.ContextInferenceService.infer", "note": "the posterior line; a failure costs the line, not the pass"},
          {"name": "abduction.AbductionService.abduce", "note": "the one orchestration",
           "children": [
@@ -216,7 +217,7 @@ proof chain's final atom, and the loop's new-observation gate.
     {"module": "src/cortex/validation/service.py", "language": "python",
      "code": "class ConceptValidationService:\n    def validate(self, concept_derivation: ConceptDerivation) -> ValidationResult: ...\n\n    def load_facts(self, facts: list[Fact]) -> None: ..."},
     {"module": "src/cortex/memory/interfaces.py", "language": "python",
-     "code": "class FactRepository(ABC):\n    async def get_by_type(\n        self,\n        fact_type: FactType,\n        *,\n        limit: int = 50,\n        active_only: bool = True,\n    ) -> list[Fact]: ...\n\n    async def get_by_symbolic_repr(self, symbolic_repr: str) -> Fact | None: ...\n\n\nclass ConceptRepository(ABC):\n    async def store(self, concept: Concept) -> Concept: ..."},
+     "code": "class FactRepository(ABC):\n    async def get_by_type(\n        self,\n        fact_type: FactType,\n        *,\n        limit: int = 50,\n        active_only: bool = True,\n    ) -> list[Fact]: ...\n\n    async def get_recent(self, *, limit: int = 20) -> list[Fact]: ...\n\n    async def get_by_symbolic_repr(self, symbolic_repr: str) -> Fact | None: ...\n\n\nclass ConceptRepository(ABC):\n    async def store(self, concept: Concept) -> Concept: ..."},
     {"module": "src/cortex/memory/fact_store.py", "language": "python",
      "code": "class FactStore:\n    async def add_fact(\n        self,\n        fact: Fact,\n        *,\n        source_type: str = \"llm\",\n        source_id: str = \"\",\n    ) -> Fact: ..."},
     {"module": "src/cortex/memory/inference/service.py", "language": "python",
@@ -242,6 +243,7 @@ proof chain's final atom, and the loop's new-observation gate.
       {"id": "validation.ConceptValidationService.load_facts", "module": "src/cortex/validation/service.py", "kind": "keep"},
       {"id": "validation.ConceptValidationService.validate", "module": "src/cortex/validation/service.py", "kind": "keep"},
       {"id": "memory.FactRepository.get_by_type", "module": "src/cortex/memory/interfaces.py", "kind": "keep"},
+      {"id": "memory.FactRepository.get_recent", "module": "src/cortex/memory/interfaces.py", "kind": "keep"},
       {"id": "memory.FactRepository.get_by_symbolic_repr", "module": "src/cortex/memory/interfaces.py", "kind": "keep"},
       {"id": "memory.ConceptRepository.store", "module": "src/cortex/memory/interfaces.py", "kind": "keep"},
       {"id": "memory.FactStore.add_fact", "module": "src/cortex/memory/fact_store.py", "kind": "keep"},
@@ -252,6 +254,7 @@ proof chain's final atom, and the loop's new-observation gate.
       {"from": "main.initialize_app", "to": "main._abduction_loop"},
       {"from": "main._abduction_loop", "to": "memory.FactRepository.get_by_type"},
       {"from": "main._abduction_loop", "to": "inference.ContextInferenceService.infer"},
+      {"from": "main._abduction_loop", "to": "memory.FactRepository.get_recent"},
       {"from": "main._abduction_loop", "to": "abduction.AbductionService.abduce"},
       {"from": "abduction.AbductionService.abduce", "to": "abduction.abduction_prompt"},
       {"from": "abduction.AbductionService.abduce", "to": "abduction.parse_hypotheses"},
@@ -291,6 +294,14 @@ proof chain's final atom, and the loop's new-observation gate.
        {"kind": "absent", "type": "None when no inference service is wired", "handled_at": "src/cortex/main.py:_abduction_loop passes posterior=None and the prompt omits the line"},
        {"kind": "raises", "type": "Exception (repository or CPT store)", "handled_at": "src/cortex/main.py:_abduction_loop catches it, logs, sets posterior=None and still abduces"},
        {"kind": "effect", "type": "may persist one context Fact and emit context.inferred"}
+     ]},
+    {"site": "main._abduction_loop",
+     "callee": "memory.FactRepository.get_recent",
+     "exits": [
+       {"kind": "returns", "type": "list[Fact] — the newest active facts, any type", "handled_at": "src/cortex/main.py:_abduction_loop passes them to abduce as the prompt's background"},
+       {"kind": "absent", "type": "empty list on an empty fact base", "handled_at": "src/cortex/main.py:_abduction_loop: the prompt carries no background line and abduce still runs"},
+       {"kind": "raises", "type": "database exceptions", "handled_at": "src/cortex/main.py:_abduction_loop's except block logs and sleeps to the next interval"},
+       {"kind": "effect", "type": "one SELECT"}
      ]},
     {"site": "main._abduction_loop",
      "callee": "abduction.AbductionService.abduce",
