@@ -4,13 +4,15 @@ Static checks over `docker-compose.yml` and `Dockerfile`. The boundary has two
 halves and neither is a Python module: the container runs as the host user with
 no capabilities and a read-only root filesystem (so a manipulated container has
 little to escalate with), and the host access sidecar's socket and token are the
-only host paths it receives — read-only. The policy file is the sidecar's, and
-it is never mounted: the container cannot read what it cannot see.
+only host paths it receives — read-only. The policy file is the sidecar's: it
+never reaches the app. The one-shot that prepares the token's directory does see
+that directory (ADR-0029), which is why it is pinned here as the only service
+allowed to, and as one-shot.
 
 A compose file is only as true as the next edit; these assertions are what keeps
-the next edit honest. `docker compose config` is the other half of the check, run
-in CI's deployment step, not here (it needs a Docker daemon's parser, not a
-daemon, but not every CI runner has the CLI).
+the next edit honest. `docker compose config -q` is the other half of the check —
+it validates the file with compose's own parser, no daemon needed — and it runs by
+hand and in the task's gate list, not in this suite: CI has no compose step.
 
 The build context is the same boundary's other direction (#214): `.dockerignore`
 decides what leaves this machine for the daemon, and a context that still
@@ -32,7 +34,7 @@ COMPOSE = ROOT / "docker-compose.yml"
 DOCKERFILE = ROOT / "Dockerfile"
 DOCKERIGNORE = ROOT / ".dockerignore"
 
-#: One uid/gid knob, used by `user:`, the build args and both one-shot chowns.
+#: One uid/gid knob, used by `user:`, the build args and the one-shot chowns.
 APP_USER = "${UID_ARG:-1000}:${GID_ARG:-1000}"
 
 #: The sidecar's two mounts: the socket directory and the token file, both read-only.
@@ -167,8 +169,14 @@ def test_the_sidecar_socket_and_token_are_mounted_read_only():
         assert mount.endswith(":ro"), f"{mount} must be read-only"
 
 
-def test_the_policy_never_enters_the_container():
-    """No mount names the policy, and no mount exposes the config directory."""
+def test_the_policy_never_enters_the_app():
+    """No mount names the policy; only the token one-shot may mount the directory.
+
+    `~/.config/cortex` holds the token the one-shot must create, so it reaches
+    that container (ADR-0029). The widening stays narrow: the one that runs the
+    shipped script and nothing else, and it must stay one-shot. The app itself
+    never sees the directory, so the policy still never reaches it.
+    """
     document = _compose()
 
     for name, service in (document.get("services") or {}).items():
@@ -176,9 +184,49 @@ def test_the_policy_never_enters_the_container():
             source = mount.split(":/", 1)[0]
             assert "access-policy" not in mount, f"{name} mounts the policy: {mount}"
             # Mounting the directory would carry the policy with it.
-            assert not source.rstrip("/").endswith(".config/cortex"), (
-                f"{name} mounts the whole config directory: {mount}"
+            if not source.rstrip("/").endswith(".config/cortex"):
+                continue
+            assert any(
+                str(part).endswith("access-paths.sh") for part in service.get("command") or []
+            ), f"{name} mounts the whole config directory without being the init: {mount}"
+            assert str(service.get("restart")) == "no", (
+                f"{name} mounts the config directory and is not one-shot: "
+                f"restart: {service.get('restart')!r}"
             )
+            assert "profiles" not in service, (
+                f"{name} mounts the config directory behind a profile: {service['profiles']}"
+            )
+
+
+def test_the_access_paths_are_prepared_before_the_app_starts():
+    """The one-shot hands both host paths over, and the app waits for it."""
+    service = _service("access-paths")
+    mounts = _mounts(service)
+
+    # A non-root init cannot hand over a directory Docker created as root.
+    assert str(service.get("user", "")).strip() in ROOT_USERS, service.get("user")
+    assert str(service.get("restart")) == "no", f"restart: {service.get('restart')!r}"
+    assert "profiles" not in service, f"the one-shot is hidden: {service['profiles']}"
+
+    # The shipped script, mounted read-only, is what it runs.
+    script = [mount for mount in mounts if mount.startswith("./docker/access-paths.sh:")]
+    assert script, f"the one-shot does not mount its script: {mounts}"
+    assert script[0].endswith(":ro"), script[0]
+    target = script[0].split(":")[1]
+    command = [str(part) for part in service.get("command") or []]
+    assert target in command, f"the one-shot does not run {target}: {command}"
+
+    # Both host paths, read-write: this is the process that prepares them.
+    for mount in (
+        "${HOME}/.config/cortex:/config",
+        "${XDG_RUNTIME_DIR:-/run/user/1000}/cortex:/run/cortex",
+    ):
+        assert mount in mounts, f"the one-shot does not mount {mount}: {mounts}"
+
+    depends_on = _service("cortex").get("depends_on") or {}
+    assert depends_on.get("access-paths", {}).get("condition") == (
+        "service_completed_successfully"
+    ), f"the app does not wait for the access paths: {depends_on}"
 
 
 def test_no_mount_reaches_the_audit_trail():

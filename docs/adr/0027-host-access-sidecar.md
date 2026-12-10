@@ -234,3 +234,12 @@ statements this work extends, instead of editing them in place.
   host call. The `run_chat` drain accumulates its question as the turn's
   message, exactly as it already did for `ask_user`; `trace` capture and
   audit know the event too (#204, #205).
+- **Decisions 1, 7 and 10, extended by [ADR-0029](0029-access-paths-init.md)** —
+  "the policy is never mounted" (Decision 1) now means never into the app: the
+  directory that holds it, and the token, is mounted **read-write** into one
+  one-shot `access-paths` container that hands it and the socket directory to
+  the host user and creates the token (mode 0600) before the app starts — so a
+  missing bind source is never left as a root-owned directory (#216). The app's
+  two mounts keep Decision 7's read-only contract, "two one-shot init services"
+  (Decision 10) is three, and the ordering requirement "start the sidecar before
+  the first `up`" is gone.
