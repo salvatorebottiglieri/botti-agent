@@ -56,7 +56,7 @@ Model skipped — no flow, no interaction, no state: a build-context filter and 
 
 Measured with `DOCKER_BUILDKIT=0 docker build --target nonexistent .` (the daemon's "Sending build
 context" line): **131.8 MB** at `46df3ed`, **1.39 MB** on this branch — the allowlist is the Dockerfile's
-four `COPY` sources plus `README.md`, and `**/__pycache__` keeps the bytecode out of a re-included `src/`.
+four `COPY` sources, and `**/__pycache__` keeps the bytecode out of a re-included `src/`.
 The check (`tests/unit/test_docker_hygiene.py`, three build-context tests) is pinned by the
 `docker-hygiene-mutation` matrix (control red, 6/6 `pinned`): re-including `.git` or `.venv`, dropping the
 deny-by-default `*`, narrowing `**/__pycache__` to the root, dropping a copied source, or matching the
