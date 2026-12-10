@@ -17,8 +17,10 @@ from __future__ import annotations
 
 import os
 import re
+import signal
 import stat
 import subprocess
+import time
 from pathlib import Path
 
 from cortex.hostaccess.__main__ import _read_or_create_token
@@ -32,12 +34,7 @@ TOKEN_SHAPE = re.compile(r"^[0-9a-f]{64}$")
 
 
 def _run(config: Path, runtime: Path) -> subprocess.CompletedProcess[str]:
-    """Run the shipped script the way the one-shot service runs it.
-
-    No environment override: `UID_ARG`/`GID_ARG` are unset here, so the script
-    falls back to `$(id -u)`/`$(id -g)` — the same pair compose hands it — and
-    the fallback itself is exercised.
-    """
+    """Run the shipped script as the current user, whose $(id -u)/$(id -g) it falls back to."""
     return subprocess.run(
         ["sh", str(SCRIPT), str(config), str(runtime)],
         capture_output=True,
@@ -131,16 +128,58 @@ def test_an_empty_token_file_is_replaced(tmp_path: Path) -> None:
     assert stat.S_IMODE(token.stat().st_mode) == 0o600, stat.S_IMODE(token.stat().st_mode)
 
 
-def test_an_interrupted_run_leaves_no_temporary_file(tmp_path: Path) -> None:
-    """The atomic write's scratch file never survives the run that wrote it."""
+def test_an_interrupted_run_never_leaves_a_half_written_token(tmp_path: Path) -> None:
+    """A write killed mid-flight leaves the token absent, never truncated.
+
+    The fake `od` writes one fragment and then blocks, so the shell sits inside
+    the write window with the scratch file open. `SIGKILL` to the whole process
+    group is uncatchable: the EXIT trap never runs, so what survives is the
+    scratch file — the token is either absent or whole, never half-written. The
+    next run then converges without a manual cleanup.
+    """
     config = tmp_path / "config"
+    runtime = tmp_path / "run"
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    fake_od = bindir / "od"
+    fake_od.write_text("#!/bin/sh\nprintf 'ab'\nsleep 30\n", encoding="utf-8")
+    fake_od.chmod(0o755)
 
-    result = _run(config, tmp_path / "run")
-
-    assert result.returncode == 0, result.stderr
-    assert sorted(entry.name for entry in config.iterdir()) == ["access-token"], (
-        f"the init left more than the token behind: {sorted(config.iterdir())}"
+    proc = subprocess.Popen(
+        ["sh", str(SCRIPT), str(config), str(runtime)],
+        env={**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}"},
+        start_new_session=True,
     )
+    try:
+        deadline = time.monotonic() + 5.0
+        scratch: list[Path] = []
+        while time.monotonic() < deadline and proc.poll() is None:
+            scratch = list(config.glob("access-token.tmp.*"))
+            if scratch:
+                break
+            time.sleep(0.01)
+        if not scratch:
+            raise AssertionError(
+                "the run never reached the write window: no access-token.tmp.* "
+                f"under {config} (exit={proc.poll()})"
+            )
+
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait(timeout=10)
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait(timeout=10)
+
+    assert not (config / "access-token").exists(), (
+        "a killed write left a half-written token in place"
+    )
+
+    again = _run(config, runtime)
+    assert again.returncode == 0, again.stderr
+    text = (config / "access-token").read_text(encoding="utf-8")
+    assert TOKEN_SHAPE.match(text.strip()), text
+    assert text.count("\n") == 1, f"the token is not one line: {text!r}"
 
 
 def test_a_second_run_keeps_the_token(tmp_path: Path) -> None:
