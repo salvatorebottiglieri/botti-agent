@@ -122,9 +122,13 @@ identity that enforces a policy only you own. Three steps:
    is set). The trail is deliberately not under `~/.local/share/cortex`: that
    directory is the safety store, mounted read-write into the container, and a
    trail the container can rewrite is not evidence. Without a policy file it
-   answers `503` and nothing executes. Start it before the first `up`: Docker
-   creates a missing bind source as a root-owned directory, so a container
-   started first leaves a directory where the token belongs.
+   answers `503` and nothing executes. Compose's one-shot `access-paths`
+   prepares `~/.config/cortex/access-token` (mode 0600) and
+   `$XDG_RUNTIME_DIR/cortex` before the app starts, so the token is created by
+   whichever starts first — `docker compose up` or `cortex-host-access` — and
+   read by the other. If an older checkout left a directory where the token
+   belongs, the next `docker compose up` removes it; a directory that holds
+   something is reported and left alone.
 
 3. **Turn it on in the container**: set `ACCESS_ENABLED=true` (in `.env` or the
    environment) and restart. Compose mounts the socket directory and the token
