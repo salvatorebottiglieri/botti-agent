@@ -3,6 +3,7 @@
 from cortex.validation.abduction import (
     ABDUCTION_PRIOR,
     ABDUCTION_SALIENCE,
+    MAX_CONTEXT_FACTS,
     MAX_HYPOTHESES,
     AbductionGate,
     AbductionService,
@@ -36,6 +37,7 @@ __all__ = [
     "Hypothesis",
     "HypothesisVerdict",
     "LogicEngine",
+    "MAX_CONTEXT_FACTS",
     "MAX_HYPOTHESES",
     "RuleShape",
     "ValidationResult",

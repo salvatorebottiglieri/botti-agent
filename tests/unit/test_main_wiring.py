@@ -290,6 +290,7 @@ async def test_the_abduction_loop_reads_the_three_evidence_types():
     """The observation is the newest of LOCATION, ACTIVITY and CALENDAR."""
     from cortex.main import _abduction_loop
     from cortex.memory.models import FactType
+    from cortex.validation import MAX_CONTEXT_FACTS
 
     oldest, middle, newest = _evidence_times()
     repository = FakeAbductionRepository(oldest, middle, newest)
@@ -306,7 +307,7 @@ async def test_the_abduction_loop_reads_the_three_evidence_types():
     abducer.abduce.assert_awaited_once()
     assert abducer.abduce.await_args.args[0] is newest
     assert abducer.abduce.await_args.kwargs["background"] == [oldest, middle, newest]
-    assert repository.recent_limits == [20]
+    assert repository.recent_limits == [MAX_CONTEXT_FACTS]
 
 
 async def test_two_passes_over_one_observation_abduce_once():

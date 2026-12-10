@@ -22,6 +22,7 @@ from cortex.events.types import EventTypes
 from cortex.logging.setup import configure_logging
 from cortex.services.tool_executor import ToolExecutorService
 from cortex.tools.interfaces import ToolExecutor
+from cortex.validation import MAX_CONTEXT_FACTS
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -34,8 +35,6 @@ PATTERN_SCAN_INTERVAL_SECONDS = 3600
 #: Abduction costs one prompt a pass, so it runs at scan rate, not per event
 #: (ADR-0028 § Decision 3): a pass with no new observation makes no LLM call.
 ABDUCTION_INTERVAL_SECONDS = 900
-#: The most recent facts the abduction prompt carries — the prompt's own cap.
-ABDUCTION_BACKGROUND_LIMIT = 20
 #: The most recent active facts of each projected type a scan reads; each rule
 #: then applies its own window.
 PATTERN_SCAN_FACT_LIMIT = 500
@@ -615,8 +614,8 @@ async def _abduction_loop(
     """Abduce explanations for the newest observation, surviving every failure.
 
     The observation is the newest active ``LOCATION`` / ``ACTIVITY`` /
-    ``CALENDAR`` fact — the three types the network reads. A pass with nothing
-    newer than the last one handled does nothing at all, so the prompt is paid
+    ``CALENDAR`` fact — the three types the network reads. A pass that sees the
+    observation it already handled does nothing at all, so the prompt is paid
     for an observation, never for the clock. A failure in any step costs one
     pass, not the process: the observation is remembered only once the pass got
     through, so the next interval retries it.
@@ -624,7 +623,6 @@ async def _abduction_loop(
     from cortex.memory.models import FactType
 
     observation_types = (FactType.LOCATION, FactType.ACTIVITY, FactType.CALENDAR)
-    last_seen: datetime | None = None
     last_observation_id: UUID | None = None
 
     while True:
@@ -635,11 +633,7 @@ async def _abduction_loop(
                 if found and (newest is None or found[0].created_at > newest.created_at):
                     newest = found[0]
 
-            handled = (
-                newest is None
-                or newest.id == last_observation_id
-                or (last_seen is not None and newest.created_at <= last_seen)
-            )
+            handled = newest is None or newest.id == last_observation_id
             if not handled:
                 # The posterior is one line of the prompt: a dead network costs
                 # the line, not the pass (ADR-0028 § Decision 3).
@@ -657,14 +651,11 @@ async def _abduction_loop(
 
                 beliefs = await abducer.abduce(
                     newest,
-                    background=await fact_repository.get_recent(
-                        limit=ABDUCTION_BACKGROUND_LIMIT
-                    ),
+                    background=await fact_repository.get_recent(limit=MAX_CONTEXT_FACTS),
                     posterior=posterior,
                 )
                 # Remembered only once the pass got through: a store or gate
                 # failure is retried next interval instead of losing the observation.
-                last_seen = newest.created_at
                 last_observation_id = newest.id
                 logger.info(
                     "Abduced %d candidate beliefs from observation %s",
