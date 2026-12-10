@@ -169,5 +169,5 @@ wiring of the first, and a compose file reviewed without the script it runs says
 One PR for both tickets: the second is the wiring of the first, and a compose file reviewed without
 the script it runs says nothing.
 
-- #225 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/228 · Model: n/a — no new entity or state machine (the spec's `## Model` skip) · Mutation: access-token-mount-216-mutation-r2
-- #226 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/228 · Model: n/a — no new entity or state machine (the spec's `## Model` skip) · Mutation: n/a — the deployment laws it adds are pinned by access-token-mount-216-mutation-r2 (M0 control, M6 the ordering edge)
+- #225 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/228 · Model: n/a — no new entity or state machine (the spec's `## Model` skip) · Mutation: access-token-mount-216-mutation-r3
+- #226 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/228 · Model: n/a — no new entity or state machine (the spec's `## Model` skip) · Mutation: n/a — the deployment laws it adds are pinned by access-token-mount-216-mutation-r3 (M0 control, M6 the ordering edge)
