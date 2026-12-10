@@ -21,8 +21,8 @@ from cortex.llm.models import ChatMessage, ChatResult, Role
 from cortex.main import create_app
 from cortex.rules.attribution import AttributionRun
 from cortex.rules.feedback import FeedbackClassifier
-from cortex.rules.models import RuleSpec, RuleState, UseOutcome
-from cortex.rules.queue import FeedbackDrain, QueuedFeedbackStatus
+from cortex.rules.models import QueuedFeedbackStatus, RuleSpec, RuleState, UseOutcome
+from cortex.rules.queue import FeedbackDrain
 from cortex.rules.service import RuleService
 from cortex.sessions.models import Session
 from tests.eval.fakes import ScriptedLLMClient
