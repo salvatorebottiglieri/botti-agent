@@ -151,6 +151,21 @@ protected_modules = [
 ]
 allowed_importers = ["cortex.memory", "cortex.main", "cortex.cli"]
 
+# The abduction gate and its service (#124) join the module's implementation
+# files: the engine judges, so the only legal callers are the validation module's
+# own door and the composition root. Why: ADR-0028 § Decision 6.
+
+[[tool.importlinter.contracts]]
+name = "validation internals are private to validation"
+type = "protected"
+protected_modules = [
+    "cortex.validation.abduction",
+    "cortex.validation.derivation_service",
+    "cortex.validation.logic_engine",
+    "cortex.validation.service",
+]
+allowed_importers = ["cortex.validation", "cortex.main", "cortex.cli"]
+
 [[tool.importlinter.contracts]]
 name = "rules internals are private to rules"
 type = "protected"
