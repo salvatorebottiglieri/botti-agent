@@ -34,7 +34,9 @@ DOOR_FILES = frozenset({"__init__.py", "interfaces.py", "models.py"})
 # ADR-0023: these modules publish a surface, so each one must carry its
 # contract. A module that loses its contract drops out of the coverage loop
 # silently, which is the vacuity this set prevents.
-DOOR_MODULES = frozenset({"memory", "rules", "tools", "goals", "trace", "hostaccess"})
+DOOR_MODULES = frozenset(
+    {"memory", "rules", "tools", "goals", "trace", "hostaccess", "validation"}
+)
 
 
 def _contracts() -> list[dict]:

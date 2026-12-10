@@ -155,7 +155,7 @@ class _ClauseParser:
             if char == quote:
                 value = self._text[start : self._pos]
                 self._pos += 1
-                sanitized = _sanitize_value(value)
+                sanitized = sanitize_value(value)
                 return _Term(f"'{sanitized}'", sanitized)
             if char == "\\":
                 raise _ProofError("backslashes are not allowed in quoted strings")
@@ -175,7 +175,7 @@ class _ClauseParser:
             raise _ProofError(f"invalid number at position {self._pos}")
         number = match.group(0)
         self._pos = end
-        sanitized = _sanitize_value(number)
+        sanitized = sanitize_value(number)
         # Facts are asserted as quoted strings; quote numbers so they can unify.
         return _Term(f"'{sanitized}'", sanitized)
 
@@ -187,7 +187,7 @@ class _ClauseParser:
         constant = _BARE_CONSTANT_RE.match(self._text, self._pos)
         if constant is not None:
             self._pos = constant.end()
-            return _Term(constant.group(0), _sanitize_value(constant.group(0)))
+            return _Term(constant.group(0), sanitize_value(constant.group(0)))
         raise _ProofError(f"invalid constant or variable at position {self._pos}")
 
     def _expect(self, token: str) -> None:
@@ -229,7 +229,7 @@ def _sanitize_predicate(predicate: object) -> str:
     return sanitized
 
 
-def _sanitize_value(value: object) -> str:
+def sanitize_value(value: object) -> str:
     """Coerce a fact value into the character set PyDatalog transports safely."""
     return _VALUE_SANITIZE_RE.sub("_", str(value).strip())
 
@@ -247,8 +247,76 @@ def ground_atom(predicate: str, *values: object) -> str:
         raise ValueError(f"predicate {predicate!r} is not allowed")
     if not values:
         raise ValueError("an atom needs at least one argument")
-    terms = ",".join(f"'{_sanitize_value(value)}'" for value in values)
+    terms = ",".join(f"'{sanitize_value(value)}'" for value in values)
     return f"{sanitized_predicate}({terms})"
+
+
+def fact_atom(fact: Fact) -> str | None:
+    """Return the ground atom ``load_facts`` asserts for ``fact``, or None.
+
+    A caller that must name the observation as the engine sees it (the
+    abduction gate) cannot re-derive the predicate: the engine's
+    ``symbolic_repr``/``type``/``payload`` fallbacks are the one answer, so
+    both paths share :func:`_fact_predicate_and_value`.
+    """
+    resolved = _fact_predicate_and_value(fact)
+    if resolved is None:
+        return None
+    predicate, value = resolved
+    try:
+        return ground_atom(predicate, _SUBJECT, value)
+    except ValueError:
+        # The resolver found a predicate ``ground_atom`` refuses: no atom.
+        return None
+
+
+def _fact_predicate_and_value(fact: Fact) -> tuple[str, str] | None:
+    """Resolve a fact to ``(predicate, sanitised value)`` or None if empty."""
+    symbolic = fact.symbolic_repr.strip()
+
+    if symbolic:
+        parsed = _symbolic_atom(symbolic)
+        if parsed is not None:
+            predicate, value = parsed
+            return _finish_fact_atom(predicate, value)
+
+    if "." in symbolic:
+        value = symbolic.partition(".")[2]
+        return _finish_fact_atom(fact.type.value, value)
+
+    for key in ("place", "activity", "value"):
+        if key in fact.payload and fact.payload[key] not in (None, ""):
+            return _finish_fact_atom(fact.type.value, fact.payload[key])
+    if fact.natural_lang_repr:
+        return _finish_fact_atom(fact.type.value, fact.natural_lang_repr)
+    if symbolic:
+        return _finish_fact_atom(fact.type.value, symbolic)
+    return None
+
+
+def _finish_fact_atom(predicate: object, value: object) -> tuple[str, str] | None:
+    sanitized_predicate = _sanitize_predicate(predicate)
+    sanitized_value = sanitize_value(value)
+    if not sanitized_predicate or not sanitized_value:
+        return None
+    return sanitized_predicate, sanitized_value
+
+
+def _symbolic_atom(symbolic: str) -> tuple[str, str] | None:
+    """Parse a ``predicate(arg, ...)`` symbolic repr, if it is one."""
+    try:
+        clause = _ClauseParser(symbolic).parse()
+    except _ProofError:
+        return None
+    if clause.body or not clause.head.arguments:
+        return None
+    predicate = clause.head.predicate
+    if _is_unsafe_predicate(predicate):
+        return None
+    for term in reversed(clause.head.arguments):
+        if term.ground_value is not None:
+            return clause.head.predicate, term.ground_value
+    return None
 
 
 class LogicEngine:
@@ -266,10 +334,10 @@ class LogicEngine:
             for fact in facts:
                 if not fact.is_active():
                     continue
-                atom = self._fact_atom(fact)
-                if atom is None:
+                resolved = _fact_predicate_and_value(fact)
+                if resolved is None:
                     continue
-                predicate, value = atom
+                predicate, value = resolved
                 self._facts.append((fact, predicate, value))
                 self._by_predicate.setdefault(predicate, set()).add(value)
             self._reset_engine()
@@ -493,50 +561,3 @@ class LogicEngine:
             return None
         return answer
 
-    def _fact_atom(self, fact: Fact) -> tuple[str, str] | None:
-        """Resolve a fact to ``(predicate, sanitised value)`` or None if empty."""
-        symbolic = fact.symbolic_repr.strip()
-
-        if symbolic:
-            parsed = self._symbolic_atom(symbolic)
-            if parsed is not None:
-                predicate, value = parsed
-                return self._finish_fact_atom(predicate, value)
-
-        if "." in symbolic:
-            value = symbolic.partition(".")[2]
-            return self._finish_fact_atom(fact.type.value, value)
-
-        for key in ("place", "activity", "value"):
-            if key in fact.payload and fact.payload[key] not in (None, ""):
-                return self._finish_fact_atom(fact.type.value, fact.payload[key])
-        if fact.natural_lang_repr:
-            return self._finish_fact_atom(fact.type.value, fact.natural_lang_repr)
-        if symbolic:
-            return self._finish_fact_atom(fact.type.value, symbolic)
-        return None
-
-    @staticmethod
-    def _finish_fact_atom(predicate: object, value: object) -> tuple[str, str] | None:
-        sanitized_predicate = _sanitize_predicate(predicate)
-        sanitized_value = _sanitize_value(value)
-        if not sanitized_predicate or not sanitized_value:
-            return None
-        return sanitized_predicate, sanitized_value
-
-    @staticmethod
-    def _symbolic_atom(symbolic: str) -> tuple[str, str] | None:
-        """Parse a ``predicate(arg, ...)`` symbolic repr, if it is one."""
-        try:
-            clause = _ClauseParser(symbolic).parse()
-        except _ProofError:
-            return None
-        if clause.body or not clause.head.arguments:
-            return None
-        predicate = clause.head.predicate
-        if _is_unsafe_predicate(predicate):
-            return None
-        for term in reversed(clause.head.arguments):
-            if term.ground_value is not None:
-                return clause.head.predicate, term.ground_value
-        return None

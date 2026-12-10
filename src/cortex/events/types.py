@@ -40,6 +40,7 @@ class EventTypes(StrEnum):
     # ─── Validation ───────────────────────────────────────────
     CONCEPT_VALIDATED = "concept.validated"
     CONCEPT_REJECTED = "concept.rejected"
+    CONCEPT_ABDUCED = "concept.abduced"
 
     # ─── Context inference ────────────────────────────────────
     CONTEXT_INFERRED = "context.inferred"

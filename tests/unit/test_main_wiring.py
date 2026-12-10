@@ -57,6 +57,14 @@ async def _wired(monkeypatch, settings: Settings):
 
     monkeypatch.setattr("cortex.main._pattern_scan_loop", hold_patterns)
 
+    abductions_seen: list[tuple[object, ...]] = []
+
+    async def hold_abductions(abducer, fact_repository, context_inference=None) -> None:
+        abductions_seen.append((abducer, fact_repository, context_inference))
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr("cortex.main._abduction_loop", hold_abductions)
+
     async def fake_minion_init(cortex) -> None:
         cortex.minion_service = MINION_SERVICE
 
@@ -74,7 +82,7 @@ async def _wired(monkeypatch, settings: Settings):
         cortex = await initialize_app()
 
     try:
-        yield cortex, started, seen, patterns_seen
+        yield cortex, started, seen, patterns_seen, abductions_seen
     finally:
         await cortex.shutdown()
 
@@ -146,7 +154,7 @@ async def test_the_state_carries_the_minion_service_the_root_initialized(wired_a
 
 
 async def test_the_drain_loop_is_started_with_the_drain(wired_app):
-    cortex, started, seen, _ = wired_app
+    cortex, started, seen, *_ = wired_app
 
     await asyncio.wait_for(started.wait(), timeout=1)
 
@@ -175,7 +183,7 @@ async def test_the_root_builds_the_pattern_detector_and_starts_its_scan(wired_ap
     from cortex.events.emitter import EventEmitter
     from cortex.learning.patterns import PatternDetector, builtin_catalogue
 
-    cortex, *_ , patterns_seen = wired_app
+    cortex, *_, patterns_seen, _ = wired_app
 
     detector = cortex.pattern_detector
     assert isinstance(detector, PatternDetector)
@@ -209,6 +217,162 @@ async def test_the_pattern_scan_reads_each_projected_fact_type():
         PROJECTED_FACT_TYPES
     )
     detector.scan_and_emit.assert_awaited_once_with([])
+
+
+async def test_the_root_builds_the_abducer_and_starts_its_loop(wired_app):
+    """#221: the stage runs — the service reaches the container and the loop."""
+    from cortex.events.emitter import EventEmitter
+    from cortex.validation import AbductionGate, AbductionService
+
+    cortex, *_, abductions_seen = wired_app
+
+    abducer = cortex.abduction
+    assert isinstance(abducer, AbductionService)
+    assert isinstance(abducer._gate, AbductionGate)
+    assert abducer._fact_store is cortex.fact_store
+    emitter = abducer._emitter
+    assert isinstance(emitter, EventEmitter)
+    assert emitter._bus is cortex.event_bus
+    assert emitter._source_module == "validation"
+    (seen,) = abductions_seen
+    assert seen == (abducer, abducer._fact_repository, cortex.context_inference)
+    assert cortex.abduction_task is not None
+    assert not cortex.abduction_task.done()
+
+
+class FakeAbductionRepository:
+    """A fact base with one observation per evidence type; the reads are recorded."""
+
+    def __init__(self, *facts) -> None:
+        self.facts = list(facts)
+        self.types_read: list[object] = []
+        self.recent_limits: list[int] = []
+
+    async def get_by_type(self, fact_type, *, limit=50, active_only=True):
+        self.types_read.append(fact_type)
+        return [fact for fact in self.facts if fact.type == fact_type][:limit]
+
+    async def get_recent(self, *, limit=20):
+        self.recent_limits.append(limit)
+        return list(self.facts)[:limit]
+
+
+def _evidence_times() -> tuple[object, object, object]:
+    """The three observations, oldest first, so ``newest`` is unambiguous."""
+    from datetime import UTC, datetime, timedelta
+
+    from cortex.memory.models import Fact, FactType
+
+    now = datetime.now(UTC)
+    return (
+        Fact(
+            type=FactType.ACTIVITY,
+            symbolic_repr="activity.working",
+            natural_lang_repr="The user is working",
+            created_at=now - timedelta(minutes=20),
+        ),
+        Fact(
+            type=FactType.LOCATION,
+            symbolic_repr="location.home",
+            natural_lang_repr="The user is at home",
+            created_at=now - timedelta(minutes=10),
+        ),
+        Fact(
+            type=FactType.CALENDAR,
+            symbolic_repr="calendar.standup",
+            natural_lang_repr="The user has a standup",
+            created_at=now,
+        ),
+    )
+
+
+async def test_the_abduction_loop_reads_the_three_evidence_types():
+    """The observation is the newest of LOCATION, ACTIVITY and CALENDAR."""
+    from cortex.main import _abduction_loop
+    from cortex.memory.models import FactType
+    from cortex.validation import MAX_CONTEXT_FACTS
+
+    oldest, middle, newest = _evidence_times()
+    repository = FakeAbductionRepository(oldest, middle, newest)
+    abducer = MagicMock()
+    abducer.abduce = AsyncMock(return_value=[])
+    inference = MagicMock()
+    inference.infer = AsyncMock(return_value=None)
+
+    with patch("cortex.main.asyncio.sleep", AsyncMock(side_effect=asyncio.CancelledError)):
+        with pytest.raises(asyncio.CancelledError):
+            await _abduction_loop(abducer, repository, inference)
+
+    assert repository.types_read == [FactType.LOCATION, FactType.ACTIVITY, FactType.CALENDAR]
+    abducer.abduce.assert_awaited_once()
+    assert abducer.abduce.await_args.args[0] is newest
+    assert abducer.abduce.await_args.kwargs["background"] == [oldest, middle, newest]
+    assert repository.recent_limits == [MAX_CONTEXT_FACTS]
+
+
+async def test_two_passes_over_one_observation_abduce_once():
+    """A pass with no new observation makes no LLM call: the second pass skips."""
+    from cortex.main import _abduction_loop
+
+    oldest, middle, newest = _evidence_times()
+    repository = FakeAbductionRepository(oldest, middle, newest)
+    abducer = MagicMock()
+    abducer.abduce = AsyncMock(return_value=[])
+    inference = MagicMock()
+    inference.infer = AsyncMock(return_value=None)
+
+    sleeps = AsyncMock(side_effect=[None, asyncio.CancelledError])
+    with patch("cortex.main.asyncio.sleep", sleeps):
+        with pytest.raises(asyncio.CancelledError):
+            await _abduction_loop(abducer, repository, inference)
+
+    # Six reads is two passes; the second one saw the observation it had handled.
+    assert len(repository.types_read) == 6
+    abducer.abduce.assert_awaited_once()
+    assert abducer.abduce.await_args.args[0] is newest
+
+
+async def test_a_posterior_failure_still_abduces_without_one(caplog):
+    """A dead network costs the prompt line, not the pass."""
+    from cortex.main import _abduction_loop
+
+    oldest, middle, newest = _evidence_times()
+    repository = FakeAbductionRepository(oldest, middle, newest)
+    abducer = MagicMock()
+    abducer.abduce = AsyncMock(return_value=[])
+    inference = MagicMock()
+    inference.infer = AsyncMock(side_effect=RuntimeError("cpt store down"))
+
+    with patch("cortex.main.asyncio.sleep", AsyncMock(side_effect=asyncio.CancelledError)):
+        with caplog.at_level("WARNING", logger="cortex.main"):
+            with pytest.raises(asyncio.CancelledError):
+                await _abduction_loop(abducer, repository, inference)
+
+    abducer.abduce.assert_awaited_once()
+    assert abducer.abduce.await_args.args[0] is newest
+    assert abducer.abduce.await_args.kwargs["posterior"] is None
+    assert any("posterior" in record.message for record in caplog.records)
+
+
+async def test_the_abduction_loop_logs_and_survives_a_failed_pass(caplog):
+    """A failed pass is one pass; the next interval retries the same observation."""
+    from cortex.main import _abduction_loop
+
+    oldest, middle, newest = _evidence_times()
+    repository = FakeAbductionRepository(oldest, middle, newest)
+    abducer = MagicMock()
+    abducer.abduce = AsyncMock(side_effect=RuntimeError("provider down"))
+
+    sleeps = AsyncMock(side_effect=[None, asyncio.CancelledError])
+    with patch("cortex.main.asyncio.sleep", sleeps):
+        with caplog.at_level("WARNING", logger="cortex.main"):
+            with pytest.raises(asyncio.CancelledError):
+                await _abduction_loop(abducer, repository)
+
+    # Attempted again on the next interval: the observation was not "handled".
+    assert abducer.abduce.await_count == 2
+    assert len(repository.types_read) == 6
+    assert any("Abduction pass failed" in record.message for record in caplog.records)
 
 
 async def test_the_pattern_scan_logs_and_survives_a_failed_read(caplog):

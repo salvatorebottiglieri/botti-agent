@@ -20,6 +20,28 @@ class ValidationResult:
 DerivationStatus = Literal["valid", "rejected"]
 
 
+@dataclass(frozen=True)
+class Hypothesis:
+    """A candidate explanation the model proposes and the engine must judge.
+
+    ``proof_chain`` holds only the bridging rules (clauses with a body): the
+    model never names the conclusion or its own hypothesis atom.
+    """
+
+    symbolic_repr: str
+    natural_lang_repr: str
+    proof_chain: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class HypothesisVerdict:
+    """The abduction gate's answer: the accepted chain, or why the candidate fell."""
+
+    accepted: bool
+    proof_chain: tuple[str, ...] = ()
+    reason: str | None = None
+
+
 @dataclass
 class DerivationOutcome:
     """The outcome of a derivation attempt, including any LLM revisions."""
