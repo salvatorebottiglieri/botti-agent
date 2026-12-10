@@ -242,4 +242,13 @@ one the gate returned, and its source facts are the two rows it names.
 
 ## Delivery
 
-To be filled by phase 6.
+PR: https://github.com/salvatorebottiglieri/botti-agent/pull/222 (one PR for the feature, against
+`develop`; not merged by the implementing agent). Model: `docs/models/abduction.md`. Mutation:
+matrix `abduction-mutation` (control red, 11/11 `pinned`).
+
+- #217 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/222 · Model: docs/models/abduction.md · Mutation: abduction-mutation
+- #218 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/222 · Model: docs/models/abduction.md · Mutation: abduction-mutation
+- #219 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/222 · Model: docs/models/abduction.md · Mutation: abduction-mutation
+- #220 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/222 · Model: docs/models/abduction.md · Mutation: abduction-mutation
+- #221 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/222 · Model: docs/models/abduction.md · Mutation: abduction-mutation
+
