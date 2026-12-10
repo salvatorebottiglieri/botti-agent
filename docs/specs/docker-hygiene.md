@@ -58,8 +58,9 @@ Measured with `DOCKER_BUILDKIT=0 docker build --target nonexistent .` (the daemo
 context" line): **131.8 MB** at `46df3ed`, **1.39 MB** on this branch — the allowlist is the Dockerfile's
 four `COPY` sources, and `**/__pycache__` keeps the bytecode out of a re-included `src/`.
 The check (`tests/unit/test_docker_hygiene.py`, three build-context tests) is pinned by the
-`docker-hygiene-mutation` matrix (control red, 6/6 `pinned`): re-including `.git` or `.venv`, dropping the
-deny-by-default `*`, narrowing `**/__pycache__` to the root, dropping a copied source, or matching the
-full path without its ancestors each go red.
+`docker-hygiene-mutation-r3` matrix (control red with `1 failed`, 6/6 `pinned`, each a real assertion
+failure under the project venv): re-including `.git` or `.venv`, dropping the deny-by-default `*`,
+narrowing `**/__pycache__` to the root, dropping a copied source, or matching the full path without its
+ancestors each go red.
 
-- #214 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/227 · Model: n/a — pure build config: no entity, flow, interaction or state · Mutation: docker-hygiene-mutation
+- #214 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/227 · Model: n/a — pure build config: no entity, flow, interaction or state · Mutation: docker-hygiene-mutation-r3
