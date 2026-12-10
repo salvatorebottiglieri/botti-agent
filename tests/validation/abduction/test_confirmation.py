@@ -18,6 +18,7 @@ confidence under test is the engine's own number.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 import pytest
@@ -26,18 +27,19 @@ from cortex.memory.context_provider import ContextProvider
 from cortex.memory.evidence_store import PRIOR, update_rule
 from cortex.memory.fact_store import FactStore
 from cortex.memory.models import Concept, Fact, FactType
-from cortex.validation.abduction import ABDUCTION_PRIOR, AbductionGate, AbductionService
+from cortex.validation import ABDUCTION_PRIOR, AbductionGate, AbductionService
 from cortex.validation.logic_engine import LogicEngine, fact_atom
 from cortex.validation.service import ConceptValidationService
 from tests.validation.abduction.test_service import (
     HOME,
     SICK,
-    FakeAsyncEvidenceStore,
     FakeConceptRepository,
-    FakeFactRepository,
     ScriptedLLM,
     response,
 )
+
+if TYPE_CHECKING:
+    from tests.conftest import FakeAsyncEvidenceStore, FakeFactRepository
 
 CONFIRMING_STRENGTH = 0.9
 """The confidence a chat-extracted ``user.sick`` arrives with; the engine's input, not ours."""
@@ -67,9 +69,14 @@ class InvalidatingConceptRepository(FakeConceptRepository):
 class Harness:
     """The service over the real store and the real provider, with the scripted model."""
 
-    def __init__(self, *contents: str | None) -> None:
-        self.repository = FakeFactRepository()
-        self.evidence = FakeAsyncEvidenceStore(self.repository)
+    def __init__(
+        self,
+        *contents: str | None,
+        repository: FakeFactRepository,
+        evidence: FakeAsyncEvidenceStore,
+    ) -> None:
+        self.repository = repository
+        self.evidence = evidence
         self.fact_store = FactStore(self.repository, evidence_store=self.evidence)
         self.concepts = InvalidatingConceptRepository()
         self.llm = ScriptedLLM(*contents)
@@ -98,9 +105,11 @@ class Harness:
 class TestConfirmation:
     """A later observation with the same slug is the only thing that raises the belief."""
 
-    async def test_confirmation_raises_the_confidence_through_the_evidence_engine(self):
+    async def test_confirmation_raises_the_confidence_through_the_evidence_engine(
+        self, fact_repository, evidence_store
+    ):
         """Witness: the rise is exactly ``update_rule``'s answer, on the same row."""
-        harness = Harness(response(SICK))
+        harness = Harness(response(SICK), repository=fact_repository, evidence=evidence_store)
         (belief,) = await harness.service.abduce(HOME)
         before = belief.confidence
 
@@ -131,14 +140,16 @@ class TestConfirmation:
         # The write that raised the confidence carried none: the engine owns it.
         assert "confidence" not in harness.repository.update_keys[-1]
 
-    async def test_a_confirmation_leaves_the_observation_in_the_explanation(self):
+    async def test_a_confirmation_leaves_the_observation_in_the_explanation(
+        self, fact_repository, evidence_store
+    ):
         """Invariant 5: the durable justification survives a later write to the belief.
 
         A confirming fact replaces the belief's ``payload`` (``add_fact``'s dedup
         rule), so ``payload.explains`` is gone. The explanation — the judged proof
         chain and the two rows it names — is what keeps the observation.
         """
-        harness = Harness(response(SICK))
+        harness = Harness(response(SICK), repository=fact_repository, evidence=evidence_store)
         (belief,) = await harness.service.abduce(HOME)
         (explanation,) = harness.concepts.concepts
         judged_chain = explanation.proof_chain
@@ -163,9 +174,11 @@ class TestConfirmation:
         assert explanation.proof_chain.splitlines()[-1] == fact_atom(HOME)
         assert explanation.validated is True
 
-    async def test_a_confirmation_for_another_slug_leaves_the_belief_untouched(self):
+    async def test_a_confirmation_for_another_slug_leaves_the_belief_untouched(
+        self, fact_repository, evidence_store
+    ):
         """Witness: a separate row and a separate evidence log; the belief does not move."""
-        harness = Harness(response(SICK))
+        harness = Harness(response(SICK), repository=fact_repository, evidence=evidence_store)
         (belief,) = await harness.service.abduce(HOME)
         before = belief.confidence
         evidence_before = await harness.evidence.evidence_for(belief.id)
@@ -192,9 +205,11 @@ class TestConfirmation:
 class TestNoSecondMechanism:
     """The confidence has one writer: ``add_fact``'s evidence path, never a bypass."""
 
-    async def test_store_inferred_refuses_the_abduced_belief(self):
+    async def test_store_inferred_refuses_the_abduced_belief(
+        self, fact_repository, evidence_store
+    ):
         """Witness: a ``CONCEPT`` belief cannot be written with a supplied confidence."""
-        harness = Harness(response(SICK))
+        harness = Harness(response(SICK), repository=fact_repository, evidence=evidence_store)
         (belief,) = await harness.service.abduce(HOME)
         assert belief.type == FactType.CONCEPT
         confidence_before = belief.confidence
@@ -206,9 +221,11 @@ class TestNoSecondMechanism:
         assert row.confidence == confidence_before
         assert len(harness.repository.facts) == 1
 
-    async def test_the_confidence_after_abduction_is_the_evidence_paths_number(self):
+    async def test_the_confidence_after_abduction_is_the_evidence_paths_number(
+        self, fact_repository, evidence_store
+    ):
         """Witness: one ``llm``/``ABDUCTION_PRIOR`` row, and the number it produces."""
-        harness = Harness(response(SICK))
+        harness = Harness(response(SICK), repository=fact_repository, evidence=evidence_store)
         (belief,) = await harness.service.abduce(HOME)
 
         assert belief.confidence == ABDUCED_CONFIDENCE
@@ -221,9 +238,11 @@ class TestNoSecondMechanism:
 class TestRefutation:
     """Retracting the belief soft-deletes it and invalidates the explanation it backs."""
 
-    async def test_retracting_the_belief_soft_deletes_it_and_invalidates_the_explanation(self):
+    async def test_retracting_the_belief_soft_deletes_it_and_invalidates_the_explanation(
+        self, fact_repository, evidence_store
+    ):
         """Witness: the belief's row is retracted and only the concepts naming it are lost."""
-        harness = Harness(response(SICK))
+        harness = Harness(response(SICK), repository=fact_repository, evidence=evidence_store)
         (belief,) = await harness.service.abduce(HOME)
         (explanation,) = harness.concepts.concepts
         assert explanation.validated is True
@@ -250,14 +269,16 @@ class TestRefutation:
         assert explanation.validated is False
         assert unrelated.validated is True
 
-    async def test_retracting_the_observation_invalidates_the_explanation_only(self):
+    async def test_retracting_the_observation_invalidates_the_explanation_only(
+        self, fact_repository, evidence_store
+    ):
         """Witness: the surrender is one-sided — the belief outlives its observation.
 
         The belief is about the user, not about the observation: ``user.sick``
         still stands after the location that prompted it is retracted. Only the
         explanation — the chain that named the observation — is invalidated.
         """
-        harness = Harness(response(SICK))
+        harness = Harness(response(SICK), repository=fact_repository, evidence=evidence_store)
         observation = await harness.fact_store.add_fact(HOME)
         (belief,) = await harness.service.abduce(observation)
         (explanation,) = harness.concepts.concepts
@@ -277,14 +298,18 @@ class TestRefutation:
 class TestARefutedBeliefIsNoLongerABelief:
     """The idempotence guard reads active facts only, so retraction frees the slug."""
 
-    async def test_a_refuted_belief_is_no_longer_a_reason_to_skip_a_new_candidate(self):
+    async def test_a_refuted_belief_is_no_longer_a_reason_to_skip_a_new_candidate(
+        self, fact_repository, evidence_store
+    ):
         """Witness: after retraction the same observation can be abduced again.
 
         The guard asks ``get_by_symbolic_repr``, which filters
         ``retracted_at IS NULL`` (``PostgresFactRepository``); the fake mirrors
         that query, so this asserts the real behaviour and not a looser fake.
         """
-        harness = Harness(response(SICK), response(SICK))
+        harness = Harness(
+            response(SICK), response(SICK), repository=fact_repository, evidence=evidence_store
+        )
         (first,) = await harness.service.abduce(HOME)
         assert await harness.provider.retract_fact(first.id) is True
         assert harness.active("user.sick") == []

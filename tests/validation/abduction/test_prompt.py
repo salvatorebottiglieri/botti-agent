@@ -16,7 +16,7 @@ from cortex.memory.inference import ContextPosterior
 from cortex.memory.inference.models import ContextState
 from cortex.memory.models import Fact, FactType
 from cortex.validation import MAX_HYPOTHESES, abduction_prompt, parse_hypotheses
-from cortex.validation.abduction import MAX_CLAUSES, MAX_CONTEXT_FACTS
+from cortex.validation.abduction_prompt import MAX_CLAUSES, MAX_CONTEXT_FACTS
 from cortex.validation.models import Hypothesis
 
 HOME = Fact(
@@ -215,6 +215,9 @@ class TestParseHypotheses:
         def raise_always(*args: object, **kwargs: object) -> object:
             raise RuntimeError("decoder exploded")
 
-        monkeypatch.setattr("cortex.validation.abduction.json.loads", raise_always)
+        # The parser reads ``json.loads`` off the module object, and
+        # ``cortex.validation.abduction_prompt`` is rebound to the exported
+        # function by the door, so the module is patched through ``json``.
+        monkeypatch.setattr(json, "loads", raise_always)
 
         assert parse_hypotheses("{}") == []

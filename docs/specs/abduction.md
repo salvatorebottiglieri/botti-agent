@@ -128,8 +128,11 @@ soon as its blockers are done.
 
 ## System Architecture
 
-Module: `cortex.validation.abduction`, one sub-module of `cortex.validation` beside the engine it
-uses (ADR-0028 § Decision 6). It adds no stored table: the candidate is a row in `facts` and a row
+Modules: `cortex.validation.abduction_prompt` (the prompt and the parser),
+`cortex.validation.abduction_gate` (the two engine calls) and
+`cortex.validation.abduction_service` (the one orchestration) — three sub-modules of
+`cortex.validation` beside the engine they use (ADR-0028 § Decision 6, split by #224).
+It adds no stored table: the candidate is a row in `facts` and a row
 in `concepts`, both existing (`003_facts.sql`). It adds one event type (`concept.abduced`), one
 entry in the validation module's protected contract in `pyproject.toml`, and one background loop in
 the composition root. The other
@@ -160,7 +163,7 @@ One edge is new: `validation --> memory` at runtime. It is not a new cycle: `mem
 `validation` only under `TYPE_CHECKING` (`context_provider.py`), which `exclude_type_checking_imports`
 drops, so `acyclic_siblings` stays green. The opposite placement (`cortex.memory.abduction` importing
 the engine) *would* close the cycle, which is why the module sits in `validation` (ADR-0028 §
-Decision 6). The validation module gains its protected contract, with `cortex.validation.abduction`
+Decision 6). The validation module gains its protected contract, with the three abduction modules
 added to it — importers `cortex.validation`, `cortex.main`, `cortex.cli` — so the gate cannot be
 reached from another module.
 
@@ -212,7 +215,7 @@ one the gate returned, and its source facts are the two rows it names.
 | It must always be true that a refuted belief disappears: retracting the belief soft-deletes it (`is_active()` false) and invalidates the explanation through `invalidate_from_fact`; retracting the observation invalidates the explanation and leaves the belief active | a retracted belief still active, or an explanation still validated after its source fact is retracted | `tests/validation/abduction/test_confirmation.py` |
 | It must always be true that the model never breaks a reasoning step: a provider error, a malformed or fenced JSON body, an empty list, more hypotheses than `MAX_HYPOTHESES`, or a clause over the engine's limits yields no write and no exception | a malformed response that raises out of `abduce`, or that stores a row | `tests/validation/abduction/test_service.py` |
 | It must always be true that what the model sees is the observation, the posterior and the background, and nothing else: the prompt carries the observation's natural and symbolic forms and the posterior line only when a posterior exists | a prompt without the observation, a prompt with a posterior line when `posterior is None`, or a background fact leaking from outside the injected list | `tests/validation/abduction/test_prompt.py` |
-| It must always be true that the abducer is reached only through its published door: `cortex.validation.abduction` is imported by `cortex.validation`, `cortex.main` and `cortex.cli` only | an import of `cortex.validation.abduction` from any other module | `pyproject.toml` contract *validation internals are private to validation*, run by `uv run lint-imports` in CI |
+| It must always be true that the abducer is reached only through its published door: `cortex.validation.abduction_gate`, `cortex.validation.abduction_prompt` and `cortex.validation.abduction_service` are imported by `cortex.validation`, `cortex.main` and `cortex.cli` only | an import of any of the three abduction modules from any other module | `pyproject.toml` contract *validation internals are private to validation*, run by `uv run lint-imports` in CI |
 
 ### Architecture notes
 

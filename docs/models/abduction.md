@@ -27,10 +27,10 @@ ADR-0028.
 | ID | Kind | Code | Source |
 |---|---|---|---|
 | Loop | symbol | src.cortex.main._abduction_loop | `src/cortex/main.py` |
-| Service | symbol | src.cortex.validation.abduction.AbductionService.abduce | `src/cortex/validation/abduction.py:300` |
-| Gate | symbol | src.cortex.validation.abduction.AbductionGate.judge | `src/cortex/validation/abduction.py:189` |
-| Prompt | symbol | src.cortex.validation.abduction.abduction_prompt | `src/cortex/validation/abduction.py:99` |
-| Parser | symbol | src.cortex.validation.abduction.parse_hypotheses | `src/cortex/validation/abduction.py:152` |
+| Service | symbol | src.cortex.validation.abduction_service.AbductionService.abduce | `src/cortex/validation/abduction_service.py:74` |
+| Gate | symbol | src.cortex.validation.abduction_gate.AbductionGate.judge | `src/cortex/validation/abduction_gate.py:33` |
+| Prompt | symbol | src.cortex.validation.abduction_prompt.abduction_prompt | `src/cortex/validation/abduction_prompt.py:63` |
+| Parser | symbol | src.cortex.validation.abduction_prompt.parse_hypotheses | `src/cortex/validation/abduction_prompt.py:116` |
 | fact_atom | symbol | src.cortex.validation.logic_engine.fact_atom | `src/cortex/validation/logic_engine.py` |
 | FactWrite | symbol | src.cortex.memory.fact_store.FactStore.add_fact | `src/cortex/memory/fact_store.py` |
 | ConceptWrite | symbol | src.cortex.memory.interfaces.ConceptRepository.store | `src/cortex/memory/interfaces.py` |
