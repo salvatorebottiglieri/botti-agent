@@ -54,4 +54,22 @@ Model skipped — no flow, no interaction, no state.
 
 ## Delivery
 
-To be filled by phase 6.
+- #213 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/230 · Model: n/a — no flow, no interaction, no state (the `Model skipped` line above) · Mutation: inference-test-debt-mutation-r3
+
+## As built
+
+Where the shipped change differs from the text above, and the measurement that moved it.
+
+- **The sharing mechanism is an import, not a `pytest.fixture`.** The approved Solution named a fixture; the fakes are
+  built inside the modules' `_service`/`_wired`/`_infer` helpers with arguments a fixture cannot supply, and 18 call
+  sites reach them that way. A fixture would have rewritten all of them for no behavioural gain, so the modules import
+  the classes from `conftest.py` (the form `tests/unit/hostaccess/` already uses). The stated intent — one fake for the
+  store contract, not one per module — is met; the Spec axis reviewed the deviation as `pass` / `advisory`.
+- **Two modules duplicated the fakes, not three, and it was 44 lines, not 33.** `test_store.py` builds the real
+  `PostgresCPTStore` over a `MagicMock` session. The count is the non-blank class bodies at `8170e28` (25 + 19); the
+  two copies had already drifted.
+- **The shared fake needed its own witness.** The mutation prover's first matrix (`inference-test-debt-mutation`) had
+  the control red and the `RuntimeError` mutant pinned, but both mutants of the shared fake stayed green: no test
+  discriminated the fake's accumulation or its type filter. `tests/memory/inference/test_fakes.py` pins the two
+  promises; `inference-test-debt-mutation-r3` re-runs all four and every mutant is pinned. (`-r2` is a mis-targeted
+  run of the same mutants against the `test_service.py` tests, kept in the store because the store is append-only.)
