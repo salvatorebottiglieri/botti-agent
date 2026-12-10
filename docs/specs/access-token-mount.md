@@ -123,7 +123,7 @@ runs one script and exits — never the long-running app. The invariant below pi
 | After the one-shot runs, the token path is a regular file, non-empty, mode 0600 | the path is a directory, empty, or mode 0644 | `tests/unit/test_access_paths_init.py::test_the_init_leaves_a_token_file_mode_0600` |
 | An empty directory at the token path is replaced by the file; a non-empty one is never deleted | the artifact survives, or the contents are lost, or the init exits 0 over a non-empty directory | `tests/unit/test_access_paths_init.py::test_an_empty_directory_is_replaced_by_the_file` and `::test_a_directory_with_content_is_left_alone` |
 | A second run keeps the token byte-for-byte (a re-run never rotates a live secret) | the second run rewrites the file | `tests/unit/test_access_paths_init.py::test_a_second_run_keeps_the_token` |
-| An existing token keeps its bytes but its mode and owner are repaired to 0600 / `UID_ARG`; an empty token file is not a live secret and is replaced | a 0644 token stays 0644, or an empty token survives the run | `tests/unit/test_access_paths_init.py::test_an_existing_token_is_repaired_not_rotated` and `::test_an_empty_token_file_is_replaced` |
+| An existing token keeps its bytes but its mode and owner are repaired to 0600 / `UID_ARG`; an empty token file is a write that died and is replaced (the one instant it is not, see the residual below) | a 0644 token stays 0644, or an empty token survives the run | `tests/unit/test_access_paths_init.py::test_an_existing_token_is_repaired_not_rotated` and `::test_an_empty_token_file_is_replaced` |
 | An interrupted run never leaves a half-written token: the token path is absent or complete, and the next run converges without a manual cleanup | a kill mid-write leaves a truncated token in place | `tests/unit/test_access_paths_init.py::test_an_interrupted_run_never_leaves_a_half_written_token` |
 | The token the one-shot writes is the token the sidecar reads without regenerating it (one contract, two generators) | `_read_or_create_token` rewrites or rejects it | `tests/unit/test_access_paths_init.py::test_the_sidecar_reads_the_init_token` |
 | The app starts only after the one-shot completed successfully, and the one-shot is not long-running | no `depends_on` edge, or a restart policy other than `"no"`, or a profile that hides the init | `tests/unit/test_docker_hygiene.py::test_the_access_paths_are_prepared_before_the_app_starts` |
@@ -147,7 +147,8 @@ red.
   string" and both must keep an existing file. The round-trip test is the contract.
 - **Recovery is one instruction**: `docker compose up`. It re-runs the one-shot, which removes the
   empty directory an earlier `up` left. A non-empty directory is the one case that needs a human, and
-  the error names the path — container and host form — and says why it was left alone.
+  the error names the path — container and host form — says it was left alone, and gives the one
+  command to run after removing it.
 - **One documented residual, not a coded race.** The sidecar creates its token with
   `O_CREAT|O_EXCL` and then writes it, so for the few microseconds between the two the file is empty.
   A one-shot starting in exactly that instant treats the empty file as broken, replaces it, and the

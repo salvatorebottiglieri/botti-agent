@@ -42,15 +42,17 @@ Behavior, in order:
    fresh home, and it costs nothing.)
 2. If a **directory** sits at `<config>/access-token`, `rmdir` it: that is the empty artifact of an
    earlier `up`. `rmdir` refuses a non-empty directory — the script must not try harder: it stops,
-   prints one line naming the path (container and host form) and saying the directory is not empty
-   and was left alone, and exits 1 (compose then holds the app back instead of starting it into a
-   broken mount).
+   prints one line naming the path (container and host form), saying the directory is not empty and
+   was left alone and giving the next command, and exits 1 (compose then holds the app back instead
+   of starting it into a broken mount).
 3. If `<config>/access-token` is missing **or empty**, create it: 32 random bytes, hex, one line,
    `umask 077`, `chown`ed to `$UID_ARG:$GID_ARG`, `chmod 0600`. The write goes to a scratch file in
    the same directory and is renamed into place with no-clobber, under a `trap` that removes the
-   scratch on any exit — an interrupted run never leaves a half-written token as the state, and
-   never overwrites a token another process created in the window. A non-empty token's bytes are
-   never rewritten: the sidecar may already be serving with it.
+   scratch on every exit the script can take — an interrupted run never leaves a half-written token
+   as the state. A `SIGKILL` bypasses the trap and leaves the scratch behind, which nothing reads:
+   the token path is still absent or complete. A non-empty token's bytes are never rewritten (the
+   sidecar may already be serving with it); the one instant it can be replaced is the empty file
+   the residual below describes.
 4. On **every** run, `chown` and `chmod 0600` the token that ends up there: mode and owner are
    repaired, the secret is not rotated.
 5. Exit 0.
@@ -74,7 +76,7 @@ the *only* service allowed to see the directory.
 +      mkdir -p /config /run/cortex
 +      chown $UID_ARG:$GID_ARG /config /run/cortex
 +      [ -d /config/access-token ] && rmdir /config/access-token     # the #216 artifact
-+      [ -s /config/access-token ] || create it: od … > scratch, chown/chmod, mv -n scratch token
++      [ -s /config/access-token ] || create it, scratch + mv -n     # step 3 below
 +      chown $UID_ARG:$GID_ARG /config/access-token; chmod 0600 …     # repair, never rotate
 +      exit 0                                                        # compose releases the app
    cortex (as today)
@@ -199,10 +201,16 @@ one-shot (`restart: "no"`, no `profiles`) and must run the shipped script.
 
 ## External fixtures
 
-None. The "external system" here is Docker itself, and it is not stood in for by a fixture: the
-tests run the real `docker/access-paths.sh` with the system `sh`, and the compose assertions read the
-real `docker-compose.yml`. The failure's before/after is measured against the real daemon, in the PR
-body, not pinned by a captured sample.
+No file stands in for a system the repo does not own: the tests run the real
+`docker/access-paths.sh` with the system `sh`, and the compose assertions read the real
+`docker-compose.yml`. The failure's before/after is measured against the real daemon, in the PR body.
+
+One inline stub, declared here because it is the only stand-in in the diff: in
+`test_an_interrupted_run_never_leaves_a_half_written_token`, a three-line `od` written into a
+temporary `bin` directory and prepended to `PATH` prints a fragment and then blocks, so the run can
+be killed inside the write window. Provenance `synthetic`: there is no captured sample of an
+interrupted `od` — the stub exists to hold one moment still, not to reproduce an external output, so
+it lives in the test and not in a fixtures manifest.
 
 ```json design
 {
@@ -265,6 +273,7 @@ body, not pinned by a captured sample.
       {"id": "paths.test_a_directory_with_content_is_left_alone", "module": "tests/unit/test_access_paths_init.py", "kind": "add"},
       {"id": "paths.test_a_second_run_keeps_the_token", "module": "tests/unit/test_access_paths_init.py", "kind": "add"},
       {"id": "paths.test_the_sidecar_reads_the_init_token", "module": "tests/unit/test_access_paths_init.py", "kind": "add"},
+      {"id": "paths.test_an_interrupted_run_never_leaves_a_half_written_token", "module": "tests/unit/test_access_paths_init.py", "kind": "add"},
       {"id": "hygiene.test_the_access_paths_are_prepared_before_the_app_starts", "module": "tests/unit/test_docker_hygiene.py", "kind": "add"},
       {"id": "hygiene.test_the_policy_never_enters_the_app", "module": "tests/unit/test_docker_hygiene.py", "kind": "add"},
       {"id": "hygiene._compose", "module": "tests/unit/test_docker_hygiene.py", "kind": "keep"},
@@ -302,7 +311,7 @@ body, not pinned by a captured sample.
         {"kind": "raises", "type": "subprocess.SubprocessError / OSError", "handled_at": "tests/unit/test_access_paths_init.py: pytest reports it"},
         {"kind": "effect", "type": "removes one empty directory, creates the file", "handled_at": null}
       ],
-      "residual": "same as the first: exit status plus the resulting filesystem are the contract"
+      "residual": "same as the first: exit status plus the resulting filesystem are the contract; the one stderr assertion lives in the next contract, which is the test that provokes the refusal"
     },
     {
       "site": "paths.test_a_directory_with_content_is_left_alone",
@@ -313,7 +322,7 @@ body, not pinned by a captured sample.
         {"kind": "raises", "type": "subprocess.SubprocessError / OSError", "handled_at": "tests/unit/test_access_paths_init.py: pytest reports it"},
         {"kind": "effect", "type": "the directory and its file are still there", "handled_at": null}
       ],
-      "residual": "same as the first: exit status plus the resulting filesystem are the contract"
+      "residual": "exit status plus the resulting filesystem are the contract; the one stderr assertion is that the message contains `access-token`, so a clearer message keeps it green"
     },
     {
       "site": "paths.test_a_second_run_keeps_the_token",
@@ -325,6 +334,17 @@ body, not pinned by a captured sample.
         {"kind": "effect", "type": "at most one write, on the first run", "handled_at": null}
       ],
       "residual": "same as the first: exit status plus the resulting filesystem are the contract"
+    },
+    {
+      "site": "paths.test_an_interrupted_run_never_leaves_a_half_written_token",
+      "call": "subprocess.Popen([\"sh\", SCRIPT, config, runtime], env={... PATH ...}) then os.killpg(..., signal.SIGKILL)",
+      "exits": [
+        {"kind": "returns", "type": "the killed run left no token and the next run wrote one", "handled_at": "tests/unit/test_access_paths_init.py: assert not token.exists(), then a second _run yields the 64-hex token"},
+        {"kind": "absent", "type": "the run never reached the write window (no scratch file to poll for)", "handled_at": "tests/unit/test_access_paths_init.py: the poll raises AssertionError naming the missing scratch file"},
+        {"kind": "raises", "type": "subprocess.SubprocessError / TimeoutExpired / OSError on killpg", "handled_at": "tests/unit/test_access_paths_init.py: a finally kills the group; pytest reports the error"},
+        {"kind": "effect", "type": "one process group killed, one scratch file left behind, read by nothing", "handled_at": null}
+      ],
+      "residual": "the stub `od` is the only thing that keeps the window open; the assertion is on the token path, so a slower machine makes the poll wait, not the test pass"
     },
     {
       "site": "paths.test_the_sidecar_reads_the_init_token",

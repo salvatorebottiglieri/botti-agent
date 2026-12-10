@@ -41,7 +41,7 @@ at the token path — the artifact of an earlier `up`, and the one shape `rmdir`
 can remove safely. When no token is there, or the one there is empty, it writes
 one — 32 random bytes, hex, mode 0600, owner the app user — to a scratch file and
 renames it into place with no-clobber, so a killed run never leaves a half-written
-token as the state and a token created in the window is not overwritten. On every
+token as the state. On every
 run it also repairs the mode and the owner of the token that ends up there: the
 secret is never rotated, so a running sidecar and the container keep agreeing. A
 directory that holds anything stops the run with a message naming the path, in
@@ -74,10 +74,12 @@ the policy file still never reaches the app. The default command stays
   token is what may occupy the path. The file is created by whichever starts
   first — `docker compose up` or `cortex-host-access` — and read by the other, so
   its format is one contract with two generators, pinned by a round-trip test
-  rather than by convention. The one-shot writes through a scratch file and
-  renames it into place with no-clobber, so an interrupted run cannot leave a
-  half-written token as the state and cannot overwrite one created in the window;
-  mode and owner are repaired on every run, the secret is never rotated.
+  rather than by convention. Mode and owner are repaired on every run, the secret
+  is never rotated. One residual is documented rather than coded (the spec's
+  Architecture notes): the sidecar's `O_CREAT|O_EXCL` makes the file empty for an
+  instant between create and write, and a one-shot starting in exactly that
+  instant replaces it — the sidecar then serves the token it holds in memory until
+  it is restarted once.
 - `~/.config/cortex` (the directory holding the policy) is mounted into one
   trusted, one-shot container and still never into the app. The hygiene test that
   used to say "no service mounts the config directory" now says "only the token
@@ -88,6 +90,7 @@ the policy file still never reaches the app. The default command stays
 - Recovery from a checkout broken by an earlier version is `docker compose up`:
   the one-shot removes the empty directory. A directory with content is the one
   case that needs a human, and the error says so.
-- Extends ADR-0027's Decisions 7 and 10 (the deployment half), recorded in that
-  record's § Amendments: the app's two mounts keep their read-only contract, the
-  one-shot is the third init service, and the ordering edge is now part of it.
+- Extends ADR-0027's Decisions 1, 7 and 10 (the deployment half), recorded in
+  that record's § Amendments: "the policy is never mounted" now means never into
+  the app, the app's two mounts keep their read-only contract, the one-shot is the
+  third init service, and the ordering edge is now part of it.

@@ -93,7 +93,7 @@ services:
         UID_ARG: ${UID_ARG:-1000}
         GID_ARG: ${GID_ARG:-1000}
     container_name: cortex-app
-    # Non-root, no capabilities, no escalation, read-only rootfs (#120, ADR-0025):
+    # Non-root, no capabilities, no escalation, read-only rootfs (#120, ADR-0027):
     # a container the model can be steered inside should have nothing to escalate
     # with. `/tmp` and the home directory are the two writable spots the app
     # needs (temp files, a cache dir); everything else writable is a mount below.
@@ -128,7 +128,7 @@ services:
       LOG_FORMAT: console
       # Pre-migration dumps write here; mounted from the host store below.
       SAFETY_STORE_DIR: /var/lib/cortex/safety
-      # Host access sidecar (ADR-0025). Off by default: the four filesystem
+      # Host access sidecar (ADR-0027). Off by default: the four filesystem
       # tools keep executing locally. On, they go over the socket below to the
       # host process, which owns the policy.
       ACCESS_ENABLED: ${ACCESS_ENABLED:-false}
