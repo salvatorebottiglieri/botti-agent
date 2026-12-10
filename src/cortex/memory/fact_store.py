@@ -115,7 +115,7 @@ class FactStore:
                 fact_updated = await self._fact_repo.update(existing.id, updates)
                 if not fact_updated:
                     logger.warning("Fact update not return the new fact")
-                    raise Exception("Fact update not return the new fact")
+                    raise RuntimeError("Fact update not return the new fact")
 
                 if self._evidence_store is None:
                     return fact_updated
@@ -197,7 +197,7 @@ class FactStore:
             )
             if updated is None:
                 logger.warning("Inferred fact update did not return the new fact")
-                raise Exception("Fact update not return the new fact")
+                raise RuntimeError("Fact update not return the new fact")
             return updated
 
         return await self._fact_repo.store(fact)
