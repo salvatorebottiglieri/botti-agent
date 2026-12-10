@@ -121,6 +121,8 @@ runs one script and exits — never the long-running app. The invariant below pi
 | After the one-shot runs, the token path is a regular file, non-empty, mode 0600 | the path is a directory, empty, or mode 0644 | `tests/unit/test_access_paths_init.py::test_the_init_leaves_a_token_file_mode_0600` |
 | An empty directory at the token path is replaced by the file; a non-empty one is never deleted | the artifact survives, or the contents are lost, or the init exits 0 over a non-empty directory | `tests/unit/test_access_paths_init.py::test_an_empty_directory_is_replaced_by_the_file` and `::test_a_directory_with_content_is_left_alone` |
 | A second run keeps the token byte-for-byte (a re-run never rotates a live secret) | the second run rewrites the file | `tests/unit/test_access_paths_init.py::test_a_second_run_keeps_the_token` |
+| An existing token keeps its bytes but its mode and owner are repaired to 0600 / `UID_ARG`; an empty token file is not a live secret and is replaced | a 0644 token stays 0644, or an empty token survives the run | `tests/unit/test_access_paths_init.py::test_an_existing_token_is_repaired_not_rotated` and `::test_an_empty_token_file_is_replaced` |
+| An interrupted run leaves the token either absent or complete, never half-written, and nothing else behind | a kill mid-write leaves a truncated token, or a scratch file survives | `tests/unit/test_access_paths_init.py::test_an_interrupted_run_leaves_no_temporary_file` and `::test_an_empty_token_file_is_replaced` |
 | The token the one-shot writes is the token the sidecar reads without regenerating it (one contract, two generators) | `_read_or_create_token` rewrites or rejects it | `tests/unit/test_access_paths_init.py::test_the_sidecar_reads_the_init_token` |
 | The app starts only after the one-shot completed successfully, and the one-shot is not long-running | no `depends_on` edge, or a restart policy other than `"no"`, or a profile that hides the init | `tests/unit/test_docker_hygiene.py::test_the_access_paths_are_prepared_before_the_app_starts` |
 | The app's two host mounts stay read-only and the config directory is mounted into no long-running service | the app gets a writable mount, or a second service mounts `~/.config/cortex` | `tests/unit/test_docker_hygiene.py::test_the_sidecar_socket_and_token_are_mounted_read_only` and `::test_the_policy_never_enters_the_app` |
@@ -132,15 +134,12 @@ red.
 
 ### Architecture notes
 
-- **No compose profile.** A service cannot conditionally mount: a profile for the host-access mounts
-  needs a second, duplicated `cortex` definition plus a new operator command (`--profile access up`),
-  and it removes the root-owned directory only for the operator who never enables access — the
-  operator who does enable it meets the same bug. The one-shot removes it for both. Full alternatives
-  in `docs/design/access-token-mount.md` (`## Decision`).
-- **`create_host_path: false` refused alone**, not in combination: it turns the silent directory into
-  a failed `up` on every fresh machine, since the default `up` would then require the sidecar to have
-  run first. The one-shot is what makes the source exist; a regression to the directory is caught by
-  the compose invariants above instead of by re-specifying the mount in long syntax.
+- **No compose profile.** A service cannot conditionally mount, so a profile for the host-access
+  mounts needs a second, duplicated `cortex` definition plus a new operator command
+  (`--profile access up`) — and it removes the root-owned directory only for the operator who never
+  enables access, while the operator who does enable it meets the same bug. The one-shot removes it
+  for both; the full argument, with `create_host_path: false` as the other rejected shape, is
+  ADR-0029 § Alternatives rejected.
 - **Two token generators, one contract.** The sidecar keeps creating the token on a host-only install,
   the one-shot creates it on a fresh `up`; both must produce "a non-empty, whitespace-free random
   string" and both must keep an existing file. The round-trip test is the contract.

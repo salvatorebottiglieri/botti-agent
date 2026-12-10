@@ -19,11 +19,12 @@ wiring, the hygiene invariants, this record and the docs). Spec:
 Since ADR-0027 the app bind-mounts two host paths read-only: the sidecar's socket
 directory (`${XDG_RUNTIME_DIR:-/run/user/1000}/cortex`) and the bearer token file
 (`${HOME}/.config/cortex/access-token`). Docker creates a missing bind source as
-an empty **directory**; for the token file that is the bug — the sidecar cannot
-create its token there and exits `IsADirectoryError`, and the operator is left
-with `sudo rmdir` as the only way forward. The README's "start the sidecar before
-the first `up`" was a documentation workaround: it asked every operator, including
-the ones who never enable host access, to perform a step in the right order.
+an empty **directory**; for the token file that is the #216 failure — the sidecar
+cannot create its token there, and the README's "start the sidecar before the
+first `up`" asked every operator to perform a step in the right order. The
+measured failure and the shape are in
+[`docs/specs/access-token-mount.md`](../specs/access-token-mount.md) § System
+Architecture.
 
 The constraint that decides the shape: a compose service cannot conditionally
 mount. `volumes:` has no condition; `profiles:` selects whole services. So "the
@@ -69,7 +70,10 @@ the policy file still never reaches the app. The default command stays
   token is what may occupy the path. The file is created by whichever starts
   first — `docker compose up` or `cortex-host-access` — and read by the other, so
   its format is one contract with two generators, pinned by a round-trip test
-  rather than by convention.
+  rather than by convention. The one-shot writes through a scratch file and
+  renames it into place with no-clobber, so an interrupted run cannot leave a
+  half-written token as the state and cannot overwrite one created in the window;
+  mode and owner are repaired on every run, the secret is never rotated.
 - `~/.config/cortex` (the directory holding the policy) is mounted into one
   trusted, one-shot container and still never into the app. The hygiene test that
   used to say "no service mounts the config directory" now says "only the token
@@ -80,5 +84,6 @@ the policy file still never reaches the app. The default command stays
 - Recovery from a checkout broken by an earlier version is `docker compose up`:
   the one-shot removes the empty directory. A directory with content is the one
   case that needs a human, and the error says so.
-- Extends ADR-0027 § Docker hygiene (the deployment half): the sidecar's two
-  mounts keep their read-only contract, and the ordering edge is now part of it.
+- Extends ADR-0027's Decisions 7 and 10 (the deployment half), recorded in that
+  record's § Amendments: the app's two mounts keep their read-only contract, the
+  one-shot is the third init service, and the ordering edge is now part of it.

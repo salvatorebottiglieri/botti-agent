@@ -19,35 +19,13 @@ must not exist.
 ## Shape
 
 One **one-shot** service, `access-paths`, runs `docker/access-paths.sh` as root before the app
-starts, and the app declares it as a completed dependency:
+starts, and the app declares it as a completed dependency (`depends_on: access-paths: condition:
+service_completed_successfully`). The service definition is in `docker-compose.yml`: `/config` is
+`${HOME}/.config/cortex` read-write, `/run/cortex` is `${XDG_RUNTIME_DIR:-/run/user/1000}/cortex`
+read-write, the script itself is mounted read-only, `user: "0:0"` (a docker-created path is
+root-owned) and `restart: "no"`.
 
-```yaml
-  # One-shot: docker creates a missing bind source as a root-owned directory. The
-  # token and the socket directory must be the host user's and must already exist
-  # when the app's read-only mounts attach (#216).
-  access-paths:
-    image: busybox:1.36
-    container_name: cortex-access-paths
-    user: "0:0"
-    environment:
-      UID_ARG: ${UID_ARG:-1000}
-      GID_ARG: ${GID_ARG:-1000}
-    volumes:
-      - ${HOME}/.config/cortex:/config:rw
-      - ${XDG_RUNTIME_DIR:-/run/user/1000}/cortex:/run/cortex:rw
-      - ./docker/access-paths.sh:/access-paths.sh:ro
-    command: ["sh", "/access-paths.sh"]
-    restart: "no"
-```
-
-and, in `cortex.depends_on`, the edge the other one-shots already have:
-
-```yaml
-      access-paths:
-        condition: service_completed_successfully
-```
-
-The script is ~30 lines of POSIX shell. Its contract is postconditions, not a signature:
+The script is ~50 lines of POSIX shell. Its contract is postconditions, not a signature:
 
 | Input | Default | Meaning |
 |---|---|---|
@@ -64,12 +42,18 @@ Behavior, in order:
    fresh home, and it costs nothing.)
 2. If a **directory** sits at `<config>/access-token`, `rmdir` it: that is the empty artifact of an
    earlier `up`. `rmdir` refuses a non-empty directory — the script must not try harder: it stops,
-   prints one line naming the path and saying the directory is not empty and was left alone, and
-   exits 1 (compose then holds the app back instead of starting it into a broken mount).
-3. If no file exists at `<config>/access-token`, create it: 32 random bytes, hex, one line,
-   `umask 077`, mode 0600, owner `$UID_ARG:$GID_ARG`. **An existing token is never rewritten and
-   never chowned to a different value of the secret**: the sidecar may already be serving with it.
-4. Exit 0.
+   prints one line naming the path (container and host form) and saying the directory is not empty
+   and was left alone, and exits 1 (compose then holds the app back instead of starting it into a
+   broken mount).
+3. If `<config>/access-token` is missing **or empty**, create it: 32 random bytes, hex, one line,
+   `umask 077`, `chown`ed to `$UID_ARG:$GID_ARG`, `chmod 0600`. The write goes to a scratch file in
+   the same directory and is renamed into place with no-clobber, under a `trap` that removes the
+   scratch on any exit — an interrupted run never leaves a half-written token as the state, and
+   never overwrites a token another process created in the window. A non-empty token's bytes are
+   never rewritten: the sidecar may already be serving with it.
+4. On **every** run, `chown` and `chmod 0600` the token that ends up there: mode and owner are
+   repaired, the secret is not rotated.
+5. Exit 0.
 
 The token's format contract is the sidecar's (`_read_or_create_token`: a stripped, non-empty string;
 `read_token` raises on empty). The script writes 64 hex characters — the same shape
@@ -90,8 +74,8 @@ the *only* service allowed to see the directory.
 +      mkdir -p /config /run/cortex
 +      chown $UID_ARG:$GID_ARG /config /run/cortex
 +      [ -d /config/access-token ] && rmdir /config/access-token     # the #216 artifact
-+      [ -e /config/access-token ] || od -An -tx1 -N32 /dev/urandom | tr -d ' \n' > token
-+      chmod 0600 /config/access-token
++      [ -s /config/access-token ] || create it: od … > scratch, chown/chmod, mv -n scratch token
++      chown $UID_ARG:$GID_ARG /config/access-token; chmod 0600 …     # repair, never rotate
 +      exit 0                                                        # compose releases the app
    cortex (as today)
      read_token(ACCESS_TOKEN_FILE)          # only when ACCESS_ENABLED=true; unchanged
@@ -135,6 +119,10 @@ def test_an_empty_directory_is_replaced_by_the_file(tmp_path: Path) -> None: ...
 def test_a_directory_with_content_is_left_alone(tmp_path: Path) -> None: ...
 def test_a_second_run_keeps_the_token(tmp_path: Path) -> None: ...
 def test_the_sidecar_reads_the_init_token(tmp_path: Path) -> None: ...
+# added by the first review round: the repair path and the interrupted run
+def test_an_existing_token_is_repaired_not_rotated(tmp_path: Path) -> None: ...
+def test_an_empty_token_file_is_replaced(tmp_path: Path) -> None: ...
+def test_an_interrupted_run_leaves_no_temporary_file(tmp_path: Path) -> None: ...
 
 # tests/unit/test_docker_hygiene.py
 def test_the_access_paths_are_prepared_before_the_app_starts() -> None: ...
@@ -257,7 +245,7 @@ body, not pinned by a captured sample.
     {
       "module": "tests/unit/test_access_paths_init.py",
       "language": "python",
-      "code": "def test_the_init_leaves_a_token_file_mode_0600(tmp_path: Path) -> None: ...\n\ndef test_an_empty_directory_is_replaced_by_the_file(tmp_path: Path) -> None: ...\n\ndef test_a_directory_with_content_is_left_alone(tmp_path: Path) -> None: ...\n\ndef test_a_second_run_keeps_the_token(tmp_path: Path) -> None: ...\n\ndef test_the_sidecar_reads_the_init_token(tmp_path: Path) -> None: ..."
+      "code": "def test_the_init_leaves_a_token_file_mode_0600(tmp_path: Path) -> None: ...\n\ndef test_an_empty_directory_is_replaced_by_the_file(tmp_path: Path) -> None: ...\n\ndef test_a_directory_with_content_is_left_alone(tmp_path: Path) -> None: ...\n\ndef test_a_second_run_keeps_the_token(tmp_path: Path) -> None: ...\n\ndef test_the_sidecar_reads_the_init_token(tmp_path: Path) -> None: ...\n\ndef test_an_existing_token_is_repaired_not_rotated(tmp_path: Path) -> None: ...\n\ndef test_an_empty_token_file_is_replaced(tmp_path: Path) -> None: ...\n\ndef test_an_interrupted_run_leaves_no_temporary_file(tmp_path: Path) -> None: ..."
     },
     {
       "module": "tests/unit/test_docker_hygiene.py",

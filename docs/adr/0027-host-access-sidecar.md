@@ -234,3 +234,15 @@ statements this work extends, instead of editing them in place.
   host call. The `run_chat` drain accumulates its question as the turn's
   message, exactly as it already did for `ask_user`; `trace` capture and
   audit know the event too (#204, #205).
+- **Decision 7 and Decision 10, extended by [ADR-0029](0029-access-paths-init.md)** —
+  the app's two host access mounts stay read-only (the mount contract of
+  Decision 7 for the app is unchanged), but the directory that holds the token
+  is now also mounted **read-write** into one one-shot `access-paths`
+  container. It hands that directory and the socket directory to the host user
+  and creates the token (mode 0600) before the app starts, so a missing bind
+  source is never left as a root-owned directory (the #216 failure). "Two
+  one-shot init services" in Decision 10 is **three**. The policy still never
+  reaches the app: the widening is one container that runs a shipped script and
+  exits, pinned one-shot by
+  `tests/unit/test_docker_hygiene.py::test_the_policy_never_enters_the_app`.
+  The README's "start the sidecar before the first `up`" step is gone.

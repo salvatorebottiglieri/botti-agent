@@ -123,12 +123,11 @@ identity that enforces a policy only you own. Three steps:
    directory is the safety store, mounted read-write into the container, and a
    trail the container can rewrite is not evidence. Without a policy file it
    answers `503` and nothing executes. Compose's one-shot `access-paths`
-   prepares `~/.config/cortex/access-token` (mode 0600) and
-   `$XDG_RUNTIME_DIR/cortex` before the app starts, so the token is created by
-   whichever starts first — `docker compose up` or `cortex-host-access` — and
-   read by the other. If an older checkout left a directory where the token
-   belongs, the next `docker compose up` removes it; a directory that holds
-   something is reported and left alone.
+   creates `~/.config/cortex/access-token` (mode 0600) and the socket directory
+   before the app starts, so the sidecar and the container share the file
+   whichever runs first. A checkout a missing token left broken — a root-owned
+   directory where the file belongs — heals on the next `docker compose up`; if
+   that directory holds something, `up` says so and stops.
 
 3. **Turn it on in the container**: set `ACCESS_ENABLED=true` (in `.env` or the
    environment) and restart. Compose mounts the socket directory and the token
@@ -168,6 +167,7 @@ evidence, rules, minions, eval, trace, safety net).
 | [0020](docs/adr/0020-learned-rules.md) | Learned rules — staged, scored by outcome |
 | [0021](docs/adr/0021-safety-net.md) | Safety net — external backups, fail-closed migrations, deny-list shell guard |
 | [0027](docs/adr/0027-host-access-sidecar.md) | Host access sidecar — policy and consent at a process boundary |
+| [0029](docs/adr/0029-access-paths-init.md) | Access paths prepared by a one-shot, not a compose profile |
 
 (Full list, 0001–0027, in the folder.)
 
