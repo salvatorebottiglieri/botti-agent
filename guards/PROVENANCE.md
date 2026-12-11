@@ -12,12 +12,7 @@ runs must be the same bytes.
 | `guards/check_design.py` | `agentic-workflow/guards/check_design.py` | `2a3bb3bb0a543bb9d5a2749113e8c14d5b4b83c9` | 2026-12-11 |
 | `guards/model_facts_python.py` | `agentic-workflow/guards/model_facts_python.py` | `2a3bb3bb0a543bb9d5a2749113e8c14d5b4b83c9` | 2026-12-11 |
 
-Why a copy, not a clone or submodule: `agentic-workflow` is private, so a clone
-step needs a PAT in `secrets` and breaks on fork pull requests; a submodule has
-the same credential problem plus an uninitialised checkout. The public
-`agentic-dev-kit` export has no `system_map.py`, so it cannot stand in. The copy
-is the only shape whose failure mode is a stale copy — visible, mechanical,
-fixed in one command — rather than a job that cannot run at all.
+Why a copy rather than a clone, a submodule or a pinning wrapper: ADR-0031.
 
 How to refresh:
 

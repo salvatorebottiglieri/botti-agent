@@ -111,7 +111,7 @@ with the importing module's ancestors, so `import logging` inside
 package and the map reported a cycle that did not exist. The choice, its rejected alternatives, its consequences and
 the owner's sign-off are `## Decision` in
 [`docs/design/guards-ci.md`](../design/guards-ci.md); the durable record is
-[ADR-0030](../adr/0030-guards-vendored-for-ci.md).
+[ADR-0031](../adr/0031-guards-vendored-for-ci.md).
 
 ### Facts source
 

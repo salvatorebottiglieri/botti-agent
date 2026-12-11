@@ -1,12 +1,19 @@
-# ADR-0030: The guards are a verbatim copy, pinned and attributed
+# ADR-0031: The guards are a verbatim copy, pinned and attributed
 
 ## Status
 
-Accepted (2026-12-11). Owner sign-off, issue #229 (verbatim):
+Accepted (2026-12-11) — the implementation day. The choice was delegated, not
+made by the implementer. The owner's issue #229 (2026-12-10) carries the two
+command lines, both written against a repository-local `guards/` path:
 
 > "generate `docs/models/README.md` (`python3 guards/system_map.py --write`) and commit it"
 >
 > "add both checks to `.github/workflows/ci.yml` (a `guards` job: `system_map.py --check`, `check_design.py --gate`, `check_model.py --gate`, and `docker compose config -q`)"
+
+and the owner's orchestration brief to the implementation agent (2026-12-10)
+names the decision and the alternatives to weigh, verbatim:
+
+> "Weigh vendoring a copy under `guards/`, a `git clone` step of the workflow repo, or a small local wrapper that pins the guards' version; record the choice as a load-bearing `## Decision` with consequences."
 
 Spec: [`docs/specs/guards-ci.md`](../specs/guards-ci.md). Design:
 [`docs/design/guards-ci.md`](../design/guards-ci.md).
@@ -32,11 +39,9 @@ and the refresh command: it is the refresh contract. CI runs the scripts from
 the checkout, so the job needs no dependency install, no secret and no network.
 
 The copy is verbatim because a copy that is edited is a fork nobody refreshes:
-the code the session runs and the code CI runs must be the same bytes. It is
-refreshed by copying the four files, bumping the `Commit` column, regenerating
-`docs/models/README.md` with `python3 guards/system_map.py --write`, and running
-`uv run pytest tests/unit/test_guards_ci.py -q` — the exact command lives only
-in `guards/PROVENANCE.md`, so there is one home for it.
+the code the session runs and the code CI runs must be the same bytes. The
+refresh command, the pin's table and the offline-equality caveat live in
+`guards/PROVENANCE.md`, their one home.
 
 ## Alternatives considered
 
