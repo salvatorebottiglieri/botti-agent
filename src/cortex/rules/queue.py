@@ -11,9 +11,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Sequence
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from enum import StrEnum
 from typing import Any
 from uuid import UUID
 
@@ -21,7 +19,7 @@ from cortex.db.session import DbSession
 from cortex.rules.attribution import AttributionRun
 from cortex.rules.constants import VALIDITY_WINDOW
 from cortex.rules.interfaces import FeedbackQueue
-from cortex.rules.models import Rule
+from cortex.rules.models import QueuedFeedback, QueuedFeedbackStatus, Rule
 from cortex.rules.service import RuleService
 
 logger = logging.getLogger(__name__)
@@ -34,28 +32,6 @@ _QUEUE_COLUMNS = (
 
 def _utcnow() -> datetime:
     return datetime.now(UTC)
-
-
-class QueuedFeedbackStatus(StrEnum):
-    """Where a queued turn sits: waiting, attributed, or too old to be."""
-
-    PENDING = "pending"
-    ATTRIBUTED = "attributed"
-    DROPPED = "dropped"
-
-
-@dataclass(frozen=True)
-class QueuedFeedback:
-    """One turn waiting for attribution, with the bundle it could see."""
-
-    session_id: UUID
-    rule_ids: tuple[UUID, ...]
-    assistant_turn: str
-    user_reply: str
-    status: QueuedFeedbackStatus = QueuedFeedbackStatus.PENDING
-    occurred_at: datetime = field(default_factory=lambda: datetime.now(UTC))
-    attributed_at: datetime | None = None
-    id: UUID | None = None
 
 
 class PostgresFeedbackQueue(FeedbackQueue):

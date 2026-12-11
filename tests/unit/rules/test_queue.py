@@ -20,14 +20,15 @@ from cortex.db.session import DbSession
 from cortex.rules.attribution import AttributionRun
 from cortex.rules.constants import VALIDITY_WINDOW
 from cortex.rules.feedback import AttributedUse, Feedback
-from cortex.rules.models import Rule, RuleSpec, RuleUse, UseOutcome
-from cortex.rules.queue import (
-    FeedbackDrain,
-    PostgresFeedbackQueue,
+from cortex.rules.models import (
     QueuedFeedback,
     QueuedFeedbackStatus,
-    enqueue_turn,
+    Rule,
+    RuleSpec,
+    RuleUse,
+    UseOutcome,
 )
+from cortex.rules.queue import FeedbackDrain, PostgresFeedbackQueue, enqueue_turn
 from cortex.rules.repository import PostgresRuleRepository
 from cortex.rules.service import RuleService
 from tests.unit.rules.fakes import (

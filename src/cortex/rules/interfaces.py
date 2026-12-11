@@ -5,13 +5,9 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from datetime import datetime
-from typing import TYPE_CHECKING
 from uuid import UUID
 
-from cortex.rules.models import Rule, RuleState, RuleUse
-
-if TYPE_CHECKING:
-    from cortex.rules.queue import QueuedFeedback
+from cortex.rules.models import QueuedFeedback, Rule, RuleState, RuleUse
 
 
 class RuleRepository(ABC):

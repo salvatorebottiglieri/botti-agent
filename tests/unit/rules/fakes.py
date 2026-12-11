@@ -17,8 +17,13 @@ from uuid import UUID, uuid4
 from cortex.llm.base import LLMClient
 from cortex.llm.models import ChatMessage, ChatResult, Role
 from cortex.rules.interfaces import FeedbackQueue, RuleRepository
-from cortex.rules.models import Rule, RuleState, RuleUse
-from cortex.rules.queue import QueuedFeedback, QueuedFeedbackStatus
+from cortex.rules.models import (
+    QueuedFeedback,
+    QueuedFeedbackStatus,
+    Rule,
+    RuleState,
+    RuleUse,
+)
 
 
 class DuplicateUseError(RuntimeError):

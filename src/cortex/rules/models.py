@@ -95,3 +95,25 @@ class RuleUse:
     occurred_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     id: int | None = None
     feedback_id: UUID | None = None
+
+
+class QueuedFeedbackStatus(StrEnum):
+    """Where a queued turn sits: waiting, attributed, or too old to be."""
+
+    PENDING = "pending"
+    ATTRIBUTED = "attributed"
+    DROPPED = "dropped"
+
+
+@dataclass(frozen=True)
+class QueuedFeedback:
+    """One turn waiting for attribution, with the bundle it could see."""
+
+    session_id: UUID
+    rule_ids: tuple[UUID, ...]
+    assistant_turn: str
+    user_reply: str
+    status: QueuedFeedbackStatus = QueuedFeedbackStatus.PENDING
+    occurred_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    attributed_at: datetime | None = None
+    id: UUID | None = None
