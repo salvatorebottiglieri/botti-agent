@@ -95,6 +95,31 @@ jobs:
       - name: Run lint-imports
         run: uv run lint-imports
 
+  guards:
+    name: Guards (map, design, model, compose)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The model index is the tree's projection
+        run: python3 guards/system_map.py --check --strict-cycles
+
+      - name: Every design passes its gate
+        run: |
+          set -euo pipefail
+          for f in docs/design/*.md; do python3 guards/check_design.py "$f" . --gate; done
+
+      - name: Every model passes its gate
+        run: |
+          set -euo pipefail
+          for f in docs/models/*.md; do
+            if [ "$(basename "$f")" = "README.md" ]; then continue; fi
+            python3 guards/check_model.py "$f" --root . --gate
+          done
+
+      - name: The compose file parses
+        run: docker compose config -q
+
   build:
     name: Docker build
     runs-on: ubuntu-latest
