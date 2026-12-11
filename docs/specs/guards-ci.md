@@ -151,4 +151,12 @@ checkboxes (#229), so they share one ticket and one Delivery row.
 
 ## Delivery
 
-To be filled by phase 6.
+Measured on this branch, and in the PR body with the commands: `python3
+guards/system_map.py --check --strict-cycles` prints `system-map: ok (198
+modules, 0 cycles)` and exits 0, against `STALE` and exit 1 on
+`origin/develop@cd1bca6`; a hand-edited level is `STALE` and exit 1, two
+modules importing each other are `exit 3` (and never `STALE`), and an
+unreadable `--facts` file is exit 2. The gate is pinned by the
+`guards-ci-mutation-r1` matrix: control red, 6/6 mutants pinned.
+
+- #229 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/235 · Model: n/a — no new entity or state machine (the spec's `## Model` skip) · Mutation: guards-ci-mutation-r1
