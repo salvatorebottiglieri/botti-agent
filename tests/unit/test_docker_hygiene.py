@@ -11,8 +11,8 @@ allowed to, and as one-shot.
 
 A compose file is only as true as the next edit; these assertions are what keeps
 the next edit honest. `docker compose config -q` is the other half of the check —
-it validates the file with compose's own parser, no daemon needed — and it runs by
-hand and in the task's gate list, not in this suite: CI has no compose step.
+it validates the file with compose's own parser, no daemon needed — and it runs in
+the `guards` job of CI; this suite asserts the file's shape, not its parse.
 
 The build context is the same boundary's other direction (#214): `.dockerignore`
 decides what leaves this machine for the daemon, and a context that still

@@ -30,3 +30,9 @@ whenever the rule system changes (ADR-0020, issue #130).
 The backup/snapshot/journal safety net is specified in `docs/specs/safety-net.md` — the single
 source of truth for its store layout, backup contract, pre-migration policy, and shell guard.
 Update that document whenever the safety net changes (ADR-0021, issues #145–#148).
+
+### Guards
+
+The CI gate and the vendored guards are specified in `docs/specs/guards-ci.md` — the single
+source of truth for the guard set, the vendored pin and the `guards` job. Update that document
+whenever `guards/` or the `guards` job changes (ADR-0031, issue #229).
