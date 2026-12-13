@@ -4,6 +4,7 @@
 library;
 
 import '../api/models.dart';
+import '../api/think.dart';
 
 /// Where a turn stands.
 enum TurnStatus {
@@ -185,6 +186,7 @@ class Turn {
     required this.id,
     required this.userMessage,
     this.parts = const <TurnPart>[],
+    this.reasoning = '',
     this.status = TurnStatus.streaming,
     this.thinking = false,
     this.done,
@@ -194,6 +196,10 @@ class Turn {
   final String id;
   final String userMessage;
   final List<TurnPart> parts;
+
+  /// The model's reasoning for this turn, stripped out of the text it streamed.
+  /// Shown behind a toggle, never as the answer.
+  final String reasoning;
   final TurnStatus status;
 
   /// The loop is on an iteration with no text yet: show the thinking state.
@@ -239,6 +245,7 @@ class Turn {
 
   Turn copyWith({
     List<TurnPart>? parts,
+    String? reasoning,
     TurnStatus? status,
     bool? thinking,
     DoneInfo? done,
@@ -248,6 +255,7 @@ class Turn {
       id: id,
       userMessage: userMessage,
       parts: parts ?? this.parts,
+      reasoning: reasoning ?? this.reasoning,
       status: status ?? this.status,
       thinking: thinking ?? this.thinking,
       done: done ?? this.done,
@@ -316,36 +324,35 @@ class ChatState {
 
   /// Build the turn list from a session's stored messages. History carries no
   /// tool events — those live only in the stream (and in a trace) — so a
-  /// reopened turn is its text.
+  /// reopened turn is its text, with the reasoning the stored text still holds
+  /// kept out of it.
   static ChatState fromConversation(SessionConversation conversation, {String? currentSessionId}) {
     final turns = <Turn>[];
-    Turn? open;
     for (final message in conversation.messages) {
       if (message.isUser) {
-        open = Turn(
-          id: 'history-${message.id}',
-          userMessage: message.content,
-          status: TurnStatus.complete,
-        );
-        turns.add(open);
-        open = null;
-        continue;
-      }
-      if (message.content.trim().isEmpty) continue;
-      final part = TextPart(id: 'history-${message.id}', text: message.content);
-      if (open != null) {
-        open = open.copyWith(parts: <TurnPart>[...open.parts, part]);
-        turns[turns.length - 1] = open;
-      } else {
         turns.add(
           Turn(
-            id: 'history-turn-${message.id}',
-            userMessage: '',
-            parts: <TurnPart>[part],
+            id: 'history-${message.id}',
+            userMessage: message.content,
             status: TurnStatus.complete,
           ),
         );
+        continue;
       }
+      if (message.content.trim().isEmpty) continue;
+      final split = ThinkText.split(message.content);
+      turns.add(
+        Turn(
+          id: 'history-turn-${message.id}',
+          userMessage: '',
+          reasoning: split.reasoning,
+          parts: <TurnPart>[
+            if (split.answer.trim().isNotEmpty)
+              TextPart(id: 'history-${message.id}', text: split.answer),
+          ],
+          status: TurnStatus.complete,
+        ),
+      );
     }
     return ChatState(
       sessionId: conversation.session.id,

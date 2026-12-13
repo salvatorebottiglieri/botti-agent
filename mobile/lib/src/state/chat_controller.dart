@@ -7,6 +7,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/cortex_api.dart';
+import '../api/think.dart';
 import '../api/turn_event.dart';
 import 'chat_state.dart';
 import 'providers.dart';
@@ -22,6 +23,10 @@ final NotifierProvider<ChatController, ChatState> chatProvider =
 class ChatController extends Notifier<ChatState> {
   StreamSubscription<TurnEvent>? _subscription;
   int _sequence = 0;
+
+  /// Splits reasoning out of the text of the turn being streamed. Reset per
+  /// turn: its state is the tail of a tag cut across two deltas.
+  ThinkSplitter _splitter = ThinkSplitter();
 
   @override
   ChatState build() {
@@ -136,6 +141,7 @@ class ChatController extends Notifier<ChatState> {
 
   void _runTurn(String sessionId, String message) {
     final turn = Turn(id: 'turn-${_sequence++}', userMessage: message);
+    _splitter = ThinkSplitter();
     state = state.copyWith(
       turns: <Turn>[...state.turns, turn],
       clearError: true,
@@ -160,7 +166,7 @@ class ChatController extends Notifier<ChatState> {
 
       case TextDeltaEvent(:final delta):
         if (delta.isEmpty) return;
-        _replaceTurn(turnId, _appendText(turn, delta));
+        _replaceTurn(turnId, _absorb(turn, _splitter.feed(delta)));
 
       case ToolStartEvent(:final toolName, :final toolCallId):
         _replaceTurn(
@@ -270,7 +276,7 @@ class ChatController extends Notifier<ChatState> {
     if (turn.status == TurnStatus.streaming) {
       _replaceTurn(
         turnId,
-        turn.copyWith(
+        _absorb(turn, _splitter.flush()).copyWith(
           status: TurnStatus.incomplete,
           thinking: false,
           note: 'The stream ended without a done frame. The session is still usable.',
@@ -287,24 +293,41 @@ class ChatController extends Notifier<ChatState> {
       toolCalls: event.toolCalls,
       iterations: event.iterations,
     );
-    final hasQuestion = turn.parts.any((p) => p is AskUserPart || p is ConsentPart);
-    final hasText = turn.parts.any((p) => p is TextPart);
+    final absorbed = _absorb(turn, _splitter.flush());
+    final split = ThinkText.split(event.finalMessage);
+    final hasQuestion = absorbed.parts.any((p) => p is AskUserPart || p is ConsentPart);
+    final hasText = absorbed.parts.any((p) => p is TextPart);
     // Non-streaming answers (`stream: false`) arrive only in the done frame.
-    final needsText = !hasText && !hasQuestion && event.finalMessage.isNotEmpty;
-    return turn.copyWith(
+    final needsText = !hasText && !hasQuestion && split.answer.isNotEmpty;
+    return absorbed.copyWith(
       done: done,
       thinking: false,
-      status: turn.awaitingAnswer ? TurnStatus.awaitingAnswer : TurnStatus.complete,
+      // `final_message` is the whole content, so a block in it is the complete
+      // reasoning: the stream's may have been cut short by the same frame.
+      reasoning: split.reasoning.isEmpty ? null : split.reasoning,
+      status: absorbed.awaitingAnswer ? TurnStatus.awaitingAnswer : TurnStatus.complete,
       parts: needsText
           ? <TurnPart>[
-              ...turn.parts,
-              TextPart(id: '${turn.id}-done', text: event.finalMessage),
+              ...absorbed.parts,
+              TextPart(id: '${absorbed.id}-done', text: split.answer),
             ]
-          : turn.parts,
+          : absorbed.parts,
     );
   }
 
-  Turn _appendText(Turn turn, String delta) {
+  /// Add one split chunk to the turn: reasoning accumulates beside the text,
+  /// the answer appends to the last text run (or starts a new one).
+  Turn _absorb(Turn turn, ThinkSplit chunk) {
+    if (chunk.isEmpty) return turn;
+    final reasoning = chunk.reasoning.isEmpty ? turn.reasoning : '${turn.reasoning}${chunk.reasoning}';
+    return turn.copyWith(
+      parts: chunk.answer.isEmpty ? turn.parts : _appendAnswer(turn, chunk.answer),
+      reasoning: reasoning,
+      thinking: false,
+    );
+  }
+
+  List<TurnPart> _appendAnswer(Turn turn, String delta) {
     final last = turn.parts.isEmpty ? null : turn.parts.last;
     final parts = <TurnPart>[...turn.parts];
     if (last is TextPart) {
@@ -312,7 +335,7 @@ class ChatController extends Notifier<ChatState> {
     } else {
       parts.add(TextPart(id: '${turn.id}-text-${parts.length}', text: delta));
     }
-    return turn.copyWith(parts: parts, thinking: false);
+    return parts;
   }
 
   Turn _resolveTool(Turn turn, ToolDoneEvent event) {

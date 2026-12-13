@@ -247,6 +247,9 @@ abstract final class CortexMotion {
   /// The caret's blink half-cycle.
   static const Duration caretBlink = Duration(milliseconds: 700);
 
+  /// How far a live marker fades between breaths (the reasoning row's dot).
+  static const double breathMinOpacity = 0.35;
+
   /// Goal polling while a goal is open.
   static const Duration goalPoll = Duration(seconds: 2);
 

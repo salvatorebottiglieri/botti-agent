@@ -47,12 +47,16 @@ class FakeCortexApi implements CortexApi {
     ),
     this.sessions = const <Session>[],
     this.goals = const <Goal>[],
+    this.storedMessages = const <ChatMessage>[],
   });
 
   Session session;
   Health healthResponse;
   List<Session> sessions;
   List<Goal> goals;
+
+  /// What `getSession` answers with: a reopened session's stored messages.
+  List<ChatMessage> storedMessages;
 
   /// The messages and sessions the screen sent, in order.
   final List<String> sentMessages = <String>[];
@@ -110,9 +114,7 @@ class FakeCortexApi implements CortexApi {
   Future<SessionConversation> getSession(String sessionId, {int limit = 50}) async {
     return SessionConversation(
       session: session,
-      messages: sessions.isEmpty && session.id != sessionId
-          ? const <ChatMessage>[]
-          : const <ChatMessage>[],
+      messages: storedMessages,
     );
   }
 

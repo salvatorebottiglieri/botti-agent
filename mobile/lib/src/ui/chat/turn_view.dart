@@ -10,6 +10,7 @@ import '../../state/chat_controller.dart';
 import '../../state/chat_state.dart';
 import '../format.dart';
 import 'parts.dart';
+import 'reasoning_block.dart';
 
 /// A whole turn: the user's line, then the assistant's parts in arrival order.
 class TurnView extends ConsumerWidget {
@@ -49,6 +50,14 @@ class TurnView extends ConsumerWidget {
               ),
             ),
           if (turn.userMessage.isNotEmpty) const SizedBox(height: CortexSpace.partGap),
+          if (turn.reasoning.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: CortexSpace.partGap),
+              child: ReasoningBlock(
+                reasoning: turn.reasoning,
+                live: turn.streaming && !turn.parts.any((p) => p is TextPart),
+              ),
+            ),
           for (var i = 0; i < turn.parts.length; i++)
             Padding(
               key: ValueKey<String>(turn.parts[i].id),
