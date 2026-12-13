@@ -1,0 +1,370 @@
+/// One turn of the loop, as the app builds it from the stream: a sequence of
+/// parts rather than a single bubble, because the interesting part of an agent
+/// turn is the tools between the text runs.
+library;
+
+import '../api/models.dart';
+import '../api/think.dart';
+
+/// Where a turn stands.
+enum TurnStatus {
+  /// Frames are arriving.
+  streaming,
+
+  /// The loop halted on `ask_user` or `consent_requested`; the answer is the
+  /// next message on the same session.
+  awaitingAnswer,
+
+  /// A `done` frame closed the turn.
+  complete,
+
+  /// The stream ended without a `done` frame. The turn is kept; nothing was
+  /// lost except the closing metadata.
+  incomplete,
+
+  /// The server sent an `error` frame.
+  failed,
+
+  /// The transport failed mid-stream. The turn is kept and the reconnect is
+  /// explicit.
+  disconnected;
+
+  /// Whether the composer should offer to send.
+  bool get acceptsInput => this != TurnStatus.streaming;
+}
+
+/// One visual part of an assistant turn.
+sealed class TurnPart {
+  const TurnPart({required this.id});
+
+  /// Stable across rebuilds; the list keys rows by it.
+  final String id;
+}
+
+/// A run of response text. Consecutive `text` deltas append to one of these.
+final class TextPart extends TurnPart {
+  const TextPart({required super.id, required this.text});
+
+  final String text;
+
+  TextPart appended(String delta) => TextPart(id: id, text: '$text$delta');
+}
+
+/// One tool call: it grows on `tool_start` and resolves in place on
+/// `tool_done`.
+final class ToolPart extends TurnPart {
+  const ToolPart({
+    required super.id,
+    required this.toolName,
+    required this.toolCallId,
+    required this.startedAt,
+    this.durationMs,
+    this.success,
+    this.output,
+    this.error,
+  });
+
+  final String toolName;
+  final String toolCallId;
+  final DateTime startedAt;
+
+  /// The server's execution time when it sent one, else the app's own stopwatch.
+  final double? durationMs;
+  final bool? success;
+  final String? output;
+  final String? error;
+
+  bool get resolved => success != null;
+
+  /// Failed, as opposed to still running.
+  bool get failed => success == false;
+
+  /// The line under the tool name: what it did or how it went.
+  String? get outcomeText => failed ? (error ?? 'failed') : output;
+
+  ToolPart resolvedWith({
+    required bool success,
+    String? output,
+    String? error,
+    double? executionTimeMs,
+    required double fallbackDurationMs,
+  }) {
+    return ToolPart(
+      id: id,
+      toolName: toolName,
+      toolCallId: toolCallId,
+      startedAt: startedAt,
+      durationMs: executionTimeMs ?? fallbackDurationMs,
+      success: success,
+      output: output,
+      error: error,
+    );
+  }
+}
+
+/// The loop's clarifying question, frozen in the conversation with its
+/// options. [answer] is the exact label that was sent as the next message.
+final class AskUserPart extends TurnPart {
+  const AskUserPart({
+    required super.id,
+    required this.question,
+    required this.options,
+    this.answer,
+  });
+
+  final String question;
+  final List<String> options;
+  final String? answer;
+
+  bool get answered => answer != null;
+
+  AskUserPart answeredWith(String label) =>
+      AskUserPart(id: id, question: question, options: options, answer: label);
+}
+
+/// A pending host call awaiting consent, frozen in the conversation. It is a
+/// card, not a modal: it cannot be dismissed by tapping outside.
+final class ConsentPart extends TurnPart {
+  const ConsentPart({
+    required super.id,
+    required this.toolName,
+    required this.toolCallId,
+    required this.question,
+    required this.options,
+    this.answer,
+  });
+
+  final String toolName;
+  final String toolCallId;
+  final String question;
+  final List<String> options;
+  final String? answer;
+
+  bool get answered => answer != null;
+
+  ConsentPart answeredWith(String label) => ConsentPart(
+        id: id,
+        toolName: toolName,
+        toolCallId: toolCallId,
+        question: question,
+        options: options,
+        answer: label,
+      );
+}
+
+/// An `error` frame: the code and the text, kept in the turn.
+final class ErrorPart extends TurnPart {
+  const ErrorPart({required super.id, required this.message, this.code});
+
+  final String message;
+  final String? code;
+
+  /// The human line: the error text, with the code when the loop named one.
+  String get headline => switch (code) {
+        null => 'The turn failed',
+        'max_iterations' => 'The turn hit the iteration cap',
+        _ => 'The turn failed ($code)',
+      };
+}
+
+/// What the `done` frame carried.
+class DoneInfo {
+  const DoneInfo({
+    required this.finalMessage,
+    required this.toolCalls,
+    required this.iterations,
+  });
+
+  final String finalMessage;
+  final List<String> toolCalls;
+  final int iterations;
+}
+
+/// One user message and the assistant's response to it.
+class Turn {
+  const Turn({
+    required this.id,
+    required this.userMessage,
+    this.parts = const <TurnPart>[],
+    this.reasoning = '',
+    this.status = TurnStatus.streaming,
+    this.thinking = false,
+    this.done,
+    this.note,
+  });
+
+  final String id;
+  final String userMessage;
+  final List<TurnPart> parts;
+
+  /// The model's reasoning for this turn, stripped out of the text it streamed.
+  /// Shown behind a toggle, never as the answer.
+  final String reasoning;
+  final TurnStatus status;
+
+  /// The loop is on an iteration with no text yet: show the thinking state.
+  final bool thinking;
+  final DoneInfo? done;
+
+  /// A one-line explanation for [TurnStatus.incomplete] or
+  /// [TurnStatus.disconnected].
+  final String? note;
+
+  bool get streaming => status == TurnStatus.streaming;
+
+  bool get awaitingAnswer => status == TurnStatus.awaitingAnswer;
+
+  /// A turn is worth rendering even with no assistant parts yet: the user's
+  /// message is there.
+  List<TurnPart> get visibleParts => parts;
+
+  TextPart? get lastText {
+    for (var i = parts.length - 1; i >= 0; i--) {
+      final part = parts[i];
+      if (part is TextPart) return part;
+    }
+    return null;
+  }
+
+  ToolPart? toolByCallId(String callId) {
+    for (var i = parts.length - 1; i >= 0; i--) {
+      final part = parts[i];
+      if (part is ToolPart && part.toolCallId == callId) return part;
+    }
+    return null;
+  }
+
+  /// The unresolved tool card, when a `tool_done` arrived without a usable id.
+  ToolPart? get lastOpenTool {
+    for (var i = parts.length - 1; i >= 0; i--) {
+      final part = parts[i];
+      if (part is ToolPart && !part.resolved) return part;
+    }
+    return null;
+  }
+
+  Turn copyWith({
+    List<TurnPart>? parts,
+    String? reasoning,
+    TurnStatus? status,
+    bool? thinking,
+    DoneInfo? done,
+    String? note,
+  }) {
+    return Turn(
+      id: id,
+      userMessage: userMessage,
+      parts: parts ?? this.parts,
+      reasoning: reasoning ?? this.reasoning,
+      status: status ?? this.status,
+      thinking: thinking ?? this.thinking,
+      done: done ?? this.done,
+      note: note ?? this.note,
+    );
+  }
+
+  /// Replace the part with the same id, keeping order.
+  Turn withPart(TurnPart part) {
+    final next = <TurnPart>[
+      for (final existing in parts) existing.id == part.id ? part : existing,
+    ];
+    return copyWith(parts: next);
+  }
+}
+
+/// The chat screen's whole state: one session and its turns.
+class ChatState {
+  const ChatState({
+    this.sessionId,
+    this.sessionState,
+    this.turns = const <Turn>[],
+    this.historyLoading = false,
+    this.error,
+  });
+
+  /// Null until the first message creates one.
+  final String? sessionId;
+
+  /// `active`, `idle`, `ended`, once known.
+  final String? sessionState;
+  final List<Turn> turns;
+  final bool historyLoading;
+
+  /// A session-level failure (could not open or create the session).
+  final String? error;
+
+  Turn? get lastTurn => turns.isEmpty ? null : turns.last;
+
+  bool get streaming => lastTurn?.streaming ?? false;
+
+  bool get awaitingAnswer => lastTurn?.awaitingAnswer ?? false;
+
+  bool get ended => sessionState == 'ended';
+
+  bool get canSend => !streaming && !ended && !historyLoading;
+
+  String? get lastUserMessage => turns.isEmpty ? null : turns.last.userMessage;
+
+  ChatState copyWith({
+    String? sessionId,
+    String? sessionState,
+    List<Turn>? turns,
+    bool? historyLoading,
+    String? error,
+    bool clearError = false,
+  }) {
+    return ChatState(
+      sessionId: sessionId ?? this.sessionId,
+      sessionState: sessionState ?? this.sessionState,
+      turns: turns ?? this.turns,
+      historyLoading: historyLoading ?? this.historyLoading,
+      error: clearError ? null : (error ?? this.error),
+    );
+  }
+
+  /// Build the turn list from a session's stored messages. History carries no
+  /// tool events — those live only in the stream (and in a trace) — so a
+  /// reopened turn is its text, with the reasoning the stored text still holds
+  /// kept out of it.
+  static ChatState fromConversation(SessionConversation conversation, {String? currentSessionId}) {
+    final turns = <Turn>[];
+    for (final message in conversation.messages) {
+      if (message.isUser) {
+        turns.add(
+          Turn(
+            id: 'history-${message.id}',
+            userMessage: message.content,
+            status: TurnStatus.complete,
+          ),
+        );
+        continue;
+      }
+      if (message.content.trim().isEmpty) continue;
+      final split = ThinkText.split(message.content);
+      turns.add(
+        Turn(
+          id: 'history-turn-${message.id}',
+          userMessage: '',
+          reasoning: split.reasoning,
+          parts: <TurnPart>[
+            if (split.answer.trim().isNotEmpty)
+              TextPart(id: 'history-${message.id}', text: split.answer),
+          ],
+          status: TurnStatus.complete,
+        ),
+      );
+    }
+    return ChatState(
+      sessionId: conversation.session.id,
+      sessionState: conversation.session.state,
+      turns: turns,
+    );
+  }
+
+  /// The session list's view of the same row.
+  Session get sessionRow => Session(
+        id: sessionId ?? '',
+        state: sessionState ?? 'active',
+        lastActivityAt: turns.isEmpty ? null : DateTime.now(),
+      );
+}

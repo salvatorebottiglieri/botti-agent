@@ -170,8 +170,9 @@ evidence, rules, minions, eval, trace, safety net).
 | [0021](docs/adr/0021-safety-net.md) | Safety net — external backups, fail-closed migrations, deny-list shell guard |
 | [0027](docs/adr/0027-host-access-sidecar.md) | Host access sidecar — policy and consent at a process boundary |
 | [0029](docs/adr/0029-access-paths-init.md) | Access paths prepared by a one-shot, not a compose profile |
+| [0032](docs/adr/0032-flutter-mobile-client.md) | A Flutter Android client — a consumer, nothing more |
 
-(Full list, 0001–0029, in the folder.)
+(Full list, 0001–0032, in the folder.)
 
 ## Architecture at a glance
 
@@ -202,6 +203,33 @@ docker compose up -d --build    # Postgres + broker + app
 
 The API serves on `:8000`. See `config.yaml` for database, LLM, MQTT, and
 per-module settings.
+
+### On your phone
+
+The Android client in [`mobile/`](mobile/) puts the same turn in your hand:
+text arriving, the tool calls between the text runs, the consent card that
+halts the loop — plus sessions, goals and a per-component health screen.
+
+```bash
+cd mobile
+flutter pub get
+flutter run                      # a connected device or emulator
+flutter build apk --release      # build/app/outputs/flutter-apk/app-release.apk
+```
+
+Or skip the build: the `mobile-v*` releases carry an installable APK, and
+[`mobile/README.md`](mobile/README.md) has the phone's three steps.
+
+Pair once: the address of your Cortex and a token from `cortex token:create`.
+On the same Wi-Fi that is the LAN address and port (e.g. `http://192.168.1.10:8000`);
+elsewhere put both machines on a tailnet and use the tailnet address
+(`http://100.x.y.z:8000`). "Test
+connection" reads `/health` and lists each component before anything is
+saved; the token goes to the device keystore, the address to shared
+preferences, and Unpair deletes both. The wire rules, the design system and
+what the app deliberately does not own are in
+[`docs/specs/mobile-app.md`](docs/specs/mobile-app.md) and
+[ADR-0032](docs/adr/0032-flutter-mobile-client.md).
 
 ---
 
