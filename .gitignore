@@ -208,3 +208,7 @@ __marimo__/
 
 #Vscode
 .vscode
+
+# The Android client under mobile/ has its own Dart lib/; the packaging rules
+# above are about Python build output, not the Flutter app.
+!mobile/lib/
