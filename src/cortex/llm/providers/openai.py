@@ -54,12 +54,17 @@ class OpenAIClient(LLMClient):
         base_url: str | None = None,
         embedding_model: str = "text-embedding-3-small",
         embedding_dimensions: int = 1536,
+        extra_headers: dict[str, str] | None = None,
     ):
         self._api_key = api_key
         self._model = model
         self._embedding_model = embedding_model
         self._embedding_dimensions = embedding_dimensions
-        self._client = AsyncOpenAI(api_key=api_key, base_url=base_url)
+        self._client = AsyncOpenAI(
+            api_key=api_key,
+            base_url=base_url,
+            default_headers=extra_headers or None,
+        )
 
     @classmethod
     def from_settings(cls, llm: LLMSettings) -> "OpenAIClient":
@@ -70,6 +75,7 @@ class OpenAIClient(LLMClient):
             base_url=llm.base_url,
             embedding_model=llm.embedding_model,
             embedding_dimensions=llm.embedding_dimensions,
+            extra_headers=llm.extra_headers,
         )
 
     def get_provider_name(self) -> str:
