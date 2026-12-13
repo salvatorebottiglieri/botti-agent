@@ -150,6 +150,15 @@ A `Turn` is a user message plus a list of parts, in arrival order.
 | `failed` | an `error` frame, or a non-2xx answer before the stream | enabled, with Retry |
 | `disconnected` | a transport failure mid-stream | enabled, with the banner's Reconnect |
 
+The model's reasoning arrives inline as one `thinking…answer` block inside the text — the
+server normalises a provider's out-of-band reasoning into the content, in the deltas and in
+done's `final_message` alike. `ThinkSplitter` (`mobile/lib/src/api/think.dart`) splits it out
+one delta at a time, holding back a tail that could still complete a tag so no markup reaches
+the answer; `Turn.reasoning` holds the result behind a per-turn `ReasoningBlock`, closed by
+default, breathing while it still arrives and still under reduced motion. A reopened session
+applies the same split to the stored messages (`ThinkText`), and a block in `final_message`
+replaces the streamed reasoning — the stream may have been cut short.
+
 `ToolPart`, `AskUserPart`, `ConsentPart` and `ErrorPart` are immutable and replaced by id, so
 each row keeps its widget and its `State`: a `tool_done` resolves that card and does not
 recreate the others. Each card is wrapped in a `RepaintBoundary` and enters once with a spring
@@ -253,7 +262,7 @@ answers with a recording sink.
 cd mobile
 flutter pub get
 flutter analyze          # no issues
-flutter test             # 80 tests
+flutter test             # 98 tests
 flutter build apk --release
 ```
 
@@ -269,6 +278,8 @@ What the tests pin, by file:
 | `design_system_test.dart` | contrast in both themes, token ordering, the no-magic-numbers scan, the mascot files |
 | `pairing_test.dart` | validation, the component list from the test connection, save and unpair of both halves |
 | `sessions_goals_test.dart` | session list with last activity, open into chat, end and resume in place, goal list, creation, and polling that stops at a terminal status |
+| `think_split_test.dart` | tags cut across deltas, a partial tag that never leaks into the answer, a block that never closes, `flush`, and the stream agreeing with the complete-text split |
+| `chat_reasoning_test.dart` | the tag never reaches the answer, a `done` frame with an inline block, and a reopened session splitting its stored messages |
 
 ## Not done (deferred, not hidden)
 
