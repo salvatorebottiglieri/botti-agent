@@ -1,0 +1,284 @@
+---
+feature: mobile-app
+repo: salvatorebottiglieri/botti-agent
+branch: feat-236-mobile-app
+tracker: #236
+---
+
+# The Android client: the agent's events, made visible
+
+> Tracker: issue #236. Decision: [ADR-0032](../adr/0032-flutter-mobile-client.md).
+
+## Problem Statement
+
+Cortex has one client shape: the CLI and the static page under
+`src/cortex/api/static/`. Neither can be in a pocket, and the interesting part of a turn —
+the `thinking` placeholder, the tool calls between text runs, the consent request that halts
+the loop — is either absent or flattened. The API already carries all of it:
+`POST /chat/stream` speaks the loop's own event names, and `/sessions`, `/goals`, `/health`
+are enough for a real client.
+
+## Solution
+
+A Flutter app in `mobile/` (package `cortex_mobile`), Android only, that consumes the API as
+shipped. It adds no route, changes no frame and owns no server state. One turn of the loop is
+rendered as a sequence of parts, and the three halting interactions (`ask_user`,
+`consent_requested`, `error`) are frozen cards inside the conversation whose answers are sent
+as the next message on the same session.
+
+## Sources of truth
+
+| Fact | Home |
+|---|---|
+| The wire contract (event names, field renames, ordering) | [`agentic-loop.md`](agentic-loop.md) § "The event stream", "Stream vs drain", "Flows" |
+| The consent labels and the parser that reads them | `src/cortex/shared/access.py` (`CONSENT_OPTIONS`, `parse_consent_reply`) |
+| The API shapes | `src/cortex/api/routes/*.py` and `src/cortex/api/schemas.py` |
+| The design system's values | `mobile/lib/design/tokens.dart` (this document names the rules, not the numbers) |
+| The token in device storage | `mobile/lib/src/storage/pairing_store.dart` |
+
+## What the app is
+
+- Flutter stable, Dart 3, `minSdk 24`, `compileSdk`/`targetSdk` 36, Android only.
+- Dependencies: `http`, `flutter_riverpod`, `flutter_secure_storage`, `shared_preferences`.
+  No code generation, no third-party UI kit.
+- Four surfaces behind one navigation bar: Chat, Sessions, Goals, Status.
+- Dark is the default theme; light is composed from the same token roles and is reachable
+  from the Status screen. The choice lives for the process — it is not persisted (deferred,
+  see *Not done*).
+- Edge-to-edge (`SystemUiMode.edgeToEdge`, every screen inside a `SafeArea`), predictive back
+  (`android:enableOnBackInvokedCallback="true"`), and `INTERNET` is the only permission.
+- No host and no token in the build. Every network call is a consequence of something the
+  user did, except `GET /health` (see *Presence*).
+
+## Pairing
+
+First launch shows one screen: base URL and token.
+
+| Step | Behaviour |
+|---|---|
+| URL validation | A scheme is optional; only `http` and `https` are accepted; a host is required. Stored without a trailing slash. |
+| Token validation | Non-empty. The app does not inspect the `ctx_` prefix. |
+| Test connection | `GET /health` with the entered values through a throwaway client; each component is listed with its status and latency, plus the server version. A failed test shows the error and pairs nothing. |
+| Save | The URL goes to shared preferences (`cortex.base_url`), the token to `flutter_secure_storage` (`cortex.token`, keystore-backed by the plugin on Android). |
+| Unpair | Status → Unpair (confirmed) removes both keys and clears the open conversation. |
+
+The health route takes no token; the client sends it anyway, so one header rule covers every
+call. Testing a candidate pairing never mutates the paired one.
+
+Cleartext traffic is allowed (`android:usesCleartextTraffic="true"`) because a Cortex on a home
+network is usually `http`. The token therefore travels unencrypted on that network; the app does
+not hide this, and `https` is the recommendation for anything but a loopback/LAN setup.
+
+## API client
+
+`HttpCortexApi` implements the `CortexApi` interface; `http.Client` is injected, so tests run
+the client against `MockClient` and widget tests against a fake. Base URL normalisation:
+a missing scheme becomes `https`, `http://host:8000/` and `http://host:8000` are the same URI,
+and a path prefix (`https://host/cortex`) is preserved.
+
+| Call | Route | Used by |
+|---|---|---|
+| health | `GET /health` | pairing test, Status, app resume |
+| create session | `POST /sessions` | first send, New session |
+| list sessions | `GET /sessions?limit=20` | Sessions |
+| open session | `GET /sessions/{id}?limit=50` | Sessions → Chat |
+| end session | `POST /sessions/{id}/end` | Chat menu, Sessions |
+| resume session | `POST /sessions/{id}/resume` | Chat menu, Sessions (idle only) |
+| list goals | `GET /goals` | Goals |
+| get goal | `GET /goals/{id}` | Goal detail, polled |
+| create goal | `POST /goals` | New goal sheet |
+| turn | `POST /chat/stream` | Chat |
+
+`GET /goals/{id}` answers `GoalResponse` while the goal runs and `GoalResultResponse` once it
+ends. The route returns a union; the client tells the shapes apart by the presence of
+`goal_id` and maps both to one `Goal` type.
+
+The app creates its session explicitly (`POST /sessions`) before the first message. The `done`
+frame carries `final_message`, `tool_calls` and `iterations` — not the session id — so a client
+that lets the server create the session on the fly could not continue it or link it to
+`/sessions`. This is a consequence of the shipped contract, not a request for a new endpoint.
+
+A non-2xx answer is a `CortexApiException` carrying the HTTP status, the server's `code` and
+its `detail` text (FastAPI nests both under `detail`). A transport failure has no status.
+Session-not-found is an HTTP 404 *before* the stream starts, and the app surfaces it as an
+error part on the turn.
+
+## SSE parsing rules
+
+`SseParser` (`mobile/lib/src/api/sse.dart`) is pure Dart with no Flutter import, fed one text
+chunk at a time:
+
+- `\n`, `\r\n` and a bare `\r` all end a line. A `\r` at the end of a chunk is held until the
+  next chunk, because it may be the first half of a `\r\n`.
+- A blank line dispatches the pending frame. `event:`, `data:` and `id:` are the only fields
+  read; `retry:` and unknown fields are ignored; a line starting with `:` is a comment.
+- Multi-line `data:` values are joined with `\n` before dispatch.
+- A frame with no `data:` line is not dispatched — which is also how a chunk cut mid-field-name
+  ends silently.
+- `close()`, at end of body, flushes a complete trailing line and a trailing frame that arrived
+  without its blank line, and drops half a line. This is what makes "a stream that ends without
+  `done`" observable instead of invisible.
+- Unknown `event:` names and frames whose `data` is not a JSON object are ignored, not fatal:
+  a newer server must not break an older app, and one malformed frame must not end a turn.
+
+`decodeTurnEvent` maps the eight wire names to typed events. `done`'s two renamed fields
+(`final_message`, `tool_calls`) are the only field translation in the app; every other field
+keeps its wire name (`tool_name`, `tool_call_id`, `execution_time_ms`, `success`, `output`,
+`error`, `code`, `options`, `question`, `iterations`).
+
+## Turning events into a turn
+
+A `Turn` is a user message plus a list of parts, in arrival order.
+
+| Event | Effect on the turn |
+|---|---|
+| `thinking` | `thinking = true`; the thinking state is shown where the answer will be. No part is added, so no empty bubble. |
+| `text` | Appends to the last part when it is a text run, else starts a new run. Clears `thinking`. |
+| `tool_start` | Appends an unresolved tool card (name, call id, start time). |
+| `tool_done` | Resolves the card with the matching call id — else the last unresolved card — with success, output/error and the server's `execution_time_ms`, falling back to the app's own stopwatch. |
+| `ask_user` | Appends a frozen question card with its options; status becomes `awaitingAnswer`. |
+| `consent_requested` | Appends a frozen consent card (tool name, call id, question); status becomes `awaitingAnswer`. |
+| `done` | Records `iterations`, `tool_calls` and the final message. Status becomes `complete`, except for a turn that halted on a question, which stays `awaitingAnswer`. A non-streaming answer (`stream: false`) arrives only here, so a `done` with text and no text run is rendered as one. |
+| `error` | Appends an error card with the code and the text; status becomes `failed`; the subscription is cancelled. |
+
+| Status | Reached by | Composer |
+|---|---|---|
+| `streaming` | the turn started | disabled |
+| `awaitingAnswer` | `ask_user`, `consent_requested` | enabled |
+| `complete` | `done` | enabled |
+| `incomplete` | the stream ended without `done` | enabled, with the note |
+| `failed` | an `error` frame, or a non-2xx answer before the stream | enabled, with Retry |
+| `disconnected` | a transport failure mid-stream | enabled, with the banner's Reconnect |
+
+`ToolPart`, `AskUserPart`, `ConsentPart` and `ErrorPart` are immutable and replaced by id, so
+each row keeps its widget and its `State`: a `tool_done` resolves that card and does not
+recreate the others. Each card is wrapped in a `RepaintBoundary` and enters once with a spring
+(`CortexEnterOnce`), never again on update.
+
+## The answer-label rule
+
+`consent_requested` halts the loop, and the answer is the **next chat message**, parsed by
+`cortex.shared.access.parse_consent_reply`. The app therefore sends the label the card shows,
+verbatim: `consentOptions` mirrors `CONSENT_OPTIONS` in `src/cortex/shared/access.py` in order
+(`approve`, `approve for this session`, `deny`). `test/consent_options_test.dart` reads the
+Python module at test time and fails if the two lists differ, so no prettified, capitalised or
+reordered variant can reach the server. After an answer the card is marked answered and its
+chips stop accepting taps; it is never removed and never a modal.
+
+`ask_user` works the same way: its options are chips with the exact suggested labels, and the
+composer stays active so a free-text answer is possible (the question card says so).
+
+## State model
+
+Riverpod providers, one owner per concern:
+
+| Provider | Owns |
+|---|---|
+| `pairingStoreProvider` | the storage seam (`DevicePairingStore` in the app, a map in tests) |
+| `pairingProvider` | load/save/unpair; the app's paired-or-not decision |
+| `cortexApiProvider` | the client, built from the pairing; overridden by a fake in widget tests |
+| `connectionTesterProvider` | the pairing test's throwaway `/health` call |
+| `healthProvider` | the last `/health` answer |
+| `sessionsProvider` | the session list and the end/resume mutations |
+| `goalsProvider` | the goal list and creation |
+| `goalDetailProvider` | one goal, polled while its screen is open |
+| `chatProvider` | the session, the turns, the stream subscription |
+| `hapticsProvider` | the platform haptics gate |
+| `tabProvider` | the selected tab |
+| `themeModeProvider` | dark (default) or light |
+
+`ChatController` owns the one stream subscription for the open turn; a new turn cancels the
+previous one. It never uses `ref` inside `dispose` (a screen-captured notifier does the
+teardown), and the goal poll is stopped by the detail screen on the way out.
+
+Goal progress: `GoalDetailScreen` polls `GET /goals/{id}` every 2 s while the goal is open and
+still running, and stops on the first terminal status or when the screen closes. There is no
+websocket.
+
+## Design system
+
+`mobile/lib/design/` holds every value a widget needs:
+
+- `tokens.dart` — the colour ramp (`CortexColors`, a `ThemeExtension`, dark and light), spacing
+  (`CortexSpace`), radii (`CortexRadius`), sizes (`CortexSize`: touch target, mascot diameters,
+  modeless widths, the scroll-follow slop), elevation, motion durations and curves
+  (`CortexMotion`), and the type scale (`CortexType`).
+- `theme.dart` — the two `ThemeData`s and the `context.cortex` / `context.cortexText` accessors,
+  built from those tokens; Material 3; 48 dp minimum button and tile heights.
+- `mascot.dart` — the four states and the breathing widget.
+- `components.dart` — card, section label, status dot, caret, empty state, banner, chip and the
+  enter-once animation.
+
+Rules, both enforced by `test/design_system_test.dart`:
+
+- Every text role clears 4.5:1 against the canvas, the surface and the raised surface in both
+  themes; so does `textPrimary` on the accent tint.
+- No widget file outside `lib/design/` may carry a raw construction number: `EdgeInsets`,
+  `SizedBox`, `Duration`, `fontSize`, `BorderRadius.circular`, `Icon(size:)`, `strokeWidth`,
+  min/max sizes and wrap spacing are scanned. A named constant (a timeout, a poll interval)
+  is not a magic number and is allowed beside the behaviour it times.
+
+The mascot is the presence, not a logo. `idle` and `acting` use
+`assets/cortex-mascot.png`; `thinking` and `error` use `assets/cortex-mascot-thinking.png`;
+the state is carried by the ring colour (outline, accent, success, danger) and by the semantics
+label ("Cortex is idle / thinking / using a tool / hit an error"). It breathes slowly
+(3.8 s, ±3 % scale) except in `error`, which holds still, and it does not animate at all when
+the platform asks for reduced motion. Both PNGs are downscaled to 1024 px on the long edge
+(860 KB and 750 KB) and the test pins the dimension and the PNG signature.
+
+Haptics: a mascot state change is one `lightImpact`. `Haptics` asks Android's
+`View.isHapticFeedbackEnabled` over the `cortex/haptics` method channel (answered by
+`MainActivity`), caches the answer for 5 s, refreshes on app resume, and fires nothing when the
+setting is off or the channel is missing (tests, desktop). `test/mascot_test.dart` pins both
+answers with a recording sink.
+
+## Errors, offline, and what the app does not do
+
+- A transport failure mid-stream keeps everything already rendered, marks the turn
+  `disconnected`, and shows a banner. Reconnecting is an explicit tap, which resends the last
+  user message as a new turn; Cortex has no resume endpoint, and the app does not pretend
+  otherwise.
+- An `error` frame keeps its text and code (`max_iterations` gets its own headline), leaves the
+  session usable, and offers Retry.
+- A stream that ends without `done` is `incomplete`: the parts stay, and the note says the
+  closing metadata is what is missing.
+- `/health` is the only call the app makes without the user starting it: on the pairing test,
+  when the Status screen is built, and on app resume. No analytics, no push, no background
+  polling, no local cache of history.
+- Android's back gesture and the app bar both pop; predictive back is enabled in the manifest.
+
+## Verification
+
+```bash
+cd mobile
+flutter pub get
+flutter analyze          # no issues
+flutter test             # 80 tests
+flutter build apk --release
+```
+
+What the tests pin, by file:
+
+| Test | Pins |
+|---|---|
+| `sse_parser_test.dart` | chunk-split frames, multi-line data, `\r\n` split across chunks, comments, EOF with and without a blank line, unknown event types, non-JSON data, every wire name and the `done` renames |
+| `api_client_test.dart` | bearer header and base path, per-route URLs and shapes, the goal union, non-2xx and transport errors, frame decoding across chunk boundaries |
+| `consent_options_test.dart` | the Dart list equals `CONSENT_OPTIONS` read from the Python source, in order |
+| `chat_turn_test.dart` | delta append into one run, caret, thinking without a bubble, tool card start→done with duration and mark, expansion, consent options equal `CONSENT_OPTIONS` and the exact label sent on the same session, ask_user chips plus free text, error frame leaves the session usable, Retry, EOF without `done`, dropped connection and Reconnect, text scale 2.0 on 320 dp without overflow, 48 dp targets and labels |
+| `mascot_test.dart` | the four states' assets and semantics, the ring colours, breathing (and stillness on error), reduced motion, the four presence states, haptics on state change and silence when the system setting is off |
+| `design_system_test.dart` | contrast in both themes, token ordering, the no-magic-numbers scan, the mascot files |
+| `pairing_test.dart` | validation, the component list from the test connection, save and unpair of both halves |
+| `sessions_goals_test.dart` | session list with last activity, open into chat, end and resume in place, goal list, creation, and polling that stops at a terminal status |
+
+## Not done (deferred, not hidden)
+
+- iOS, push notifications, voice, local caching of history, the minions admin surface — out of
+  scope by the ticket.
+- The release APK has been built but not run on a physical device or emulator: this environment
+  has no Android device attached, so the 16 ms frame budget during a 10-turn streaming demo
+  (`flutter run --profile`) is **unverified**, as is appearance on a real screen.
+- The app has not been driven against a live Cortex instance (no token or server was available);
+  every API interaction above is verified against the route code, the shipped shapes and a fake,
+  not against a running server.
+- The theme choice is not persisted, and there is no per-component health history — both are
+  small, and both are deferred rather than implied.
