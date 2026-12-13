@@ -1,0 +1,239 @@
+/// The providers: store, API, haptics, pairing, health, sessions and goals.
+library;
+
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../api/cortex_api.dart';
+import '../api/models.dart';
+import '../platform/haptics.dart';
+import '../storage/pairing_store.dart';
+
+/// Overridden at bootstrap with a [DevicePairingStore] when device storage is
+/// available, and with an in-memory store in tests.
+final Provider<PairingStore> pairingStoreProvider = Provider<PairingStore>(
+  (ref) => DevicePairingStore(),
+);
+
+/// The paired server and token, or null when unpaired.
+final AsyncNotifierProvider<PairingController, Pairing?> pairingProvider =
+    AsyncNotifierProvider<PairingController, Pairing?>(PairingController.new);
+
+/// The client, built from the pairing. Overridden with a fake in widget tests.
+final Provider<CortexApi> cortexApiProvider = Provider<CortexApi>((ref) {
+  final pairing = ref.watch(pairingProvider).value;
+  if (pairing == null) {
+    throw StateError('No Cortex is paired.');
+  }
+  final api = HttpCortexApi(baseUrl: pairing.baseUrl, token: pairing.token);
+  ref.onDispose(api.close);
+  return api;
+});
+
+/// Tests a candidate pairing against `GET /health` before it is saved.
+typedef ConnectionTester = Future<Health> Function(String baseUrl, String token);
+
+/// The real tester: a throwaway client, so a failed test cannot leave a broken
+/// pairing behind. Overridden in widget tests.
+final Provider<ConnectionTester> connectionTesterProvider = Provider<ConnectionTester>((ref) {
+  return (String baseUrl, String token) async {
+    final api = HttpCortexApi(baseUrl: baseUrl, token: token);
+    try {
+      return await api.health();
+    } finally {
+      api.close();
+    }
+  };
+});
+
+/// Haptics, gated on the system setting.
+final Provider<Haptics> hapticsProvider = Provider<Haptics>((ref) => Haptics());
+
+/// The reads and writes of the pairing.
+class PairingController extends AsyncNotifier<Pairing?> {
+  PairingStore get _store => ref.read(pairingStoreProvider);
+
+  @override
+  Future<Pairing?> build() => _store.load();
+
+  /// Persist a pair. The caller has already tested the connection.
+  Future<void> save(Pairing pairing) async {
+    await _store.save(pairing);
+    state = AsyncData<Pairing?>(pairing);
+    ref.invalidate(cortexApiProvider);
+  }
+
+  /// Forget both halves.
+  Future<void> unpair() async {
+    await _store.clear();
+    state = const AsyncData<Pairing?>(null);
+    ref.invalidate(cortexApiProvider);
+  }
+
+  /// Re-read storage (on resume).
+  Future<void> reload() async {
+    state = AsyncData<Pairing?>(await _store.load());
+  }
+}
+
+/// `GET /health`, refreshed on resume and on pull-to-refresh.
+final AsyncNotifierProvider<HealthController, Health> healthProvider =
+    AsyncNotifierProvider<HealthController, Health>(HealthController.new);
+
+/// Fetches the per-component status surface.
+class HealthController extends AsyncNotifier<Health> {
+  @override
+  Future<Health> build() => ref.read(cortexApiProvider).health();
+
+  Future<void> refresh() async {
+    state = const AsyncValue<Health>.loading();
+    state = await AsyncValue.guard(() => ref.read(cortexApiProvider).health());
+  }
+}
+
+/// `GET /sessions`, newest first.
+final AsyncNotifierProvider<SessionsController, List<Session>> sessionsProvider =
+    AsyncNotifierProvider<SessionsController, List<Session>>(SessionsController.new);
+
+/// Lists sessions and mutates their lifecycle.
+class SessionsController extends AsyncNotifier<List<Session>> {
+  @override
+  Future<List<Session>> build() => ref.read(cortexApiProvider).listSessions();
+
+  Future<void> refresh() async {
+    state = const AsyncValue<List<Session>>.loading();
+    state = await AsyncValue.guard(() => ref.read(cortexApiProvider).listSessions());
+  }
+
+  Future<void> end(String sessionId) async {
+    final ended = await ref.read(cortexApiProvider).endSession(sessionId);
+    _replace(ended);
+  }
+
+  Future<void> resume(String sessionId) async {
+    final resumed = await ref.read(cortexApiProvider).resumeSession(sessionId);
+    _replace(resumed);
+  }
+
+  void _replace(Session updated) {
+    final current = state.value;
+    if (current == null) return;
+    state = AsyncData<List<Session>>(<Session>[
+      for (final session in current) session.id == updated.id ? updated : session,
+    ]);
+  }
+}
+
+/// `GET /goals`, and `POST /goals` for creating one.
+final AsyncNotifierProvider<GoalsController, List<Goal>> goalsProvider =
+    AsyncNotifierProvider<GoalsController, List<Goal>>(GoalsController.new);
+
+/// Lists goals and creates them.
+class GoalsController extends AsyncNotifier<List<Goal>> {
+  @override
+  Future<List<Goal>> build() => ref.read(cortexApiProvider).listGoals();
+
+  Future<void> refresh() async {
+    state = const AsyncValue<List<Goal>>.loading();
+    state = await AsyncValue.guard(() => ref.read(cortexApiProvider).listGoals());
+  }
+
+  /// Create a goal; the route starts it. Returns the created goal.
+  Future<Goal> create({required String description, String priority = 'normal'}) async {
+    final goal = await ref.read(cortexApiProvider).createGoal(
+          description: description,
+          priority: priority,
+        );
+    final current = state.value ?? const <Goal>[];
+    state = AsyncData<List<Goal>>(<Goal>[goal, ...current]);
+    return goal;
+  }
+}
+
+/// One goal, watched while its screen is open.
+class GoalDetailState {
+  const GoalDetailState({this.goal, this.loading = false, this.error});
+
+  final Goal? goal;
+  final bool loading;
+  final String? error;
+
+  bool get polling => goal?.isRunning ?? false;
+
+  GoalDetailState copyWith({Goal? goal, bool? loading, String? error, bool clearError = false}) {
+    return GoalDetailState(
+      goal: goal ?? this.goal,
+      loading: loading ?? this.loading,
+      error: clearError ? null : (error ?? this.error),
+    );
+  }
+}
+
+/// Polls `GET /goals/{id}` while the goal is open and still running.
+///
+/// No websocket: the goals route is the whole contract, and a 2 s poll on a
+/// screen someone is watching is cheaper than a new connection.
+final NotifierProvider<GoalDetailController, GoalDetailState> goalDetailProvider =
+    NotifierProvider<GoalDetailController, GoalDetailState>(GoalDetailController.new);
+
+/// The poll loop for one goal.
+class GoalDetailController extends Notifier<GoalDetailState> {
+  Timer? _timer;
+
+  @override
+  GoalDetailState build() {
+    ref.onDispose(stop);
+    return const GoalDetailState();
+  }
+
+  /// Open a goal and poll it while it runs.
+  Future<void> open(String goalId) async {
+    stop();
+    state = GoalDetailState(loading: true);
+    await _load(goalId);
+    _schedulePoll(goalId);
+  }
+
+  /// Fetch once, keeping the previous goal visible while the request is out.
+  Future<void> refresh(String goalId) => _load(goalId);
+
+  Future<void> _load(String goalId) async {
+    try {
+      final goal = await ref.read(cortexApiProvider).getGoal(goalId);
+      if (!ref.mounted) return;
+      state = GoalDetailState(goal: goal, loading: false);
+    } catch (e) {
+      if (!ref.mounted) return;
+      state = state.copyWith(loading: false, error: _describe(e));
+    }
+  }
+
+  void _schedulePoll(String goalId) {
+    _timer?.cancel();
+    _timer = Timer.periodic(CortexGoalPoll.interval, (timer) async {
+      final goal = state.goal;
+      if (goal == null || goal.isTerminal) {
+        timer.cancel();
+        return;
+      }
+      await _load(goalId);
+      if (state.goal?.isTerminal ?? false) timer.cancel();
+    });
+  }
+
+  /// Stop polling: the screen closed, or the goal ended.
+  void stop() {
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  static String _describe(Object error) =>
+      error is CortexApiException ? error.message : error.toString();
+}
+
+/// The poll cadence; here rather than in the widget, because a timer is
+/// behaviour, not a token.
+abstract final class CortexGoalPoll {
+  static const Duration interval = Duration(seconds: 2);
+}

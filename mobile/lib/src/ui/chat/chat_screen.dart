@@ -1,0 +1,353 @@
+/// The chat screen: a session's turns, the composer, and the session actions.
+library;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../design/components.dart';
+import '../../../design/mascot.dart';
+import '../../../design/theme.dart';
+import '../../../design/tokens.dart';
+import '../../state/chat_controller.dart';
+import '../../state/chat_state.dart';
+import '../presence_mascot.dart';
+import 'turn_view.dart';
+
+/// The screen one turn of the loop plays on.
+class ChatScreen extends ConsumerStatefulWidget {
+  const ChatScreen({super.key});
+
+  @override
+  ConsumerState<ChatScreen> createState() => _ChatScreenState();
+}
+
+class _ChatScreenState extends ConsumerState<ChatScreen> {
+  final TextEditingController _composer = TextEditingController();
+  final ScrollController _scroll = ScrollController();
+
+  /// Whether the list follows new text. Cleared when the user scrolls up, so a
+  /// streamed delta never yanks the conversation out from under a reader.
+  bool _follow = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_onScroll);
+  }
+
+  @override
+  void dispose() {
+    _scroll.removeListener(_onScroll);
+    _scroll.dispose();
+    _composer.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (!_scroll.hasClients) return;
+    final distance = _scroll.position.maxScrollExtent - _scroll.position.pixels;
+    _follow = distance <= CortexSize.scrollFollowSlop;
+  }
+
+  void _followIfNeeded() {
+    if (!_follow || !_scroll.hasClients) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      _scroll.animateTo(
+        _scroll.position.maxScrollExtent,
+        duration: CortexMotion.slow,
+        curve: CortexMotion.standard,
+      );
+    });
+  }
+
+  Future<void> _send() async {
+    final text = _composer.text.trim();
+    if (text.isEmpty) return;
+    _composer.clear();
+    _follow = true;
+    await ref.read(chatProvider.notifier).send(text);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final chat = ref.watch(chatProvider);
+    ref.listen<ChatState>(chatProvider, (_, _) => _followIfNeeded());
+
+    return Scaffold(
+      appBar: AppBar(
+        titleSpacing: CortexSpace.xs,
+        title: Row(
+          children: [
+            const PresenceMascot(),
+            const SizedBox(width: CortexSpace.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Cortex',
+                    style: context.cortexText.titleMedium,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (chat.sessionId != null)
+                    Text(
+                      chat.ended
+                          ? 'session ended'
+                          : chat.sessionState == 'idle'
+                          ? 'session idle'
+                          : 'session active',
+                      style: context.cortexText.labelSmall,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          PopupMenuButton<_SessionAction>(
+            tooltip: 'Session actions',
+            icon: const Icon(Icons.more_horiz),
+            onSelected: (action) {
+              final controller = ref.read(chatProvider.notifier);
+              switch (action) {
+                case _SessionAction.newSession:
+                  controller.startNewSession();
+                case _SessionAction.end:
+                  controller.endSession();
+                case _SessionAction.resume:
+                  controller.resumeSession();
+                case _SessionAction.clear:
+                  controller.clear();
+              }
+            },
+            itemBuilder: (context) => const <PopupMenuEntry<_SessionAction>>[
+              PopupMenuItem<_SessionAction>(
+                value: _SessionAction.newSession,
+                child: Text('New session'),
+              ),
+              PopupMenuItem<_SessionAction>(
+                value: _SessionAction.resume,
+                child: Text('Resume idle session'),
+              ),
+              PopupMenuItem<_SessionAction>(
+                value: _SessionAction.end,
+                child: Text('End session'),
+              ),
+              PopupMenuItem<_SessionAction>(
+                value: _SessionAction.clear,
+                child: Text('Close conversation'),
+              ),
+            ],
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: Column(
+          children: [
+            if (chat.error != null)
+              CortexBanner(
+                message: chat.error!,
+                tone: BannerTone.danger,
+                actionLabel: 'Retry',
+                onAction: () =>
+                    ref.read(chatProvider.notifier).startNewSession(),
+              ),
+            if (chat.lastTurn?.status == TurnStatus.disconnected)
+              CortexBanner(
+                message:
+                    chat.lastTurn!.note ??
+                    'The connection dropped mid-turn. The turn is kept; reconnect to resend it.',
+                actionLabel: 'Reconnect',
+                onAction: ref.read(chatProvider.notifier).retryLast,
+              ),
+            Expanded(child: _conversation(chat)),
+            if (chat.ended)
+              _EndedBar(
+                onNewSession: () =>
+                    ref.read(chatProvider.notifier).startNewSession(),
+              )
+            else if (chat.sessionState == 'idle')
+              _IdleBar(
+                onResume: () => ref.read(chatProvider.notifier).resumeSession(),
+              )
+            else
+              _composerBar(chat),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _conversation(ChatState chat) {
+    if (chat.historyLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (chat.turns.isEmpty) {
+      return CortexEmptyState(
+        mascotState: chat.sessionId == null
+            ? MascotState.idle
+            : MascotState.thinking,
+        title: chat.sessionId == null
+            ? 'Nothing has happened yet'
+            : 'An empty session',
+        body: chat.sessionId == null
+            ? 'Pairing is done. Send a message and the turn appears here as it runs: '
+                  'thinking, the tools it calls, then its answer.'
+            : 'This session has no messages. Write one below and the agent starts here.',
+        actionLabel: chat.sessionId == null ? 'Start a session' : null,
+        onAction: chat.sessionId == null
+            ? () => ref.read(chatProvider.notifier).startNewSession()
+            : null,
+      );
+    }
+    return ListView.builder(
+      controller: _scroll,
+      padding: const EdgeInsets.symmetric(
+        horizontal: CortexSpace.pageGutter,
+        vertical: CortexSpace.sm,
+      ),
+      itemCount: chat.turns.length,
+      itemBuilder: (context, index) {
+        final turn = chat.turns[index];
+        return TurnView(key: ValueKey<String>(turn.id), turn: turn);
+      },
+    );
+  }
+
+  Widget _composerBar(ChatState chat) {
+    final colors = context.cortex;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(
+        CortexSpace.pageGutter,
+        CortexSpace.sm,
+        CortexSpace.pageGutter,
+        CortexSpace.sm,
+      ),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        border: Border(
+          top: BorderSide(color: colors.outline, width: CortexSize.hairline),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Expanded(
+            child: TextField(
+              controller: _composer,
+              minLines: 1,
+              maxLines: 5,
+              textInputAction: TextInputAction.send,
+              onSubmitted: (_) => _send(),
+              decoration: const InputDecoration(
+                hintText: 'Message Cortex',
+                isDense: true,
+              ),
+            ),
+          ),
+          const SizedBox(width: CortexSpace.sm),
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: _composer,
+            builder: (context, value, _) {
+              final enabled = chat.canSend && value.text.trim().isNotEmpty;
+              return Semantics(
+                container: true,
+                button: true,
+                enabled: enabled,
+                label: 'Send message',
+                child: IconButton.filled(
+                  onPressed: enabled ? _send : null,
+                  tooltip: 'Send message',
+                  icon: const Icon(Icons.arrow_upward),
+                  style: IconButton.styleFrom(
+                    minimumSize: const Size(
+                      CortexSize.touchTarget,
+                      CortexSize.touchTarget,
+                    ),
+                    backgroundColor: colors.accent,
+                    foregroundColor: colors.onAccent,
+                    disabledBackgroundColor: colors.surfaceRaised,
+                    disabledForegroundColor: colors.textMuted,
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The two states the composer cannot be in, each with the one action that
+/// leaves them — without leaving the screen.
+class _EndedBar extends StatelessWidget {
+  const _EndedBar({required this.onNewSession});
+
+  final VoidCallback onNewSession;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.cortex;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(CortexSpace.pageGutter),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        border: Border(
+          top: BorderSide(color: colors.outline, width: CortexSize.hairline),
+        ),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              'This session has ended.',
+              style: context.cortexText.bodyMedium,
+            ),
+          ),
+          FilledButton(
+            onPressed: onNewSession,
+            child: const Text('New session'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _IdleBar extends StatelessWidget {
+  const _IdleBar({required this.onResume});
+
+  final VoidCallback onResume;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.cortex;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(CortexSpace.pageGutter),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        border: Border(
+          top: BorderSide(color: colors.outline, width: CortexSize.hairline),
+        ),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              'This session is idle.',
+              style: context.cortexText.bodyMedium,
+            ),
+          ),
+          FilledButton(onPressed: onResume, child: const Text('Resume')),
+        ],
+      ),
+    );
+  }
+}
+
+enum _SessionAction { newSession, end, resume, clear }
