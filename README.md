@@ -217,8 +217,13 @@ flutter run                      # a connected device or emulator
 flutter build apk --release      # build/app/outputs/flutter-apk/app-release.apk
 ```
 
-Pair once: the address of your Cortex (the host's LAN address and port, e.g.
-`http://192.168.1.10:8000`) and a token from `cortex token:create`. "Test
+Or skip the build: the `mobile-v*` releases carry an installable APK, and
+[`mobile/README.md`](mobile/README.md) has the phone's three steps.
+
+Pair once: the address of your Cortex and a token from `cortex token:create`.
+On the same Wi-Fi that is the LAN address and port (e.g. `http://192.168.1.10:8000`);
+elsewhere put both machines on a tailnet and use the tailnet address
+(`http://100.x.y.z:8000`). "Test
 connection" reads `/health` and lists each component before anything is
 saved; the token goes to the device keystore, the address to shared
 preferences, and Unpair deletes both. The wire rules, the design system and
