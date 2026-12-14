@@ -118,6 +118,34 @@ void main() {
       expect(find.textContaining('1 iteration · no tools'), findsOneWidget);
     });
 
+    testWidgets('markdown arrives mid-stream: no crash, no marker, caret at the end',
+        (tester) async {
+      final chat = await ChatHarness.pump(tester);
+      await chat.send('what did you fix?');
+
+      // Half a fence is what the first delta of a code answer looks like.
+      await chat.emit(const TextDeltaEvent('Fixed\n\n```dart\nfinal x = '));
+      await pumpFrames(tester);
+      expect(tester.takeException(), isNull);
+      expect(
+        tester.widgetList<SelectableText>(find.byType(SelectableText)).map((w) => w.data),
+        contains('final x = '),
+      );
+      expect(find.byType(StreamingCaret), findsOneWidget);
+
+      await chat.emit(const TextDeltaEvent('1;\n```\n\nDone, and **not** `red`.'));
+      await pumpFrames(tester);
+      expect(tester.takeException(), isNull);
+      expect(hasTextRun(tester, 'Fixed\n\n```dart\nfinal x = 1;\n```\n\nDone, and **not** `red`.'),
+          isTrue);
+      // The fence closed: still one code block, its markers never drawn.
+      expect(
+        tester.widgetList<SelectableText>(find.byType(SelectableText)).map((w) => w.data),
+        contains('final x = 1;'),
+      );
+      expect(find.byType(StreamingCaret), findsOneWidget);
+    });
+
     testWidgets('thinking with no text yet shows the thinking state, not a bubble',
         (tester) async {
       final chat = await ChatHarness.pump(tester);

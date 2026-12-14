@@ -120,6 +120,51 @@ jobs:
       - name: Parse the compose file
         run: docker compose config -q
 
+  mobile:
+    name: Mobile (analyze, test, apk)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+
+      # The Android SDK comes with the runner; the JDK and the Flutter SDK do
+      # not, and the release build needs both.
+      - name: Set up the JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.44.2
+          cache: true
+
+      - name: Fetch packages
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze
+
+      - name: Test
+        run: flutter test
+
+      # Signed with the debug key unless mobile/android/key.properties exists;
+      # a CI build has no keystore, and the APK is an artifact, not a release.
+      - name: Build the release APK
+        run: flutter build apk --release
+
+      - name: Upload the APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: cortex-android-apk
+          path: mobile/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+
   build:
     name: Docker build
     runs-on: ubuntu-latest

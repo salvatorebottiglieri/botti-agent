@@ -34,12 +34,14 @@ as the next message on the same session.
 | The consent labels and the parser that reads them | `src/cortex/shared/access.py` (`CONSENT_OPTIONS`, `parse_consent_reply`) |
 | The API shapes | `src/cortex/api/routes/*.py` and `src/cortex/api/schemas.py` |
 | The design system's values | `mobile/lib/design/tokens.dart` (this document names the rules, not the numbers) |
+| What an answer's markdown renders to | `src/cortex/api/static/index.html` (`renderMarkdown`) for the web's subset; `mobile/lib/src/ui/chat/markdown.dart` for the app's |
 | The token in device storage | `mobile/lib/src/storage/pairing_store.dart` |
 
 ## What the app is
 
 - Flutter stable, Dart 3, `minSdk 24`, `compileSdk`/`targetSdk` 36, Android only.
-- Dependencies: `http`, `flutter_riverpod`, `flutter_secure_storage`, `shared_preferences`.
+- Dependencies: `http`, `flutter_riverpod`, `flutter_secure_storage`, `shared_preferences`,
+  `url_launcher` (links out to the system browser).
   No code generation, no third-party UI kit.
 - Four surfaces behind one navigation bar: Chat, Sessions, Goals, Status.
 - Dark is the default theme; light is composed from the same token roles and is reachable
@@ -164,6 +166,56 @@ each row keeps its widget and its `State`: a `tool_done` resolves that card and 
 recreate the others. Each card is wrapped in a `RepaintBoundary` and enters once with a spring
 (`CortexEnterOnce`), never again on update.
 
+## The answer, rendered
+
+The model writes markdown, so every text run draws as markdown — the same subset the web client
+renders (`renderMarkdown` in `src/cortex/api/static/index.html`), so the two clients agree on what
+an answer looks like.
+
+Two files, one seam: `mobile/lib/src/ui/chat/markdown.dart` turns text into blocks of inline spans
+and never throws (`parseMarkdown` is pure — a stream's every prefix is valid input);
+`mobile/lib/src/ui/chat/markdown_view.dart` draws them with the design system's type, colour and
+spacing. `TextRun` is just `MarkdownText(text: part.text, caret: streaming)`.
+
+| Block | Written as | Drawn as |
+|---|---|---|
+| paragraph | plain lines, blank line between | body text; the author's single newline is a line break |
+| heading | `#` to `###` | `titleLarge`, `titleMedium`, `labelLarge`; `####` stays a paragraph, as on the web |
+| list | `- `/`* ` or `1. ` | a marker column (`•` or the number) and the item text |
+| quote | `> ` | a `bodyMedium` block behind a quote-bar rule |
+| code | ```` ```lang ```` … ```` ``` ```` | its own `surfaceRaised` surface, `mono` type, verbatim content |
+
+| Inline | Written as | Drawn as |
+|---|---|---|
+| code | `` `code` `` | `mono`, on `surfaceRaised`; never parsed for emphasis or links inside |
+| strong / emphasis | `**x**` / `*x*` | `semibold` / italic |
+| link | `[label](url)` | `accentStrong`, underlined, tap opens the system browser |
+
+Code blocks scroll horizontally and are selectable: a long line is never wrapped mid-token, and
+the block does not drag the page's scroll with it. A long word in prose wraps inside the bubble.
+
+Links go through `url_launcher` in `LaunchMode.externalApplication` — the app opens a browser, it
+never puts one inside itself. Only `http`, `https` and `mailto` become targets; any other scheme
+(or a malformed URL) is drawn as the label alone, so a `javascript:` URL in a model's answer
+cannot become something tappable. An inline link is the one interactive target below 48 dp: it is
+text inside a paragraph, and the alternative — a full-height row per link — would break the
+paragraph.
+
+There is no markdown package. The subset is ~150 lines of pure Dart, while a renderer would bring
+its own style sheet, its own inline rules and a tree of dependencies, and the app would then fight
+it to stay inside the tokens; `test/design_system_test.dart` already scans the widget for raw
+numbers. `url_launcher` is the one addition, and it is a platform plugin, not a UI kit.
+
+Streaming is the awkward case, and it is handled rather than avoided:
+
+- The parse is memoised against the text it came from, per run, so a delta that lands in the open
+  run does not re-parse the earlier runs of the turn.
+- An unterminated fence is code to the end of the text; an unterminated `**`, `*` or backtick stays
+  literal text. Neither throws, and neither makes markers flash in and out.
+- The caret is the last thing drawn: inline after a paragraph's last line, under a code block.
+- Each part keeps its key, state and `RepaintBoundary`, so the growing run is the only thing that
+  repaints.
+
 ## The answer-label rule
 
 `consent_requested` halts the loop, and the answer is the **next chat message**, parsed by
@@ -262,9 +314,15 @@ answers with a recording sink.
 cd mobile
 flutter pub get
 flutter analyze          # no issues
-flutter test             # 98 tests
+flutter test             # 122 tests
 flutter build apk --release
 ```
+
+The same four commands are the `mobile` job in `.github/workflows/ci.yml`, run on every pull
+request: Flutter 3.44.2 and JDK 21 on the runner, and the built
+`build/app/outputs/flutter-apk/app-release.apk` uploaded as the `cortex-android-apk` artifact.
+A CI build has no keystore, so it is signed with the debug key — an artifact to try, not a release
+to ship.
 
 What the tests pin, by file:
 
@@ -273,7 +331,9 @@ What the tests pin, by file:
 | `sse_parser_test.dart` | chunk-split frames, multi-line data, `\r\n` split across chunks, comments, EOF with and without a blank line, unknown event types, non-JSON data, every wire name and the `done` renames |
 | `api_client_test.dart` | bearer header and base path, per-route URLs and shapes, the goal union, non-2xx and transport errors, frame decoding across chunk boundaries |
 | `consent_options_test.dart` | the Dart list equals `CONSENT_OPTIONS` read from the Python source, in order |
-| `chat_turn_test.dart` | delta append into one run, caret, thinking without a bubble, tool card start→done with duration and mark, expansion, consent options equal `CONSENT_OPTIONS` and the exact label sent on the same session, ask_user chips plus free text, error frame leaves the session usable, Retry, EOF without `done`, dropped connection and Reconnect, text scale 2.0 on 320 dp without overflow, 48 dp targets and labels |
+| `chat_turn_test.dart` | delta append into one run, caret, thinking without a bubble, markdown arriving mid-stream (half a fence, then a closed one) with no marker drawn and the caret at the end, tool card start→done with duration and mark, expansion, consent options equal `CONSENT_OPTIONS` and the exact label sent on the same session, ask_user chips plus free text, error frame leaves the session usable, Retry, EOF without `done`, dropped connection and Reconnect, text scale 2.0 on 320 dp without overflow, 48 dp targets and labels |
+| `markdown_test.dart` | the block subset (paragraphs and their line breaks, headings 1–3, bullet and numbered lists, quotes, fenced code with its language and indentation), the inline subset (code span, strong, emphasis, http link), an unsafe scheme reduced to its label, and the two streaming prefixes: an unterminated fence runs to the end, an unterminated marker stays literal |
+| `markdown_view_test.dart` | structure drawn with no marker visible, strong/emphasis as styles, a fenced block selectable on its own horizontal scroll view, a long URL at text scale 2.0 on 320 dp, a link handed to the injected opener with its exact URL, an unterminated fence and a half-emphasis marker mid-stream |
 | `mascot_test.dart` | the four states' assets and semantics, the ring colours, breathing (and stillness on error), reduced motion, the four presence states, haptics on state change and silence when the system setting is off |
 | `design_system_test.dart` | contrast in both themes, token ordering, the no-magic-numbers scan, the mascot files |
 | `pairing_test.dart` | validation, the component list from the test connection, save and unpair of both halves |
@@ -285,6 +345,8 @@ What the tests pin, by file:
 
 - iOS, push notifications, voice, local caching of history, the minions admin surface — out of
   scope by the ticket.
+- Syntax highlighting per language, LaTeX, mermaid and embedded HTML in an answer — out of scope,
+  and not implied by the markdown subset above.
 - The release APK has been built but not run on a physical device or emulator: this environment
   has no Android device attached, so the 16 ms frame budget during a 10-turn streaming demo
   (`flutter run --profile`) is **unverified**, as is appearance on a real screen.

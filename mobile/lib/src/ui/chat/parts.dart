@@ -11,8 +11,10 @@ import '../../../design/theme.dart';
 import '../../../design/tokens.dart';
 import '../../state/chat_state.dart';
 import '../format.dart';
+import 'markdown_view.dart';
 
-/// A run of response text with the streaming caret at its end.
+/// A run of response text, rendered as the markdown the model writes, with the
+/// streaming caret at its end.
 class TextRun extends StatelessWidget {
   const TextRun({required this.part, required this.streaming, super.key});
 
@@ -26,19 +28,7 @@ class TextRun extends StatelessWidget {
   Widget build(BuildContext context) {
     return CortexEnterOnce(
       from: 1,
-      child: Text.rich(
-        TextSpan(
-          children: <InlineSpan>[
-            TextSpan(text: part.text),
-            if (streaming)
-              const WidgetSpan(
-                alignment: PlaceholderAlignment.middle,
-                child: StreamingCaret(),
-              ),
-          ],
-        ),
-        style: context.cortexText.bodyLarge,
-      ),
+      child: MarkdownText(text: part.text, caret: streaming),
     );
   }
 }
