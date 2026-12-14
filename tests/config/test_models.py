@@ -120,6 +120,19 @@ class TestFrozenEnvNames:
         assert llm.embedding_model == "frozen-embed"
         assert llm.embedding_dimensions == 768
 
+    def test_llm_extra_headers(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A gateway that needs a non-protocol header gets one (OpenCode Go)."""
+        assert LLMSettings(api_key="k", _env_file=None).extra_headers == {}
+
+        monkeypatch.setenv("LLM_API_KEY", "frozen-key")
+        monkeypatch.setenv(
+            "LLM_EXTRA_HEADERS", '{"x-opencode-session": "cortex"}'
+        )
+
+        llm = LLMSettings(_env_file=None)
+
+        assert llm.extra_headers == {"x-opencode-session": "cortex"}
+
     def test_app_names(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("APP_HOST", "127.0.0.1")
         monkeypatch.setenv("APP_PORT", "8123")

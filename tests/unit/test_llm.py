@@ -180,6 +180,14 @@ class TestOpenAIClient:
         client = OpenAIClient.from_settings(mock_settings)
         assert client._model == "gpt-4o"
 
+    def test_extra_headers_reach_the_sdk(self):
+        """The configured headers are on every request, not only the first."""
+        client = OpenAIClient(api_key="test", extra_headers={"x-opencode-session": "cortex"})
+        assert client._client.default_headers["x-opencode-session"] == "cortex"
+
+        plain = OpenAIClient(api_key="test")
+        assert "x-opencode-session" not in plain._client.default_headers
+
     def test_get_provider_name(self):
         """Test provider name."""
         client = OpenAIClient(api_key="test", model="gpt-4o")

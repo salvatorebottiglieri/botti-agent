@@ -78,6 +78,15 @@ class LLMSettings(CortexSettings):
         description="Dimension of the vectors returned by ``LLMClient.embed()``",
     )
     timeout: int = Field(default=60, ge=1)
+    extra_headers: dict[str, str] = Field(
+        default_factory=dict,
+        description=(
+            "Headers sent with every provider request. Some OpenAI-compatible "
+            "gateways need one that is not part of the protocol — OpenCode Go "
+            "rejects a chat call without ``x-opencode-session``. JSON in "
+            "``LLM_EXTRA_HEADERS``."
+        ),
+    )
     circuit_breaker_threshold: int = Field(
         default=5,
         ge=1,
