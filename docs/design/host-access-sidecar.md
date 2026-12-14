@@ -157,6 +157,7 @@ class AccessPolicy:
     roots: tuple[Root, ...]
     shell_allowlist: frozenset[str]
     require_consent: frozenset[str]
+    shell_exec: frozenset[str] = frozenset()
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "AccessPolicy": ...
 
@@ -275,14 +276,20 @@ def main(argv: Sequence[str] | None = None) -> int: ...   # src/cortex/hostacces
 
 ## Decision — the policy schema is the issue's, with `delete` as a real category
 
-- **Choice**: `version`, `roots: [{path, read_only}]`, `shell_allowlist`, `require_consent` with the
-  categories `write`, `delete`, `shell-other`. `delete` gates a shell command whose program is
+- **Choice**: `version`, `roots: [{path, read_only}]`, `shell_allowlist`, `shell_exec`,
+  `require_consent` with the categories `write`, `delete`, `shell-other`. `delete` gates a shell command whose program is
   destructive (`rm`, `rmdir`, `shred`, `truncate`) even when the program is allowlisted. `shell_allowlist` authorises a **simple command only**: a string
   with a live metacharacter (`;` `&` `|` `$` backtick `<` `>` `(` `)` `{` `}` or a newline) is never
   allowed by it — it falls to the `shell-other` question, or to a denial when that category is off.
 - **Alternatives rejected**: dropping `delete` because no tool deletes — the schema is the owner's
   and a hand-edited file that accepts a key it silently ignores is a trap; making every root
   explicit `read_only: false` — noisy for the common case.
+- **Amendment (2026-12-14, #215, ADR-0033)**: `shell_exec` is one more additive key — the programs
+  that run other code, which answer `consent_required` with category `shell-exec` even when the same
+  program is on `shell_allowlist`. It was chosen over a per-program sub-command allowlist because
+  that shape does nothing for `python3`/`pytest`/`node` and is incomplete for `git` (`-c`,
+  `--exec-path`, `--ext-diff`, the pager). Granularity stays the program, so listing `git` would put
+  `git status` behind a human too; the intended list is the interpreters and the test runner.
 - **Consequences**: the schema is additive-only from here (a new key defaults, an unknown key is a
   `PolicyError` so a typo fails loudly at startup instead of widening access); the file is
   hand-edited, no CLI, no UI.

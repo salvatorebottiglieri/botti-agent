@@ -110,9 +110,19 @@ identity that enforces a policy only you own. Three steps:
      - path: /home/you/projects/my-app
      - path: /home/you/Documents
        read_only: true
-   shell_allowlist: [git, ls, cat, rg, pytest, ruff]
+   shell_allowlist: [git, ls, cat, rg, ruff]
+   shell_exec: [python3, pytest]     # runs other code: every call asks you
    require_consent: [write, delete, shell-other]
    ```
+
+   `shell_allowlist` is a grant to the *program*, arguments included — an allowlisted `cat`
+   reads what you can read. `shell_exec` names the programs whose arguments (or workspace)
+   are themselves code: `python3`, `pytest`, `node`, `make`. Every call of one of those asks
+   you, allowlisted or not, because the first token would otherwise hide the payload
+   (`python3 -c …`, `pytest` reading a `conftest.py` that a write just created). Nothing on
+   the host is confined at the OS level: an approved command runs as you, with no sandbox
+   ([ADR-0027](docs/adr/0027-host-access-sidecar.md) §8,
+   [ADR-0033](docs/adr/0033-shell-exec-list.md)).
 
 2. **Start the sidecar**: `cortex-host-access`. It serves on
    `$XDG_RUNTIME_DIR/cortex/access.sock` (or `127.0.0.1:8787` with `--tcp`),
