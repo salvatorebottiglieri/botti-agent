@@ -195,6 +195,12 @@ abstract final class CortexSize {
   static const double mascotCard = 96;
   static const double mascotHero = 160;
 
+  /// The rule that marks a quote block.
+  static const double quoteBar = 3;
+
+  /// The column a list's bullet or number sits in.
+  static const double listMarkerWidth = 24;
+
   /// A border hairline.
   static const double hairline = 1;
 
