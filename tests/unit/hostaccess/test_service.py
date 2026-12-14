@@ -111,6 +111,24 @@ async def test_an_out_of_policy_shell_command_asks_for_consent(service, tools):
     assert tools["shell"].calls == []
 
 
+async def test_a_shell_exec_command_asks_for_consent(tmp_path, roots, tools):
+    """A program that can run other code needs a human, and nothing executes."""
+    writable, read_only = roots
+    policy_path = write_policy(
+        tmp_path / "policy.yaml",
+        [writable, (read_only, True)],
+        shell_allowlist="[python3, ls]",
+        shell_exec="[python3]",
+    )
+    service = AccessService(policy_path, tools, AuditLog(None))
+
+    response = await service.handle(_request("shell", {"command": "python3 evil.py"}))
+
+    assert response.status is AccessStatus.CONSENT_REQUIRED
+    assert response.reason
+    assert tools["shell"].calls == []
+
+
 @pytest.mark.parametrize(
     "command",
     [

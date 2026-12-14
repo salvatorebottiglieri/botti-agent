@@ -63,6 +63,7 @@ def write_policy(
     roots: Sequence[Path | tuple[Path, bool]],
     *,
     shell_allowlist: str = "[git, ls, cat]",
+    shell_exec: str | None = None,
     require_consent: str = "[write, delete, shell-other]",
 ) -> Path:
     """Write a policy document; a `(path, True)` root is read-only."""
@@ -73,6 +74,8 @@ def write_policy(
         if read_only:
             lines.append("    read_only: true")
     lines.append(f"shell_allowlist: {shell_allowlist}")
+    if shell_exec is not None:
+        lines.append(f"shell_exec: {shell_exec}")
     lines.append(f"require_consent: {require_consent}")
     path.write_text("\n".join(lines) + "\n")
     return path

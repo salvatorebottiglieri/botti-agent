@@ -13,6 +13,12 @@ live shell metacharacter is a compound command (`cat a && rm b`; a backtick or
 `$(…)` inside double quotes still expands), so the allowlist never allows it:
 it becomes the `shell-other` consent question, or a denial when that category
 is off (L3).
+
+A program that runs other code escapes the token rule entirely: `python3 -c
+'…'`, `node -e`, `sh -c`, `pytest` reading `conftest.py` all carry a payload the
+first token does not show. `shell_exec` names those programs, and naming one
+there is the owner saying "ask me every time" — it is a question even when the
+same program is on the allowlist.
 """
 
 from __future__ import annotations
@@ -43,7 +49,7 @@ _SHELL_METACHARACTERS: frozenset[str] = frozenset(";&|$`<>(){}\n")
 _DOUBLE_QUOTE_SPECIALS: frozenset[str] = frozenset("$`")
 
 _POLICY_KEYS: frozenset[str] = frozenset(
-    {"version", "roots", "shell_allowlist", "require_consent"}
+    {"version", "roots", "shell_allowlist", "shell_exec", "require_consent"}
 )
 _ROOT_KEYS: frozenset[str] = frozenset({"path", "read_only"})
 
@@ -62,11 +68,12 @@ class Root:
 
 @dataclass(frozen=True, slots=True)
 class AccessPolicy:
-    """The parsed policy: roots, the shell allowlist and the consent categories."""
+    """The parsed policy: roots, the allowlist, the exec list, the consent categories."""
 
     roots: tuple[Root, ...]
     shell_allowlist: frozenset[str]
     require_consent: frozenset[str]
+    shell_exec: frozenset[str] = frozenset()
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> AccessPolicy:
@@ -88,6 +95,7 @@ class AccessPolicy:
         return cls(
             roots=_parse_roots(data.get("roots", [])),
             shell_allowlist=_parse_shell_allowlist(data.get("shell_allowlist", [])),
+            shell_exec=_parse_shell_exec(data.get("shell_exec", [])),
             require_consent=_parse_require_consent(data.get("require_consent", [])),
         )
 
@@ -135,6 +143,17 @@ def _parse_shell_allowlist(raw: Any) -> frozenset[str]:
         isinstance(program, str) and program for program in raw
     ):
         raise PolicyError("`shell_allowlist` must be a list of program names")
+    return frozenset(raw)
+
+
+def _parse_shell_exec(raw: Any) -> frozenset[str]:
+    """The programs that run other code, so they always need a human."""
+    if raw is None:
+        return frozenset()
+    if not isinstance(raw, list) or not all(
+        isinstance(program, str) and program for program in raw
+    ):
+        raise PolicyError("`shell_exec` must be a list of program names")
     return frozenset(raw)
 
 
@@ -294,7 +313,13 @@ def _is_simple_command(command: str) -> bool:
 
 
 def _decide_shell(policy: AccessPolicy, args: Mapping[str, Any]) -> PolicyDecision:
-    """Judge a shell call by program, shape, cwd and the consent categories."""
+    """Judge a shell call by program, shape, cwd and the consent categories.
+
+    The `shell_exec` list is the switch for programs that run other code: the
+    owner naming one there asks to be consulted every time, so no consent
+    category is introduced for it. The `shell-exec` category on the decision is
+    for the audit trail only.
+    """
     raw = args.get("command")
     if not isinstance(raw, str) or not raw.strip():
         return _deny("shell needs a non-empty `command` argument")
@@ -337,6 +362,14 @@ def _decide_shell(policy: AccessPolicy, args: Mapping[str, Any]) -> PolicyDecisi
                 category="shell-other",
             )
         return _deny(reason, command)
+    if program in policy.shell_exec:
+        return PolicyDecision(
+            allowed=False,
+            needs_consent=True,
+            reason=f"{program!r} can run other code, so it needs your approval",
+            target=command,
+            category="shell-exec",
+        )
     if program in policy.shell_allowlist:
         return PolicyDecision(
             allowed=True,

@@ -43,12 +43,14 @@ def _write_policy(
     read_only: Path,
     *,
     shell_allowlist: str = "[git, ls, cat]",
+    shell_exec: str | None = None,
     require_consent: str = "[write, delete, shell-other]",
 ) -> Path:
     return write_policy(
         path,
         [writable, (read_only, True)],
         shell_allowlist=shell_allowlist,
+        shell_exec=shell_exec,
         require_consent=require_consent,
     )
 
@@ -85,6 +87,7 @@ def test_optional_keys_default_to_empty(tmp_path: Path, roots: tuple[Path, Path,
     loaded = load_policy(path)
 
     assert loaded.shell_allowlist == frozenset()
+    assert loaded.shell_exec == frozenset()
     assert loaded.require_consent == frozenset()
 
 
@@ -372,6 +375,99 @@ def test_a_delete_program_outside_the_allowlist_is_gated_by_delete(tmp_path, roo
     assert decision.category == "delete"
 
 
+def test_a_shell_exec_program_needs_consent_despite_the_allowlist(tmp_path, roots):
+    """A program can run other code: naming it in `shell_exec` withdraws the grant.
+
+    `python3` is on the allowlist here, so a decision that only reads the
+    allowlist allows `python3 -c '…'` and the code inside it runs silently.
+    """
+    writable, read_only, _ = roots
+    path = _write_policy(
+        tmp_path / "policy.yaml",
+        writable,
+        read_only,
+        shell_allowlist="[python3, cat]",
+        shell_exec="[python3]",
+    )
+
+    decision = decide(load_policy(path), "shell", {"command": "python3 -c 'import os'"})
+
+    assert decision.allowed is False
+    assert decision.needs_consent is True
+    assert decision.category == "shell-exec"
+    assert "python3" in decision.reason
+
+
+def test_a_shell_exec_program_is_recognised_by_its_basename(tmp_path, roots):
+    """`/usr/bin/python3` is the same program as `python3` — the path is no loophole."""
+    writable, read_only, _ = roots
+    path = _write_policy(
+        tmp_path / "policy.yaml",
+        writable,
+        read_only,
+        shell_exec="[python3]",
+    )
+
+    decision = decide(load_policy(path), "shell", {"command": "/usr/bin/python3 -c 'x'"})
+
+    assert decision.allowed is False
+    assert decision.needs_consent is True
+    assert decision.category == "shell-exec"
+
+
+def test_an_allowlisted_program_outside_shell_exec_is_still_allowed(tmp_path, roots):
+    """The default empty `shell_exec` changes nothing: an allowlisted program runs."""
+    writable, read_only, _ = roots
+    path = _write_policy(
+        tmp_path / "policy.yaml",
+        writable,
+        read_only,
+        shell_allowlist="[cat, python3]",
+        shell_exec="[python3]",
+    )
+
+    decision = decide(load_policy(path), "shell", {"command": "cat notes.txt"})
+
+    assert decision.allowed is True
+    assert decision.needs_consent is False
+
+
+def test_a_compound_command_headed_by_a_shell_exec_program_is_shell_other(tmp_path, roots):
+    """The simple-command check runs first: the shape decides, not the program."""
+    writable, read_only, _ = roots
+    path = _write_policy(
+        tmp_path / "policy.yaml",
+        writable,
+        read_only,
+        shell_exec="[python3]",
+    )
+
+    decision = decide(load_policy(path), "shell", {"command": "python3 -c 'x' ; id"})
+
+    assert decision.allowed is False
+    assert decision.needs_consent is True
+    assert decision.category == "shell-other"
+
+
+def test_a_program_in_both_lists_is_never_silently_allowed(tmp_path, roots):
+    """`shell_exec` wins over `shell_allowlist`: the owner asked to be told."""
+    writable, read_only, _ = roots
+    path = _write_policy(
+        tmp_path / "policy.yaml",
+        writable,
+        read_only,
+        shell_allowlist="[pytest, cat]",
+        shell_exec="[pytest]",
+    )
+
+    decision = decide(load_policy(path), "shell", {"command": "pytest tests"})
+
+    assert decision.allowed is False
+    assert decision.needs_consent is True
+    assert decision.category == "shell-exec"
+    assert decision.target == "pytest tests"
+
+
 @pytest.mark.parametrize(
     "args",
     [
@@ -451,6 +547,9 @@ def test_decide_never_raises_for_bad_tool_or_args(policy: AccessPolicy, tool, ar
         "version: 1\nroots:\n  - path: {root}\n    read_only: 3\n",
         "version: 1\nroots: []\nrequire_consent: [everything]\n",
         "version: 1\nroots: []\nshell_allowlist: [7]\n",
+        "version: 1\nroots: []\nshell_exec: pytest\n",
+        "version: 1\nroots: []\nshell_exec: [7]\n",
+        'version: 1\nroots: []\nshell_exec: [""]\n',
         "version: 1\nroots: [\n",
     ],
 )
