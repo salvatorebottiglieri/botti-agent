@@ -168,7 +168,8 @@ roots:                          # deny by default: an empty list allows nothing
   - path: /home/u/notes
   - path: /home/u/Documents
     read_only: true             # read-only grant: no write reaches it, consent notwithstanding
-shell_allowlist: [git, ls, cat, head, tail, grep, find, rg, python3, pytest, ruff, mypy]
+shell_allowlist: [git, ls, cat, head, tail, grep, find, rg, ruff, mypy]
+shell_exec: [python3, pytest]          # programs that run other code: every call asks a human
 require_consent: [write, shell-other]   # categories gated behind ask_user; `delete` also accepted
 ```
 
@@ -206,6 +207,7 @@ dependencies, the same server the API uses) and `httpx` (already a dependency) o
 | **L8** — the five tool definitions and the loop event vocabulary are unchanged: the topology swap lives below the executor seam, and the loop's vocabulary gains one event (`consent_requested`) | a tool missing from the registry the reasoner sees, or an existing event renamed | `tests/unit/test_main_wiring.py::test_host_access_keeps_the_five_tool_definitions`, `tests/unit/agentic/test_loop_events.py::test_the_loop_event_vocabulary` |
 | **L9** — every policy decision lands in the host-side audit trail, with the canonical target and the reason, and the trail lives outside every mount the container has | an executed call with no audit line, or a line without `decision`/`target`; or the trail under a compose bind mount, which the untrusted side could rewrite | `tests/unit/hostaccess/test_audit.py::test_every_decision_is_recorded`, `tests/unit/hostaccess/test_service.py::test_every_decision_lands_in_the_audit_trail`, `tests/unit/test_docker_hygiene.py::test_no_mount_reaches_the_audit_trail` |
 | **L10** — the allowlist authorises one *simple* command and nothing more: a command carrying a live metacharacter (chaining, pipe, substitution, redirect) is never `ok` without consent, whichever program it starts with | `cat notes.txt && rm -rf /tmp/x` with `cat` allowlisted answers `consent_required`, not `ok`; so do `ls ; id`, a backtick substitution, `ls $(id)` and `ls > f`, while a quoted pipe inside an argument (a `grep` pattern) stays a simple command | `tests/unit/hostaccess/test_policy.py::test_a_compound_command_is_never_authorised_by_its_first_program`, `::test_a_quoted_metacharacter_is_an_argument_not_a_compound_command` |
+| **L11** — a program that runs other code is never allowed silently: a command whose program is on `shell_exec` answers `consent_required` (category `shell-exec`) even when the same program is on `shell_allowlist`, and a compound command headed by one stays `shell-other` | `python3 -c 'import os'` and `pytest` with `python3`/`pytest` allowlisted answer `consent_required`, nothing executes, and removing the program from `shell_exec` is the only way back to `ok`; `/usr/bin/python3 -c x` matches by basename; `python3 -c x ; id` stays `shell-other` | `tests/unit/hostaccess/test_policy.py::test_a_shell_exec_program_needs_consent_despite_the_allowlist`, `::test_a_program_in_both_lists_is_never_silently_allowed`, `::test_a_shell_exec_program_is_recognised_by_its_basename`, `::test_a_compound_command_headed_by_a_shell_exec_program_is_shell_other`; `tests/unit/hostaccess/test_service.py::test_a_shell_exec_command_asks_for_consent` |
 
 ### Architecture notes
 
@@ -222,10 +224,31 @@ dependencies, the same server the API uses) and `httpx` (already a dependency) o
   `working_dir`); they cannot constrain what a granted program does with its arguments. The
   allowlist is therefore the owner's list of programs they are happy to run unattended, and
   `require_consent` is what keeps everything else behind a human.
+- **What `shell_exec` is, and is not.** A program whose arguments (or whose workspace) *are* the
+  code — `python3`, `pytest`, `node`, `make` — escapes the token rule entirely: the first token is
+  allowlistable and the payload is somewhere else. Listing one in `shell_exec` makes every call of
+  it the `shell-exec` question, allowlisted or not (L11, ADR-0033). It is a program-level switch,
+  so it cannot tell `git status` from `git -c core.pager=sh log`; that residual is why the intended
+  list is the interpreters and the test runner, not every program with an escape hatch.
 - **`TOOLS_ALLOW` stays the container's switch** for which tools are registered; `ACCESS_ENABLED`
   decides whether the four filesystem tools execute on the host or (as today) locally. Both off by
   default mutations of the previous behaviour: the default `ACCESS_ENABLED=false` keeps the current
   wiring, so this feature cannot regress a deployment that does not configure it.
+
+## Out of Scope
+
+- **OS confinement.** The sidecar runs with the user's identity and confines nothing: no seccomp,
+  no namespaces, no `bwrap`/`nsjail`, no dropped capabilities, no per-call container. An approved
+  `shell` call is the user's own shell. If executing untrusted code ever becomes the goal, that is a
+  different design (per-call sandboxing), not a bigger policy file — ADR-0027 §8, ADR-0033.
+- **Argument-level policy.** `shell_allowlist` and `shell_exec` name programs, not invocations, so
+  `git -c core.pager=sh log` is silent whenever `git` is allowlisted and `git` is not on
+  `shell_exec`. The residual is recorded rather than closed (ADR-0033).
+- **Resource limits and network policy.** No rlimits, no cgroups, no egress filtering: a child that
+  forks, sleeps or dials out is bounded by the call timeout only.
+- **A policy CLI or UI.** The file is hand-edited, read per request, and an unreadable one fails
+  closed.
+- **A shell gate on a minion device.** Minions publish sensor readings; no tool call reaches them.
 
 ## Tickets
 
@@ -245,6 +268,8 @@ One PR for the four tickets: the chain is linear and one security boundary is ea
 - #203 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/212 · Model: docs/models/host-access-sidecar.md · Mutation: n/a — the laws this client implements are pinned by host-access-sidecar-202-mutation-r2 (L1, L2, L3, L4, L9, L10) and host-access-sidecar-204-mutation-r2 (L5, L7, L8), and the seam itself by the wiring tests
 - #204 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/212 · Model: docs/models/host-access-sidecar.md · Mutation: host-access-sidecar-204-mutation-r2
 - #205 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/212 · Model: docs/models/host-access-sidecar.md · Mutation: host-access-sidecar-205-mutation
+
+Follow-up, a separate PR: **#215** — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/243 · ADR: [`0033`](../adr/0033-shell-exec-list.md) · Model: n/a — a new policy key and its law (L11), no new entity or state machine · Mutation: n/a — the rule is pinned by the four `shell_exec` policy tests and one service test named in L11
 
 ## Program Design
 
