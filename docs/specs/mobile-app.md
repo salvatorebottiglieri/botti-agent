@@ -355,3 +355,7 @@ What the tests pin, by file:
   not against a running server.
 - The theme choice is not persisted, and there is no per-component health history — both are
   small, and both are deferred rather than implied.
+
+## Delivery
+
+- #236 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/237 · Model: n/a — no model document; the app consumes the shipped API contract · Mutation: n/a — no ### System invariants in the spec
