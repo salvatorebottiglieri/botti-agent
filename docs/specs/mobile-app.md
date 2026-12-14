@@ -314,9 +314,15 @@ answers with a recording sink.
 cd mobile
 flutter pub get
 flutter analyze          # no issues
-flutter test             # 120 tests
+flutter test             # 122 tests
 flutter build apk --release
 ```
+
+The same four commands are the `mobile` job in `.github/workflows/ci.yml`, run on every pull
+request: Flutter 3.44.2 and JDK 21 on the runner, and the built
+`build/app/outputs/flutter-apk/app-release.apk` uploaded as the `cortex-android-apk` artifact.
+A CI build has no keystore, so it is signed with the debug key — an artifact to try, not a release
+to ship.
 
 What the tests pin, by file:
 
