@@ -1,6 +1,6 @@
 """Cortex API Routes."""
 
-from cortex.api.routes import admin_auth, chat, goals, health, minions, sessions
+from cortex.api.routes import admin_auth, admin_panel, chat, goals, health, minions, sessions
 
 # Export routers for inclusion in FastAPI app
 health_router = health.router
@@ -9,6 +9,7 @@ sessions_router = sessions.router
 goals_router = goals.router
 minions_router = minions.router
 admin_auth_router = admin_auth.router
+admin_panel_router = admin_panel.router
 
 __all__ = [
     "health_router",
@@ -17,4 +18,5 @@ __all__ = [
     "goals_router",
     "minions_router",
     "admin_auth_router",
+    "admin_panel_router",
 ]

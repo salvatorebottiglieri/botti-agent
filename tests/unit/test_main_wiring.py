@@ -143,6 +143,29 @@ async def test_the_state_dict_exposes_the_two_new_dependencies(wired_app):
     assert state["feedback_queue"] is cortex.feedback_drain._queue
 
 
+async def test_the_state_dict_exposes_the_admin_status_subsystems(wired_app):
+    """#245: the status collectors read these objects from the API state dict."""
+    from cortex.api.dependencies import get_app_state
+
+    cortex, *_ = wired_app
+    state = get_app_state()
+
+    assert state["tool_executor_service"] is cortex.tool_executor_service
+    assert state["rule_llm_client"] is cortex.rule_llm_client
+    assert state["trace_recorder"] is cortex.trace_recorder
+    assert state["evidence_store"] is cortex.evidence_store
+    assert state["pattern_detector"] is cortex.pattern_detector
+    assert state["abduction"] is cortex.abduction
+    assert state["context_inference"] is cortex.context_inference
+    assert state["background_tasks"] == {
+        "evidence_sweep": cortex.evidence_sweep_task,
+        "feedback_drain": cortex.feedback_drain_task,
+        "pattern_scan": cortex.pattern_scan_task,
+        "abduction": cortex.abduction_task,
+    }
+    assert all(task is not None for task in state["background_tasks"].values())
+
+
 async def test_the_state_carries_the_minion_service_the_root_initialized(wired_app):
     """The init runs after the state dict exists: the service must still reach it."""
     from cortex.api.dependencies import get_app_state

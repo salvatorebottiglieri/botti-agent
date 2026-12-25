@@ -198,6 +198,48 @@ def test_the_policy_never_enters_the_app():
             )
 
 
+def test_the_config_file_is_seeded_before_the_app_starts():
+    """A one-shot seeds the host config directory; the app waits and mounts it rw."""
+    service = _service("config-file")
+    mounts = _mounts(service)
+
+    assert str(service.get("user", "")).strip() in ROOT_USERS, service.get("user")
+    assert str(service.get("restart")) == "no", f"restart: {service.get('restart')!r}"
+    assert "profiles" not in service, f"the one-shot is hidden: {service['profiles']}"
+
+    assert "${HOME}/.config/cortex/config:/config" in mounts, mounts
+    seed = [mount for mount in mounts if mount.startswith("./config.yaml:")]
+    assert seed == ["./config.yaml:/seed-config.yaml:ro"], mounts
+
+    script = [mount for mount in mounts if mount.startswith("./docker/config-file.sh:")]
+    assert script, f"the one-shot does not mount its script: {mounts}"
+    assert script[0].endswith(":ro"), script[0]
+    target = script[0].split(":")[1]
+    command = [str(part) for part in service.get("command") or []]
+    assert target in command, f"the one-shot does not run {target}: {command}"
+
+    environment = _environment(service)
+    assert environment.get("UID_ARG") == "${UID_ARG:-1000}", environment
+    assert environment.get("GID_ARG") == "${GID_ARG:-1000}", environment
+
+    app = _service("cortex")
+    app_mounts = _mounts(app)
+    assert "${HOME}/.config/cortex/config:/var/lib/cortex/config:rw" in app_mounts, app_mounts
+    assert _environment(app).get("CONFIG_FILE") == "/var/lib/cortex/config/config.yaml"
+
+    depends_on = app.get("depends_on") or {}
+    assert depends_on.get("config-file", {}).get("condition") == (
+        "service_completed_successfully"
+    ), f"the app does not wait for the config one-shot: {depends_on}"
+
+
+def test_the_image_does_not_bake_a_config_file():
+    """The config is host-owned: no Dockerfile COPY may carry it into the image."""
+    assert not [
+        source for source in _copy_sources() if Path(source).name.startswith("config")
+    ], _copy_sources()
+
+
 def test_the_access_paths_are_prepared_before_the_app_starts():
     """The one-shot hands both host paths over, and the app waits for it."""
     service = _service("access-paths")

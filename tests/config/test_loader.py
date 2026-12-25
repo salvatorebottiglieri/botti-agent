@@ -13,7 +13,7 @@ from pydantic import ValidationError
 from cortex.config.app import AppSettings
 from cortex.config.database import DatabaseSettings
 from cortex.config.llm import LLMSettings
-from cortex.config.loader import _SETTINGS_SECTIONS, load_settings
+from cortex.config.loader import _SETTINGS_SECTIONS, load_settings, resolve_config_file
 from cortex.config.logging import LoggingSettings
 from cortex.config.models import Settings
 from cortex.config.mqtt import MQTTSettings
@@ -238,3 +238,60 @@ class TestSectionList:
         root_slices = set(Settings.model_fields) - {"version"}
 
         assert root_slices == set(_SETTINGS_SECTIONS)
+
+
+class TestResolveConfigFile:
+    """``CONFIG_FILE`` wins; otherwise the extended search order applies."""
+
+    def _home(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        home = tmp_path / "home"
+        home.mkdir()
+        monkeypatch.setenv("HOME", str(home))
+        monkeypatch.delenv("CONFIG_FILE", raising=False)
+        return home
+
+    def test_config_file_env_wins_and_expands_user(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        home = self._home(tmp_path, monkeypatch)
+        (tmp_path / "config.yaml").write_text("app:\n  port: 8001\n", encoding="utf-8")
+        monkeypatch.setenv("CONFIG_FILE", "~/custom/config.yaml")
+
+        assert resolve_config_file() == home / "custom" / "config.yaml"
+
+    def test_search_order_cwd_then_cortex_home_then_botticello(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        home = self._home(tmp_path, monkeypatch)
+        botticello = home / ".config" / "botticello" / "config.yaml"
+        botticello.parent.mkdir(parents=True)
+        botticello.write_text("app:\n  port: 8002\n", encoding="utf-8")
+        assert resolve_config_file() == botticello
+
+        cortex = home / ".config" / "cortex" / "config" / "config.yaml"
+        cortex.parent.mkdir(parents=True)
+        cortex.write_text("app:\n  port: 8003\n", encoding="utf-8")
+        assert resolve_config_file() == cortex
+
+        cwd = tmp_path / "config.yaml"
+        cwd.write_text("app:\n  port: 8004\n", encoding="utf-8")
+        assert resolve_config_file() == cwd
+
+    def test_returns_none_when_no_candidate_exists(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._home(tmp_path, monkeypatch)
+
+        assert resolve_config_file() is None
+
+    def test_load_settings_uses_config_file_env(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._home(tmp_path, monkeypatch)
+        override = tmp_path / "elsewhere.yaml"
+        override.write_text("app:\n  port: 8123\n", encoding="utf-8")
+        monkeypatch.setenv("CONFIG_FILE", str(override))
+
+        settings = load_settings()
+
+        assert settings.app.port == 8123

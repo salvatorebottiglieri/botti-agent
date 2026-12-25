@@ -8,7 +8,7 @@ from collections import defaultdict
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Literal
 
 from cortex.events.base import BaseEvent
 from cortex.events.exceptions import EventBusError
@@ -36,6 +36,7 @@ class EventBusState:
     handlers: dict[str, EventHandler] = field(default_factory=dict)
     subscription_counter: int = 0
     running: bool = False
+    published: int = 0
 
 
 class EventBus:
@@ -167,6 +168,8 @@ class EventBus:
         if not self._state.running:
             raise EventBusError("Event bus not running")
 
+        self._state.published += 1
+
         async with self._subscription_lock:
             # Get current subscriptions snapshot
             subscriptions = list(self._state.subscriptions.get(event.type, []))
@@ -198,6 +201,16 @@ class EventBus:
         """Get the number of subscriptions for an event type."""
         async with self._subscription_lock:
             return len(self._state.subscriptions.get(event_type, []))
+
+    def status(self) -> dict[str, Any]:
+        """Read-only snapshot of the bus counters for the admin panel."""
+        return {
+            "running": self._state.running,
+            "subscriptions": sum(
+                len(subs) for subs in self._state.subscriptions.values()
+            ),
+            "published": self._state.published,
+        }
 
     @property
     def is_running(self) -> bool:

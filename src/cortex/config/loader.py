@@ -49,6 +49,7 @@ def find_config_file() -> Path | None:
     locations = [
         Path.cwd() / "config.yaml",
         Path.cwd() / "config.yml",
+        Path.home() / ".config" / "cortex" / "config" / "config.yaml",
         Path.home() / ".config" / "botticello" / "config.yaml",
         Path("/etc/botticello/config.yaml"),
     ]
@@ -60,10 +61,23 @@ def find_config_file() -> Path | None:
     return None
 
 
+def resolve_config_file() -> Path | None:
+    """Resolve the config file path, honouring ``CONFIG_FILE`` first.
+
+    An explicit ``CONFIG_FILE`` is authoritative even when the file does not
+    exist yet (the admin panel writes to it); otherwise the standard search
+    order applies and ``None`` means no file was found.
+    """
+    override = os.environ.get("CONFIG_FILE")
+    if override:
+        return Path(override).expanduser()
+    return find_config_file()
+
+
 def load_yaml_config(config_path: Path | None = None) -> dict[str, Any]:
     """Load configuration from YAML file."""
     if config_path is None:
-        config_path = find_config_file()
+        config_path = resolve_config_file()
 
     if config_path is None:
         return {}
