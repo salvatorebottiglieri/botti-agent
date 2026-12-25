@@ -253,6 +253,12 @@ The YAML schema is the existing `config.yaml` (sections `database`, `llm`, `trac
 | AC-14 | `tests/unit/test_docker_hygiene.py::test_the_config_file_is_seeded_before_the_app_starts`, `tests/unit/test_docker_hygiene.py::test_the_image_does_not_bake_a_config_file`, `tests/unit/test_config_file_init.py::test_the_init_seeds_a_missing_config_file`, `tests/unit/test_config_file_init.py::test_an_existing_config_is_never_overwritten` | — |
 | AC-15 | `tests/unit/test_admin_config.py::test_admin_page_includes_config_view`, `tests/unit/test_admin_config.py::test_config_routes_require_bearer_token` | N-1 |
 
+## Delivery
+
+- #245 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/248 · Model: docs/models/admin-panel.md · Mutation: admin-panel-mutation
+- #246 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/248 · Model: docs/models/admin-panel.md · Mutation: admin-panel-mutation
+- #247 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/248 · Model: docs/models/admin-panel.md · Mutation: admin-panel-mutation
+
 ## Model
 
 ### Lifecycle inventory
