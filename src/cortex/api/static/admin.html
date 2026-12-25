@@ -66,6 +66,7 @@
   .banner.error { background: rgba(248,113,113,.1); border: 1px solid rgba(248,113,113,.35); color: var(--danger); }
   .banner.warn { background: rgba(251,191,36,.1); border: 1px solid rgba(251,191,36,.35); color: var(--warn); }
   .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
   .tile {
     background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
     padding: 12px 14px;
@@ -86,6 +87,7 @@
   .dot.warn { background: var(--warn); }
   .row .name { min-width: 150px; font-weight: 550; }
   .row .meta { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  .row .mono { overflow-wrap: anywhere; }
   .row .grow { flex: 1; }
   .detail-toggle { font-size: 11.5px; padding: 3px 8px; }
   .detail-block {
@@ -99,7 +101,17 @@
     text-align: center; color: var(--muted); padding: 28px 12px; font-size: 13px;
     border: 1px dashed var(--border); border-radius: 10px;
   }
+  .empty-state.full { grid-column: 1 / -1; }
   .empty-state strong { display: block; color: #c3c9d4; font-size: 14px; margin-bottom: 4px; }
+  .scroll-box {
+    max-height: 260px; overflow-y: auto; border: 1px solid var(--border);
+    border-radius: 8px; padding: 0 10px; background: rgba(0,0,0,.25);
+  }
+  .badge {
+    font-size: 10.5px; color: var(--muted); border: 1px solid var(--border);
+    border-radius: 999px; padding: 1px 6px; margin-left: 6px; vertical-align: middle;
+    font-weight: 500;
+  }
   .skeleton { background: var(--surface-2); border-radius: 6px; height: 12px; width: 100%; }
   .skeleton.short { width: 40%; }
   .skeleton.mid { width: 65%; }
@@ -116,7 +128,7 @@
     .token { width: 150px; }
     .tabs { padding: 8px 12px; }
     main { padding: 12px; }
-    .grid { grid-template-columns: 1fr; }
+    .grid, .grid-2 { grid-template-columns: 1fr; }
     .row .name { min-width: 110px; }
   }
 </style>
@@ -146,10 +158,41 @@
   </section>
 
   <section class="view hidden" id="view-stats">
-    <div class="placeholder">
-      <strong>Statistiche</strong>
-      Conteggi e attività recente di sessioni, goal, memoria, regole, minion, trace e safety store.
-      Questa vista arriverà con il ticket #246.
+    <div id="stats-banner-slot"></div>
+    <div class="grid" id="stats-tiles"></div>
+    <div class="grid-2">
+      <div class="tile">
+        <h3>Trace</h3>
+        <div id="stats-trace"></div>
+      </div>
+      <div class="tile">
+        <h3>Safety store</h3>
+        <div id="stats-safety"></div>
+      </div>
+    </div>
+    <div class="tile">
+      <h3>Ultime azioni journal <span class="badge">scroll</span></h3>
+      <div class="scroll-box" id="stats-journal"></div>
+    </div>
+    <div class="grid-2">
+      <div class="tile">
+        <h3>Sessioni recenti</h3>
+        <div id="stats-sessions"></div>
+      </div>
+      <div class="tile">
+        <h3>Goal recenti</h3>
+        <div id="stats-goals"></div>
+      </div>
+    </div>
+    <div class="grid-2">
+      <div class="tile">
+        <h3>Minion</h3>
+        <div id="stats-minions"></div>
+      </div>
+      <div class="tile">
+        <h3>Backup recenti</h3>
+        <div id="stats-backups"></div>
+      </div>
     </div>
   </section>
 
@@ -174,7 +217,19 @@ const bannerSlot = $("banner-slot");
 const tilesEl = $("tiles");
 const subsystemsEl = $("subsystems");
 
-let loading = false;
+const statsBannerSlot = $("stats-banner-slot");
+const statsTilesEl = $("stats-tiles");
+const statsTraceEl = $("stats-trace");
+const statsSafetyEl = $("stats-safety");
+const statsJournalEl = $("stats-journal");
+const statsSessionsEl = $("stats-sessions");
+const statsGoalsEl = $("stats-goals");
+const statsMinionsEl = $("stats-minions");
+const statsBackupsEl = $("stats-backups");
+
+let busy = false;
+let activeTab = "status";
+let statsLoaded = false;
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -412,8 +467,8 @@ async function errorMessageFrom(response) {
   return "";
 }
 
-async function refresh() {
-  if (loading) return;
+async function refreshStatus() {
+  if (busy) return;
   const token = tokenInput.value.trim();
   if (token) setToken(token);
 
@@ -422,7 +477,7 @@ async function refresh() {
     return;
   }
 
-  loading = true;
+  busy = true;
   refreshBtn.disabled = true;
   renderLoading();
   try {
@@ -448,12 +503,449 @@ async function refresh() {
     showEmptyState("Server non raggiungibile", "Controlla la connessione e riprova.");
     showBanner("error", "Errore di rete: il server non risponde.", true);
   } finally {
-    loading = false;
+    busy = false;
     refreshBtn.disabled = false;
   }
 }
 
+function unavailableText(section) {
+  if (section && typeof section === "object" && typeof section.unavailable === "string") {
+    return section.unavailable;
+  }
+  return "";
+}
+
+function formatNumber(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return "0";
+  return number.toLocaleString("it-IT");
+}
+
+function formatDateTime(iso) {
+  if (!iso) return "n/d";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return String(iso);
+  return date.toLocaleString("it-IT", { hour12: false });
+}
+
+function emptyBox(title, text, full) {
+  const box = el("div", "empty-state" + (full ? " full" : ""));
+  box.appendChild(el("strong", "", title));
+  box.appendChild(document.createTextNode(text));
+  return box;
+}
+
+function unavailableBox(message) {
+  return emptyBox("non disponibile", message, false);
+}
+
+function statusCountsText(byStatus) {
+  if (!byStatus || typeof byStatus !== "object") return "";
+  return Object.entries(byStatus)
+    .map(([key, count]) => String(key) + " " + formatNumber(count))
+    .join(" · ");
+}
+
+function showStatsBanner(kind, text, retry) {
+  clear(statsBannerSlot);
+  const banner = el("div", "banner " + kind);
+  banner.appendChild(el("span", "", text));
+  if (retry) {
+    const button = el("button", "", "Riprova");
+    button.type = "button";
+    button.addEventListener("click", refresh);
+    banner.appendChild(button);
+  }
+  statsBannerSlot.appendChild(banner);
+}
+
+function clearStatsView() {
+  clear(statsTilesEl);
+  clear(statsTraceEl);
+  clear(statsSafetyEl);
+  clear(statsJournalEl);
+  clear(statsSessionsEl);
+  clear(statsGoalsEl);
+  clear(statsMinionsEl);
+  clear(statsBackupsEl);
+}
+
+function showStatsEmptyState(title, text) {
+  clear(statsBannerSlot);
+  clearStatsView();
+  statsTilesEl.appendChild(emptyBox(title, text, true));
+}
+
+function renderStatsLoading() {
+  clear(statsBannerSlot);
+  clearStatsView();
+  for (let i = 0; i < 6; i += 1) {
+    const tile = el("div", "tile");
+    tile.appendChild(el("div", "skeleton short"));
+    tile.appendChild(el("div", "skeleton tall"));
+    statsTilesEl.appendChild(tile);
+  }
+  const slots = [
+    statsTraceEl,
+    statsSafetyEl,
+    statsJournalEl,
+    statsSessionsEl,
+    statsGoalsEl,
+    statsMinionsEl,
+    statsBackupsEl,
+  ];
+  for (const slot of slots) {
+    const card = el("div", "loading-state");
+    card.appendChild(el("div", "skeleton mid"));
+    card.appendChild(el("div", "skeleton"));
+    slot.appendChild(card);
+  }
+}
+
+function renderKeyValueRows(container, rows) {
+  for (const [label, value] of rows) {
+    const row = el("div", "row");
+    row.appendChild(el("span", "name", label));
+    row.appendChild(el("span", "grow"));
+    row.appendChild(el("span", "mono", value));
+    container.appendChild(row);
+  }
+}
+
+function renderStatsTiles(data) {
+  clear(statsTilesEl);
+  const sessions = data.sessions || {};
+  const goals = data.goals || {};
+  const memory = data.memory || {};
+  const rules = data.rules || {};
+  const minions = data.minions || {};
+  const tokens = data.tokens || {};
+
+  const sessionsMessage = unavailableText(sessions);
+  statsTilesEl.appendChild(renderSummaryTile(
+    "Sessioni",
+    sessionsMessage ? "n/d" : formatNumber(sessions.total),
+    sessionsMessage || (formatNumber(sessions.active) + " attive · "
+      + formatNumber(sessions.ended) + " chiuse")
+  ));
+  statsTilesEl.appendChild(renderSummaryTile(
+    "Messaggi",
+    sessionsMessage ? "n/d" : formatNumber(sessions.messages),
+    sessionsMessage || "totale messaggi in archivio"
+  ));
+
+  const goalsMessage = unavailableText(goals);
+  statsTilesEl.appendChild(renderSummaryTile(
+    "Goal",
+    goalsMessage ? "n/d" : formatNumber(goals.total),
+    goalsMessage || (statusCountsText(goals.by_status) || "nessun goal")
+  ));
+
+  const memoryMessage = unavailableText(memory);
+  statsTilesEl.appendChild(renderSummaryTile(
+    "Fatti / Concetti",
+    memoryMessage ? "n/d" : formatNumber(memory.facts) + " / " + formatNumber(memory.concepts),
+    memoryMessage || ("evidenze " + formatNumber(memory.evidence)
+      + " · bn " + formatNumber(memory.cpt_cells) + " celle · "
+      + formatNumber(memory.cpt_samples) + " campioni")
+  ));
+
+  const rulesMessage = unavailableText(rules);
+  statsTilesEl.appendChild(renderSummaryTile(
+    "Regole",
+    rulesMessage ? "n/d" : formatNumber(rules.total),
+    rulesMessage || ((statusCountsText(rules.by_status) || "nessuna regola")
+      + " · usi " + formatNumber(rules.uses)
+      + " · feedback queue " + formatNumber(rules.queued_feedback))
+  ));
+
+  const minionsMessage = unavailableText(minions);
+  statsTilesEl.appendChild(renderSummaryTile(
+    "Minion",
+    minionsMessage ? "n/d" : formatNumber(minions.total),
+    minionsMessage || (formatNumber(minions.online) + " online · "
+      + formatNumber(minions.offline) + " offline")
+  ));
+
+  const tokensMessage = unavailableText(tokens);
+  statsTilesEl.appendChild(renderSummaryTile(
+    "Token",
+    tokensMessage ? "n/d" : formatNumber(tokens.total),
+    tokensMessage || (formatNumber(tokens.active) + " attivi · "
+      + formatNumber(tokens.revoked) + " revocati")
+  ));
+}
+
+function renderStatsTrace(traces) {
+  clear(statsTraceEl);
+  const message = unavailableText(traces);
+  if (message) {
+    statsTraceEl.appendChild(unavailableBox(message));
+    return;
+  }
+  renderKeyValueRows(statsTraceEl, [
+    ["loop_events", formatNumber(traces.loop_events)],
+    ["più vecchio", formatDateTime(traces.oldest)],
+    ["più recente", formatDateTime(traces.newest)],
+    ["retention", formatNumber(traces.retention_days) + " giorni"],
+  ]);
+}
+
+function renderStatsSafety(safety) {
+  clear(statsSafetyEl);
+  const message = unavailableText(safety);
+  if (message) {
+    statsSafetyEl.appendChild(unavailableBox(message));
+    return;
+  }
+  const backups = Number(safety.backups || 0);
+  const snapshots = Number(safety.snapshots || 0);
+  const journalEntries = Number(safety.journal_entries || 0);
+  if (backups === 0 && snapshots === 0 && journalEntries === 0) {
+    statsSafetyEl.appendChild(emptyBox(
+      "Nessun backup nel safety store",
+      "Il journal e gli snapshot appariranno qui non appena il safety store ne conterrà."
+    ));
+    return;
+  }
+  const latest = safety.latest_backup ? String(safety.latest_backup) : "n/d";
+  renderKeyValueRows(statsSafetyEl, [
+    ["backup", formatNumber(backups) + " · ultimo " + latest],
+    ["snapshot", formatNumber(snapshots)],
+    ["journal", formatNumber(journalEntries) + " voci"],
+  ]);
+}
+
+function journalSummary(entry) {
+  if (!entry || typeof entry !== "object") return String(entry);
+  const parts = [];
+  if (entry.action) parts.push(String(entry.action));
+  if (Array.isArray(entry.targets) && entry.targets.length) {
+    parts.push(entry.targets.map((item) => String(item)).join(", "));
+  }
+  if (entry.status) parts.push(String(entry.status));
+  if (entry.reason) parts.push(String(entry.reason));
+  return parts.join(" · ");
+}
+
+function journalDotClass(entry) {
+  const status = entry && typeof entry === "object" ? String(entry.status || "") : "";
+  if (["denied", "aborted", "failed", "disabled"].includes(status)) return "bad";
+  if (["applied", "undone", "ok"].includes(status)) return "ok";
+  return "warn";
+}
+
+function renderStatsJournal(safety) {
+  clear(statsJournalEl);
+  const message = unavailableText(safety);
+  if (message) {
+    statsJournalEl.appendChild(unavailableBox(message));
+    return;
+  }
+  const entries = Array.isArray(safety.recent_journal) ? safety.recent_journal : [];
+  if (!entries.length) {
+    statsJournalEl.appendChild(emptyBox(
+      "Journal vuoto",
+      "Nessuna azione registrata nel safety store."
+    ));
+    return;
+  }
+  for (const entry of entries) {
+    const row = el("div", "row");
+    row.appendChild(el("span", "dot " + journalDotClass(entry)));
+    const timestamp = entry && typeof entry === "object" && entry.ts
+      ? formatDateTime(entry.ts) : "n/d";
+    row.appendChild(el("span", "name mono", timestamp));
+    row.appendChild(el("span", "meta", journalSummary(entry)));
+    statsJournalEl.appendChild(row);
+  }
+}
+
+function renderStatsSessions(sessions) {
+  clear(statsSessionsEl);
+  const message = unavailableText(sessions);
+  if (message) {
+    statsSessionsEl.appendChild(unavailableBox(message));
+    return;
+  }
+  const recent = Array.isArray(sessions.recent) ? sessions.recent : [];
+  if (!recent.length) {
+    statsSessionsEl.appendChild(emptyBox(
+      "Nessuna sessione",
+      "Non è stata ancora creata nessuna sessione. Le statistiche compariranno dopo il primo turno di chat."
+    ));
+    return;
+  }
+  for (const item of recent) {
+    const row = el("div", "row");
+    row.appendChild(el("span", item.state === "ended" ? "dot" : "dot ok"));
+    row.appendChild(el("span", "name mono", String(item.id || "")));
+    row.appendChild(el("span", "meta", String(item.state || "")
+      + " · " + formatDateTime(item.last_activity_at)));
+    statsSessionsEl.appendChild(row);
+  }
+}
+
+function renderStatsGoals(goals) {
+  clear(statsGoalsEl);
+  const message = unavailableText(goals);
+  if (message) {
+    statsGoalsEl.appendChild(unavailableBox(message));
+    return;
+  }
+  const recent = Array.isArray(goals.recent) ? goals.recent : [];
+  if (!recent.length) {
+    statsGoalsEl.appendChild(emptyBox("Nessun goal", "Non è stato ancora creato nessun goal."));
+    return;
+  }
+  for (const item of recent) {
+    const dotClass = item.status === "failed" ? "bad"
+      : (item.status === "completed" ? "ok" : "warn");
+    const row = el("div", "row");
+    row.appendChild(el("span", "dot " + dotClass));
+    row.appendChild(el("span", "name mono", String(item.id || "")));
+    row.appendChild(el("span", "meta", String(item.status || "")
+      + " · " + String(item.description || "")));
+    statsGoalsEl.appendChild(row);
+  }
+}
+
+function renderStatsMinions(minions) {
+  clear(statsMinionsEl);
+  const message = unavailableText(minions);
+  if (message) {
+    statsMinionsEl.appendChild(unavailableBox(message));
+    return;
+  }
+  const items = Array.isArray(minions.items) ? minions.items : [];
+  if (!items.length) {
+    statsMinionsEl.appendChild(emptyBox(
+      "Nessun minion",
+      "Nessun minion ha ancora registrato un heartbeat."
+    ));
+    return;
+  }
+  for (const item of items) {
+    const row = el("div", "row");
+    row.appendChild(el("span", item.state === "online" ? "dot ok" : "dot"));
+    row.appendChild(el("span", "name mono", String(item.minion_id || "")));
+    row.appendChild(el("span", "meta", String(item.state || "")
+      + " · " + formatDateTime(item.last_heartbeat_at)));
+    statsMinionsEl.appendChild(row);
+  }
+}
+
+function renderStatsBackups(safety) {
+  clear(statsBackupsEl);
+  const message = unavailableText(safety);
+  if (message) {
+    statsBackupsEl.appendChild(unavailableBox(message));
+    return;
+  }
+  const names = Array.isArray(safety.latest_backups) ? safety.latest_backups : [];
+  if (!names.length) {
+    statsBackupsEl.appendChild(emptyBox(
+      "Nessun backup nel safety store",
+      "I backup appariranno qui dopo il primo dump."
+    ));
+    return;
+  }
+  for (const name of names) {
+    const row = el("div", "row");
+    row.appendChild(el("span", "mono", String(name)));
+    statsBackupsEl.appendChild(row);
+  }
+}
+
+function renderStats(data) {
+  if (!data || typeof data !== "object") {
+    showStatsEmptyState("Nessuna statistica", "Il server non ha restituito dati statistici.");
+    return;
+  }
+  clear(statsBannerSlot);
+  const sectionNames = [
+    "sessions",
+    "goals",
+    "memory",
+    "rules",
+    "minions",
+    "traces",
+    "safety",
+    "tokens",
+  ];
+  const missing = sectionNames.filter((name) => unavailableText(data[name]));
+  const banner = el("div", "banner " + (missing.length ? "warn" : "ok"));
+  banner.textContent = (missing.length
+    ? "Statistiche parziali · non disponibile: " + missing.join(", ")
+    : "Statistiche aggiornate")
+    + " · " + formatDateTime(data.generated_at);
+  statsBannerSlot.appendChild(banner);
+
+  renderStatsTiles(data);
+  renderStatsTrace(data.traces || {});
+  renderStatsSafety(data.safety || {});
+  renderStatsJournal(data.safety || {});
+  renderStatsSessions(data.sessions || {});
+  renderStatsGoals(data.goals || {});
+  renderStatsMinions(data.minions || {});
+  renderStatsBackups(data.safety || {});
+}
+
+async function refreshStats() {
+  if (busy) return;
+  const token = tokenInput.value.trim();
+  if (token) setToken(token);
+
+  if (!token) {
+    showStatsEmptyState("Token richiesto", "Inserisci il token API nell'header per vedere le statistiche.");
+    return;
+  }
+
+  busy = true;
+  refreshBtn.disabled = true;
+  renderStatsLoading();
+  try {
+    const response = await fetch("/admin/stats", {
+      method: "GET",
+      headers: { Authorization: "Bearer " + token, Accept: "application/json" },
+    });
+    if (response.status === 401) {
+      statsLoaded = false;
+      showStatsEmptyState("Accesso non autorizzato", "Inserisci un token API valido nell'header.");
+      showStatsBanner("error", "401 · Token mancante o non valido. Inserisci un token API valido nell'header.", true);
+      return;
+    }
+    if (!response.ok) {
+      const serverMessage = await errorMessageFrom(response);
+      statsLoaded = false;
+      showStatsEmptyState("Errore del server", "Impossibile caricare le statistiche.");
+      showStatsBanner("error", "Errore " + String(response.status)
+        + (serverMessage ? ": " + serverMessage : "") + " · Riprova.", true);
+      return;
+    }
+    const data = await response.json();
+    renderStats(data);
+    statsLoaded = true;
+  } catch (_) {
+    statsLoaded = false;
+    showStatsEmptyState("Server non raggiungibile", "Controlla la connessione e riprova.");
+    showStatsBanner("error", "Errore di rete: il server non risponde.", true);
+  } finally {
+    busy = false;
+    refreshBtn.disabled = false;
+  }
+}
+
+async function refresh() {
+  if (activeTab === "stats") {
+    await refreshStats();
+  } else {
+    await refreshStatus();
+  }
+}
+
 function switchTab(name) {
+  activeTab = name;
   document.querySelectorAll(".tab").forEach((tab) => {
     const active = tab.dataset.tab === name;
     tab.classList.toggle("active", active);
@@ -462,13 +954,23 @@ function switchTab(name) {
   for (const view of ["status", "stats", "config"]) {
     $("view-" + view).classList.toggle("hidden", view !== name);
   }
+  if (name === "stats" && !statsLoaded) {
+    if (tokenInput.value.trim()) {
+      refreshStats();
+    } else {
+      showStatsEmptyState("Token richiesto", "Inserisci il token API nell'header per vedere le statistiche.");
+    }
+  }
 }
 
 document.querySelectorAll(".tab").forEach((tab) => {
   tab.addEventListener("click", () => switchTab(tab.dataset.tab));
 });
 refreshBtn.addEventListener("click", refresh);
-tokenInput.addEventListener("input", () => setToken(tokenInput.value.trim()));
+tokenInput.addEventListener("input", () => {
+  setToken(tokenInput.value.trim());
+  statsLoaded = false;
+});
 tokenInput.addEventListener("keydown", (event) => {
   if (event.key === "Enter") {
     event.preventDefault();
