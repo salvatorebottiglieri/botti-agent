@@ -207,17 +207,17 @@ The YAML schema is the existing `config.yaml` (sections `database`, `llm`, `trac
 
 ### System invariants
 
-| Invariant (law) | Negation → test | Verified in |
-|---|---|---|
-| Every `/admin` JSON route (`status`, `stats`, `config` GET and PUT) requires a valid Bearer token; missing/invalid answers 401 with no payload | a request without or with a bad token returns 2xx or leaks subsystem/config data | `tests/unit/api/test_admin_panel.py::test_admin_json_routes_require_bearer_token` |
-| No admin response ever carries a secret value (`llm.api_key`, `mqtt.password`, database URL credentials, tokens) | response JSON contains a configured secret string or a non-null secret value | `tests/unit/test_admin_config.py::test_secrets_are_masked` |
-| Only allowlisted, non-secret, non-env-locked, valid changes are written; a rejected request leaves the config file byte-identical | a request for an unknown/secret/env-locked/invalid key returns 2xx or changes the file | `tests/unit/test_admin_config.py::test_rejected_changes_leave_file_unchanged` |
-| A valid write is atomic and recoverable: the previous bytes are in `config-backups/` and the new file parses back to the requested value | no backup file, invalid YAML, or reloaded settings not showing the value | `tests/unit/test_admin_config.py::test_write_backs_up_and_parses_back` |
-| Config precedence remains env > file > `.env` > default after a panel write (ADR-0019) | an env-set key is overridden by the file, or the write bypasses validation | `tests/unit/test_admin_config.py::test_env_still_wins_after_write` |
-| `restart_required` is true iff the config file changed after process start (or a write just landed) | a fresh process with an unchanged file reports true, or a write reports false | `tests/unit/test_admin_config.py::test_restart_required_tracks_file_mtime` |
-| One failing collector degrades its own subsystem/section to `unhealthy`/`unavailable` and never fails the rest of the response | a raising collector turns the response into 500 or hides the other subsystems | `tests/unit/api/test_admin_panel.py::test_one_failing_collector_degrades_only_its_entry` |
-| Admin status/stats are read-only on Postgres: the queries they issue are SELECTs and no migration is added | any INSERT/UPDATE/DELETE issued on the admin read path, or a new migration file | `tests/unit/api/test_admin_panel.py::test_admin_read_paths_issue_only_selects` |
-| Host-access policy and access audit stay host-only: the admin API reports only `enabled`, `socket`, `token_file` (existence) and reachability | admin code opens the policy or access-audit file, or a response carries their content | `tests/unit/api/test_admin_panel.py::test_host_access_section_reports_only_enabled_and_reachable` |
+| ID | Invariant (law) | Negation → test | Verified in | Scope |
+|---|---|---|---|---|
+| N-1 | Every `/admin` JSON route (`status`, `stats`, `config` GET and PUT) requires a valid Bearer token; missing/invalid answers 401 with no payload | a request without or with a bad token returns 2xx or leaks subsystem/config data | `tests/unit/api/test_admin_panel.py::test_admin_json_routes_require_bearer_token` | local |
+| N-2 | No admin response ever carries a secret value (`llm.api_key`, `mqtt.password`, database URL credentials, tokens) | response JSON contains a configured secret string or a non-null secret value | `tests/unit/test_admin_config.py::test_secrets_are_masked` | local |
+| N-3 | Only allowlisted, non-secret, non-env-locked, valid changes are written; a rejected request leaves the config file byte-identical | a request for an unknown/secret/env-locked/invalid key returns 2xx or changes the file | `tests/unit/test_admin_config.py::test_rejected_changes_leave_file_unchanged` | local |
+| N-4 | A valid write is atomic and recoverable: the previous bytes are in `config-backups/` and the new file parses back to the requested value | no backup file, invalid YAML, or reloaded settings not showing the value | `tests/unit/test_admin_config.py::test_write_backs_up_and_parses_back` | local |
+| N-5 | Config precedence remains env > file > `.env` > default after a panel write (ADR-0019) | an env-set key is overridden by the file, or the write bypasses validation | `tests/unit/test_admin_config.py::test_env_still_wins_after_write` | local |
+| N-6 | `restart_required` is true iff the config file changed after process start (or a write just landed) | a fresh process with an unchanged file reports true, or a write reports false | `tests/unit/test_admin_config.py::test_restart_required_tracks_file_mtime` | local |
+| N-7 | One failing collector degrades its own subsystem/section to `unhealthy`/`unavailable` and never fails the rest of the response | a raising collector turns the response into 500 or hides the other subsystems | `tests/unit/api/test_admin_panel.py::test_one_failing_collector_degrades_only_its_entry` | local |
+| N-8 | Admin status/stats are read-only on Postgres: the queries they issue are SELECTs and no migration is added | any INSERT/UPDATE/DELETE issued on the admin read path, or a new migration file | `tests/unit/api/test_admin_panel.py::test_admin_read_paths_issue_only_selects` | local |
+| N-9 | Host-access policy and access audit stay host-only: the admin API reports only `enabled`, `socket`, `token_file` (existence) and reachability | admin code opens the policy or access-audit file, or a response carries their content | `tests/unit/api/test_admin_panel.py::test_host_access_section_reports_only_enabled_and_reachable` | local |
 
 ### Architecture notes
 
@@ -232,6 +232,26 @@ The YAML schema is the existing `config.yaml` (sections `database`, `llm`, `trac
 - #245 — Admin status API and `/admin` page shell (Status view). Blocked by: none. Covers the status collector, app-state wiring, `EventBus.status()`, `CircuitBreakerLLMClient.breaker_status()`, the HTML shell and the Status view.
 - #246 — Admin statistics API and Statistics view. Blocked by: #245. Covers `GET /admin/stats` (sessions, goals, memory, rules, minions, traces, safety, tokens, SELECT-only, bounded lists, per-section isolation) and the Statistics view.
 - #247 — Admin config read/write API, Configuration view and host config mount. Blocked by: #245. Covers `resolve_config_file`, `config.readout`, `config.writer`, `GET/PUT /admin/config`, the compose `config-file` one-shot and mount, and the Configuration view.
+
+## Traceability
+
+| RF | Tests | NFR |
+|---|---|---|
+| AC-1 | `tests/unit/api/test_admin_panel.py::test_admin_json_routes_require_bearer_token` | N-1 |
+| AC-2 | `tests/unit/api/test_admin_panel.py::test_one_failing_collector_degrades_only_its_entry` | N-7 |
+| AC-3 | `tests/unit/test_events.py::TestEventBus::test_status_reports_running_subscriptions_and_published`, `tests/unit/test_factory_breaker.py::TestBreakerStatus::test_breaker_status_closed`, `tests/unit/test_factory_breaker.py::TestBreakerStatus::test_breaker_status_open_reports_retry_after`, `tests/unit/test_factory_breaker.py::TestBreakerStatus::test_breaker_status_half_open_has_no_retry_after` | — |
+| AC-4 | `tests/unit/api/test_admin_panel.py::test_admin_page_serves_html_without_token`, `tests/unit/api/test_admin_panel.py::test_collect_status_reports_every_subsystem` | — |
+| AC-5 | `tests/unit/api/test_admin_panel.py::test_host_access_section_reports_only_enabled_and_reachable`, `tests/unit/api/test_admin_panel.py::test_host_access_disabled_skips_probe` | N-9 |
+| AC-6 | `tests/unit/api/test_admin_panel.py::test_collect_stats_reports_every_section`, `tests/unit/api/test_admin_panel.py::test_admin_stats_route_returns_stats` | N-1 |
+| AC-7 | `tests/unit/api/test_admin_panel.py::test_collect_stats_one_failing_section_is_unavailable`, `tests/unit/api/test_admin_panel.py::test_collect_stats_failing_safety_section_is_unavailable`, `tests/unit/api/test_admin_panel.py::test_collect_stats_bounds_recent_lists` | N-7 |
+| AC-8 | `tests/unit/api/test_admin_panel.py::test_admin_read_paths_issue_only_selects` | N-8 |
+| AC-9 | `tests/unit/api/test_admin_panel.py::test_admin_page_includes_stats_view`, `tests/unit/api/test_admin_panel.py::test_collect_stats_reads_safety_store` | N-7 |
+| AC-10 | `tests/unit/test_admin_config.py::test_snapshot_covers_every_section_and_key`, `tests/unit/test_admin_config.py::test_secrets_are_masked`, `tests/unit/test_admin_config.py::test_sources_follow_env_file_dotenv_default`, `tests/unit/test_admin_config.py::test_admin_config_get_route` | N-2 |
+| AC-11 | `tests/unit/test_admin_config.py::test_write_backs_up_and_parses_back`, `tests/unit/test_admin_config.py::test_admin_config_put_route` | N-4 |
+| AC-12 | `tests/unit/test_admin_config.py::test_rejected_changes_leave_file_unchanged`, `tests/unit/test_admin_config.py::test_admin_config_put_error_mapping` | N-3 |
+| AC-13 | `tests/unit/test_admin_config.py::test_env_still_wins_after_write`, `tests/unit/test_admin_config.py::test_restart_required_tracks_file_mtime`, `tests/unit/test_admin_config.py::test_env_aliases_count_as_env` | N-5, N-6 |
+| AC-14 | `tests/unit/test_docker_hygiene.py::test_the_config_file_is_seeded_before_the_app_starts`, `tests/unit/test_docker_hygiene.py::test_the_image_does_not_bake_a_config_file`, `tests/unit/test_config_file_init.py::test_the_init_seeds_a_missing_config_file`, `tests/unit/test_config_file_init.py::test_an_existing_config_is_never_overwritten` | — |
+| AC-15 | `tests/unit/test_admin_config.py::test_admin_page_includes_config_view`, `tests/unit/test_admin_config.py::test_config_routes_require_bearer_token` | N-1 |
 
 ## Model
 
