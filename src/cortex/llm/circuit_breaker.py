@@ -99,6 +99,16 @@ class CircuitBreaker:
         """Current state of the circuit breaker. Read is not independently locked — may see a stale value during a concurrent transition."""
         return self._state
 
+    def retry_after_s(self) -> float | None:
+        """Seconds until an OPEN breaker may retry, or None when not OPEN.
+
+        Read-only: uses the breaker's clock and never mutates state.
+        """
+        if self._state is not CircuitState.OPEN or self._opened_at is None:
+            return None
+        elapsed = self._time() - self._opened_at
+        return max(0.0, self.recovery_timeout - elapsed)
+
     async def call(self, coro: Awaitable[T]) -> T:
         """Execute ``coro`` through the circuit breaker state machine.
 

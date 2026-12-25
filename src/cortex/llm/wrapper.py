@@ -112,6 +112,14 @@ class CircuitBreakerLLMClient(LLMClient):
     def get_provider_name(self) -> str:
         return self._client.get_provider_name()
 
+    def breaker_status(self) -> dict[str, Any]:
+        """Read-only snapshot of this module's circuit breaker."""
+        return {
+            "module": self._module,
+            "state": self._breaker.state.value,
+            "retry_after_s": self._breaker.retry_after_s(),
+        }
+
     @classmethod
     def from_settings(cls, settings: Any) -> LLMClient:
         """Not supported — use ``LLMClientFactory.create_for_module()``."""

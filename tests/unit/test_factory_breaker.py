@@ -256,3 +256,50 @@ class TestFactoryBreaker:
         """from_settings is not supported on CircuitBreakerLLMClient."""
         with pytest.raises(NotImplementedError):
             CircuitBreakerLLMClient.from_settings(MagicMock())
+
+
+class TestBreakerStatus:
+    """Published readout for the admin status surface (#245)."""
+
+    def test_breaker_status_closed(self):
+        wrapper = CircuitBreakerLLMClient(object(), CircuitBreaker(), "memory")
+        assert wrapper.breaker_status() == {
+            "module": "memory",
+            "state": "closed",
+            "retry_after_s": None,
+        }
+
+    @pytest.mark.asyncio
+    async def test_breaker_status_open_reports_retry_after(self):
+        now = [100.0]
+        breaker = CircuitBreaker(
+            failure_threshold=1, recovery_timeout=30.0, _time=lambda: now[0]
+        )
+        wrapper = CircuitBreakerLLMClient(object(), breaker, "rules")
+        with pytest.raises(RuntimeError, match="fail"):
+            await breaker.call(AsyncMock(side_effect=RuntimeError("fail"))())
+
+        now[0] = 110.0
+        assert wrapper.breaker_status() == {
+            "module": "rules",
+            "state": "open",
+            "retry_after_s": 20.0,
+        }
+
+    @pytest.mark.asyncio
+    async def test_breaker_status_half_open_has_no_retry_after(self):
+        now = [0.0]
+        breaker = CircuitBreaker(
+            failure_threshold=1, recovery_timeout=30.0, _time=lambda: now[0]
+        )
+        wrapper = CircuitBreakerLLMClient(object(), breaker, "rules")
+        with pytest.raises(RuntimeError, match="fail"):
+            await breaker.call(AsyncMock(side_effect=RuntimeError("fail"))())
+
+        now[0] = 31.0
+        await breaker.call(AsyncMock(return_value="ok")())
+        assert wrapper.breaker_status() == {
+            "module": "rules",
+            "state": "half_open",
+            "retry_after_s": None,
+        }

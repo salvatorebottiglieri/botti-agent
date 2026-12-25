@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cortex Admin</title>
+<style>
+  :root {
+    --bg: #0b0e13;
+    --surface: #12161d;
+    --surface-2: #171c25;
+    --border: #1f2530;
+    --text: #e6e9ef;
+    --muted: #8b93a3;
+    --accent: #5eead4;
+    --accent-dim: #123b36;
+    --danger: #f87171;
+    --warn: #fbbf24;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { min-height: 100%; }
+  body {
+    background: #07090d;
+    color: var(--text);
+    font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  header {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    padding: 12px 20px; border-bottom: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .brand { font-weight: 650; letter-spacing: .02em; }
+  .brand span { color: var(--accent); }
+  .spacer { flex: 1; }
+  .token {
+    background: transparent; color: var(--muted); font-family: var(--mono); font-size: 12px;
+    border: 1px solid var(--border); border-radius: 8px; padding: 5px 10px; width: 210px;
+    outline: none;
+  }
+  .token:focus { border-color: #2c3547; color: var(--text); }
+  button {
+    background: transparent; color: var(--muted); border: 1px solid var(--border);
+    border-radius: 8px; padding: 6px 12px; font-size: 12.5px; cursor: pointer;
+    transition: color .15s, border-color .15s;
+  }
+  button:hover { color: var(--text); border-color: #2c3547; }
+  button:disabled { opacity: .45; cursor: default; }
+  .btn-primary { background: var(--accent-dim); border-color: #1d6e63; color: #d9fbf3; }
+  .btn-primary:hover { color: #fff; }
+  .tabs {
+    display: flex; gap: 4px; padding: 10px 20px; border-bottom: 1px solid var(--border);
+    background: var(--surface); overflow-x: auto;
+  }
+  .tab { background: transparent; border: 1px solid transparent; }
+  .tab.active { background: var(--accent-dim); color: #d9fbf3; border-color: #1d6e63; }
+  main { max-width: 1180px; margin: 0 auto; padding: 20px 20px 64px; }
+  .view { display: flex; flex-direction: column; gap: 16px; }
+  .hidden { display: none !important; }
+  .banner {
+    border-radius: 10px; padding: 10px 14px; font-size: 12.5px;
+    display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+  }
+  .banner.ok { background: rgba(94,234,212,.08); border: 1px solid rgba(94,234,212,.3); color: var(--accent); }
+  .banner.error { background: rgba(248,113,113,.1); border: 1px solid rgba(248,113,113,.35); color: var(--danger); }
+  .banner.warn { background: rgba(251,191,36,.1); border: 1px solid rgba(251,191,36,.35); color: var(--warn); }
+  .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .tile {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+    padding: 12px 14px;
+  }
+  .tile .label { font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  .tile .value {
+    font-size: 22px; font-weight: 600; margin-top: 4px; font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+  .tile .detail { font-size: 12px; color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }
+  h3 { font-size: 14px; font-weight: 600; margin-bottom: 8px; }
+  .sub-row { border-bottom: 1px solid var(--border); }
+  .sub-row:last-child { border-bottom: none; }
+  .row { display: flex; align-items: center; gap: 10px; padding: 8px 0; font-size: 13px; flex-wrap: wrap; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: #3a4254; }
+  .dot.ok { background: var(--accent); box-shadow: 0 0 6px var(--accent); }
+  .dot.bad { background: var(--danger); }
+  .dot.warn { background: var(--warn); }
+  .row .name { min-width: 150px; font-weight: 550; }
+  .row .meta { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  .row .grow { flex: 1; }
+  .detail-toggle { font-size: 11.5px; padding: 3px 8px; }
+  .detail-block {
+    margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--border);
+    border-radius: 8px; background: rgba(0,0,0,.25); color: #c3c9d4;
+    font-family: var(--mono); font-size: 11.5px; line-height: 1.5;
+    white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: auto;
+    max-height: 260px;
+  }
+  .empty-state, .loading-state {
+    text-align: center; color: var(--muted); padding: 28px 12px; font-size: 13px;
+    border: 1px dashed var(--border); border-radius: 10px;
+  }
+  .empty-state strong { display: block; color: #c3c9d4; font-size: 14px; margin-bottom: 4px; }
+  .skeleton { background: var(--surface-2); border-radius: 6px; height: 12px; width: 100%; }
+  .skeleton.short { width: 40%; }
+  .skeleton.mid { width: 65%; }
+  .skeleton.tall { height: 46px; }
+  .skeleton + .skeleton { margin-top: 10px; }
+  .placeholder {
+    background: var(--surface); border: 1px dashed var(--border); border-radius: 12px;
+    padding: 28px 18px; text-align: center; color: var(--muted);
+  }
+  .placeholder strong { display: block; color: var(--text); font-size: 15px; margin-bottom: 4px; }
+  .mono { font-family: var(--mono); font-size: 12px; }
+  @media (max-width: 720px) {
+    header { padding: 10px 12px; gap: 8px; }
+    .token { width: 150px; }
+    .tabs { padding: 8px 12px; }
+    main { padding: 12px; }
+    .grid { grid-template-columns: 1fr; }
+    .row .name { min-width: 110px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">Cort<span>ex</span> Admin</div>
+  <div class="spacer"></div>
+  <button id="refresh" title="Aggiorna lo stato">Aggiorna</button>
+  <input class="token" id="token" type="password" placeholder="Bearer token…" autocomplete="off">
+</header>
+
+<div class="tabs" role="tablist">
+  <button class="tab active" data-tab="status" role="tab" aria-selected="true">Stato</button>
+  <button class="tab" data-tab="stats" role="tab" aria-selected="false">Statistiche</button>
+  <button class="tab" data-tab="config" role="tab" aria-selected="false">Configurazione</button>
+</div>
+
+<main>
+  <section class="view" id="view-status">
+    <div id="banner-slot"></div>
+    <div class="grid" id="tiles"></div>
+    <div class="tile" id="subsystems-card">
+      <h3>Sottosistemi</h3>
+      <div id="subsystems"></div>
+    </div>
+  </section>
+
+  <section class="view hidden" id="view-stats">
+    <div class="placeholder">
+      <strong>Statistiche</strong>
+      Conteggi e attività recente di sessioni, goal, memoria, regole, minion, trace e safety store.
+      Questa vista arriverà con il ticket #246.
+    </div>
+  </section>
+
+  <section class="view hidden" id="view-config">
+    <div class="placeholder">
+      <strong>Configurazione</strong>
+      Configurazione effettiva con sorgente per chiave e modifica delle impostazioni allowlist.
+      Questa vista arriverà con il ticket #247.
+    </div>
+  </section>
+</main>
+
+<script>
+"use strict";
+
+const TOKEN_KEY = "cortex.admin.token";
+const $ = (id) => document.getElementById(id);
+
+const tokenInput = $("token");
+const refreshBtn = $("refresh");
+const bannerSlot = $("banner-slot");
+const tilesEl = $("tiles");
+const subsystemsEl = $("subsystems");
+
+let loading = false;
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = String(text);
+  return node;
+}
+
+function clear(node) {
+  while (node.firstChild) node.removeChild(node.firstChild);
+}
+
+function getToken() {
+  try { return localStorage.getItem(TOKEN_KEY) || ""; } catch (_) { return ""; }
+}
+
+function setToken(value) {
+  try {
+    if (value) localStorage.setItem(TOKEN_KEY, value);
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch (_) { /* storage unavailable: token stays in memory only */ }
+}
+
+function formatMs(value) {
+  if (value === null || value === undefined || Number.isNaN(Number(value))) return "n/d";
+  return Number(value).toFixed(2) + " ms";
+}
+
+function formatTime(iso) {
+  const date = iso ? new Date(iso) : new Date();
+  if (Number.isNaN(date.getTime())) return String(iso || "");
+  return date.toLocaleTimeString("it-IT", { hour12: false });
+}
+
+function showBanner(kind, text, retry) {
+  clear(bannerSlot);
+  const banner = el("div", "banner " + kind);
+  banner.appendChild(el("span", "", text));
+  if (retry) {
+    const button = el("button", "", "Riprova");
+    button.type = "button";
+    button.addEventListener("click", refresh);
+    banner.appendChild(button);
+  }
+  bannerSlot.appendChild(banner);
+}
+
+function showEmptyState(title, text) {
+  clear(bannerSlot);
+  clear(tilesEl);
+  clear(subsystemsEl);
+  subsystemsEl.appendChild(el("div", "empty-state", ""));
+  const box = subsystemsEl.firstChild;
+  box.appendChild(el("strong", "", title));
+  box.appendChild(document.createTextNode(text));
+}
+
+function renderLoading() {
+  clear(bannerSlot);
+  clear(tilesEl);
+  clear(subsystemsEl);
+  for (let i = 0; i < 3; i += 1) {
+    const tile = el("div", "tile");
+    tile.appendChild(el("div", "skeleton short"));
+    tile.appendChild(el("div", "skeleton tall"));
+    tilesEl.appendChild(tile);
+  }
+  const card = el("div", "loading-state");
+  card.appendChild(el("div", "skeleton mid"));
+  card.appendChild(el("div", "skeleton"));
+  card.appendChild(el("div", "skeleton mid"));
+  subsystemsEl.appendChild(card);
+}
+
+function summaryFor(name, entry) {
+  const detail = (entry && entry.detail) || {};
+  const parts = [];
+  if (entry && entry.status) parts.push(entry.status);
+  switch (name) {
+    case "database": {
+      parts.push(formatMs(entry.latency_ms));
+      if (detail.pool_max !== null && detail.pool_max !== undefined) {
+        parts.push("pool " + (detail.pool_size ?? "?") + "/" + detail.pool_max);
+      }
+      break;
+    }
+    case "event_bus":
+      parts.push(detail.running ? "running" : "stopped");
+      parts.push(String(detail.subscriptions ?? 0) + " sottoscrizioni");
+      parts.push(String(detail.published ?? 0) + " pubblicati");
+      break;
+    case "mqtt":
+      parts.push(detail.connected ? "connected" : "disconnected");
+      break;
+    case "minions":
+      parts.push(String(detail.total ?? 0) + " minion");
+      parts.push(String(detail.online ?? 0) + " online");
+      parts.push(String(detail.offline ?? 0) + " offline");
+      break;
+    case "llm":
+      parts.push(String(detail.provider ?? "?") + "/" + String(detail.model ?? "?"));
+      parts.push(detail.api_key_configured ? "key configurata" : "key assente");
+      break;
+    case "circuit_breakers": {
+      const llm = Array.isArray(detail.llm) ? detail.llm : [];
+      const llmText = llm.length
+        ? llm.map((item) => String(item.module) + " " + String(item.state)).join(", ")
+        : "nessun breaker llm";
+      const tools = detail.tools || {};
+      parts.push("llm: " + llmText);
+      parts.push("tools: " + String(tools.state ?? "unknown"));
+      break;
+    }
+    case "background_tasks": {
+      const names = ["evidence_sweep", "feedback_drain", "pattern_scan", "abduction"];
+      parts.push(names.map((n) => n + " " + String(detail[n] ?? "unknown")).join(" · "));
+      break;
+    }
+    case "trace_sidecar":
+      parts.push(String(detail.url ?? ""));
+      break;
+    case "host_access":
+      if (!detail.enabled) {
+        parts.push("disabled");
+      } else {
+        parts.push(detail.reachable ? "raggiungibile" : "non raggiungibile");
+      }
+      break;
+    case "safety_store":
+      parts.push(String(detail.backups ?? 0) + " backup");
+      parts.push(String(detail.journal_entries ?? 0) + " voci journal");
+      break;
+    default:
+      break;
+  }
+  if (detail.error) parts.push(String(detail.error));
+  return parts.filter(Boolean).join(" · ");
+}
+
+function renderSummaryTile(label, value, detail) {
+  const tile = el("div", "tile");
+  tile.appendChild(el("div", "label", label));
+  tile.appendChild(el("div", "value", value));
+  tile.appendChild(el("div", "detail", detail));
+  return tile;
+}
+
+function renderSubsystems(subsystems) {
+  clear(subsystemsEl);
+  for (const [name, entry] of Object.entries(subsystems)) {
+    const wrapper = el("div", "sub-row");
+    const row = el("div", "row");
+    const status = entry && entry.status;
+    const dotClass = status === "healthy" ? "ok" : (status === "unhealthy" ? "bad" : "warn");
+    row.appendChild(el("span", "dot " + dotClass));
+    row.appendChild(el("span", "name", name));
+    row.appendChild(el("span", "meta", summaryFor(name, entry)));
+    row.appendChild(el("span", "grow"));
+
+    const toggle = el("button", "detail-toggle", "▸ dettaglio");
+    toggle.type = "button";
+    toggle.setAttribute("aria-expanded", "false");
+    const detailBlock = el(
+      "pre",
+      "detail-block hidden",
+      JSON.stringify((entry && entry.detail) || {}, null, 2)
+    );
+    toggle.addEventListener("click", () => {
+      const hidden = detailBlock.classList.toggle("hidden");
+      toggle.textContent = hidden ? "▸ dettaglio" : "▾ dettaglio";
+      toggle.setAttribute("aria-expanded", hidden ? "false" : "true");
+    });
+    row.appendChild(toggle);
+    wrapper.appendChild(row);
+    wrapper.appendChild(detailBlock);
+    subsystemsEl.appendChild(wrapper);
+  }
+}
+
+function renderStatus(data) {
+  const subsystems = (data && data.subsystems) || {};
+  const entries = Object.entries(subsystems);
+  if (!entries.length) {
+    showEmptyState("Nessun sottosistema", "Il server non ha restituito alcun sottosistema.");
+    return;
+  }
+
+  clear(bannerSlot);
+  const healthy = data.status === "healthy";
+  const okBanner = el("div", "banner " + (healthy ? "ok" : "error"));
+  okBanner.textContent = (healthy ? "Sistema operativo" : "Sistema degradato")
+    + " · v" + String(data.version || "?")
+    + " · ultimo aggiornamento " + formatTime(data.timestamp);
+  bannerSlot.appendChild(okBanner);
+
+  clear(tilesEl);
+  const db = subsystems.database || {};
+  const dbDetail = db.detail || {};
+  tilesEl.appendChild(renderSummaryTile(
+    "Database",
+    formatMs(db.latency_ms),
+    String(db.status || "unknown") + (dbDetail.pool_max != null
+      ? " · pool " + String(dbDetail.pool_size ?? "?") + "/" + String(dbDetail.pool_max)
+      : "")
+  ));
+
+  const bus = subsystems.event_bus || {};
+  const busDetail = bus.detail || {};
+  tilesEl.appendChild(renderSummaryTile(
+    "Event bus",
+    busDetail.running ? "running" : "stopped",
+    String(busDetail.subscriptions ?? 0) + " sottoscrizioni · "
+      + String(busDetail.published ?? 0) + " pubblicati"
+  ));
+
+  const llm = subsystems.llm || {};
+  const llmDetail = llm.detail || {};
+  tilesEl.appendChild(renderSummaryTile(
+    "LLM",
+    String(llm.status || "unknown"),
+    String(llmDetail.provider ?? "?") + " · " + String(llmDetail.model ?? "?")
+      + " · key " + (llmDetail.api_key_configured ? "••••" : "assente")
+  ));
+
+  renderSubsystems(subsystems);
+}
+
+async function errorMessageFrom(response) {
+  try {
+    const data = await response.json();
+    if (data && typeof data.detail === "string") return data.detail;
+    if (data && data.detail && typeof data.detail.detail === "string") return data.detail.detail;
+    if (data && typeof data.error === "string") return data.error;
+  } catch (_) { /* non-JSON error body */ }
+  return "";
+}
+
+async function refresh() {
+  if (loading) return;
+  const token = tokenInput.value.trim();
+  if (token) setToken(token);
+
+  if (!token) {
+    showEmptyState("Token richiesto", "Inserisci il token API nell'header per vedere lo stato del sistema.");
+    return;
+  }
+
+  loading = true;
+  refreshBtn.disabled = true;
+  renderLoading();
+  try {
+    const response = await fetch("/admin/status", {
+      method: "GET",
+      headers: { Authorization: "Bearer " + token, Accept: "application/json" },
+    });
+    if (response.status === 401) {
+      showEmptyState("Accesso non autorizzato", "Inserisci un token API valido nell'header.");
+      showBanner("error", "401 · Token mancante o non valido. Inserisci un token API valido nell'header.", true);
+      return;
+    }
+    if (!response.ok) {
+      const serverMessage = await errorMessageFrom(response);
+      showEmptyState("Errore del server", "Impossibile caricare lo stato del sistema.");
+      showBanner("error", "Errore " + String(response.status)
+        + (serverMessage ? ": " + serverMessage : "") + " · Riprova.", true);
+      return;
+    }
+    const data = await response.json();
+    renderStatus(data);
+  } catch (_) {
+    showEmptyState("Server non raggiungibile", "Controlla la connessione e riprova.");
+    showBanner("error", "Errore di rete: il server non risponde.", true);
+  } finally {
+    loading = false;
+    refreshBtn.disabled = false;
+  }
+}
+
+function switchTab(name) {
+  document.querySelectorAll(".tab").forEach((tab) => {
+    const active = tab.dataset.tab === name;
+    tab.classList.toggle("active", active);
+    tab.setAttribute("aria-selected", active ? "true" : "false");
+  });
+  for (const view of ["status", "stats", "config"]) {
+    $("view-" + view).classList.toggle("hidden", view !== name);
+  }
+}
+
+document.querySelectorAll(".tab").forEach((tab) => {
+  tab.addEventListener("click", () => switchTab(tab.dataset.tab));
+});
+refreshBtn.addEventListener("click", refresh);
+tokenInput.addEventListener("input", () => setToken(tokenInput.value.trim()));
+tokenInput.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    refresh();
+  }
+});
+
+tokenInput.value = getToken();
+if (tokenInput.value) {
+  refresh();
+} else {
+  showEmptyState("Token richiesto", "Inserisci il token API nell'header per vedere lo stato del sistema.");
+}
+</script>
+</body>
+</html>

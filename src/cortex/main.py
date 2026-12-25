@@ -70,6 +70,10 @@ class CortexApp:
     feedback_drain_task: Any = field(default=None)
     minion_service: Any = field(default=None)
     llm_client: Any = field(default=None)
+    rule_llm_client: Any = field(default=None)
+    tool_executor_service: Any = field(default=None)
+    trace_recorder: Any = field(default=None)
+    background_tasks: dict[str, Any] = field(default_factory=dict)
     concept_derivation_service: Any = field(default=None)
     pattern_detector: Any = field(default=None)
     pattern_scan_task: Any = field(default=None)
@@ -220,6 +224,7 @@ async def initialize_app() -> CortexApp:
             timeout=settings.trace.sidecar_timeout_s,
         ),
     )
+    cortex.trace_recorder = trace_recorder
 
     # 5c. Create memory repositories
     from cortex.memory.interfaces import ConceptRepository, FactRepository
@@ -260,6 +265,7 @@ async def initialize_app() -> CortexApp:
     from cortex.rules.splits import SplitProposer
 
     rule_llm_client = llm_factory.create_for_module("rules")
+    cortex.rule_llm_client = rule_llm_client
     cortex.feedback_queue = PostgresFeedbackQueue()
     cortex.feedback_drain = FeedbackDrain(
         cortex.feedback_queue,
@@ -339,6 +345,7 @@ async def initialize_app() -> CortexApp:
         base_executor=base_executor,
         event_bus=cortex.event_bus,
     )
+    cortex.tool_executor_service = tool_executor_service
     # Wrap for ToolExecutor interface
     tool_executor: ToolExecutor = _wrap_tool_executor(tool_executor_service)
 
@@ -447,9 +454,17 @@ async def initialize_app() -> CortexApp:
         "execution_module": cortex.execution_module,
         "interaction_service": cortex.interaction_service,
         "context_provider": cortex.context_provider,
+        "context_inference": cortex.context_inference,
         "fact_store": cortex.fact_store,
         "minion_service": None,  # Will be initialized separately
         "llm_client": cortex.llm_client,
+        "rule_llm_client": cortex.rule_llm_client,
+        "tool_executor_service": cortex.tool_executor_service,
+        "trace_recorder": cortex.trace_recorder,
+        "evidence_store": cortex.evidence_store,
+        "pattern_detector": cortex.pattern_detector,
+        "abduction": cortex.abduction,
+        "background_tasks": {},
         "tool_registry": tool_registry,
         "rule_service": cortex.rule_service,
         "feedback_queue": cortex.feedback_queue,
@@ -506,6 +521,15 @@ async def initialize_app() -> CortexApp:
     cortex.abduction_task = asyncio.create_task(
         _abduction_loop(cortex.abduction, fact_repo, cortex.context_inference)
     )
+
+    cortex.background_tasks = {
+        "evidence_sweep": cortex.evidence_sweep_task,
+        "feedback_drain": cortex.feedback_drain_task,
+        "pattern_scan": cortex.pattern_scan_task,
+        "abduction": cortex.abduction_task,
+    }
+    state["abduction"] = cortex.abduction
+    state["background_tasks"] = cortex.background_tasks
 
     logger.info("Cortex initialization complete")
     return cortex

@@ -17,6 +17,7 @@ from starlette.types import Scope
 
 from cortex.api.routes import (
     admin_auth_router,
+    admin_panel_router,
     chat_router,
     goals_router,
     health_router,
@@ -100,6 +101,7 @@ def create_api_app(settings: Settings) -> FastAPI:
 
     # Admin routes (auth handled per-route)
     app.include_router(admin_auth_router)
+    app.include_router(admin_panel_router)
 
     # Protected routes
     app.include_router(chat_router)

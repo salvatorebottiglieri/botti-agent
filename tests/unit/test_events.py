@@ -229,6 +229,36 @@ class TestEventBus:
                 source_module="test"
             ))
 
+    @pytest.mark.asyncio
+    async def test_status_reports_running_subscriptions_and_published(self, event_bus):
+        """status() reports the counters and publish() increments published."""
+        assert event_bus.status() == {
+            "running": True,
+            "subscriptions": 0,
+            "published": 0,
+        }
+
+        async def handler(event: BaseEvent) -> None:
+            return None
+
+        await event_bus.subscribe("test.event", handler)
+        await event_bus.subscribe("*", handler)
+        await event_bus.publish(BaseEvent.create(
+            event_type="test.event",
+            payload={},
+            source_module="test",
+        ))
+        await event_bus.publish(BaseEvent.create(
+            event_type="no.subscribers",
+            payload={},
+            source_module="test",
+        ))
+
+        status = event_bus.status()
+        assert status["running"] is True
+        assert status["subscriptions"] == 2
+        assert status["published"] == 2
+
 
 class TestBaseEvent:
     """Test cases for BaseEvent."""
