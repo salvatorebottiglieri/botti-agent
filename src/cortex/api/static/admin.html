@@ -123,6 +123,33 @@
   }
   .placeholder strong { display: block; color: var(--text); font-size: 15px; margin-bottom: 4px; }
   .mono { font-family: var(--mono); font-size: 12px; }
+  #config-sections { display: flex; flex-direction: column; gap: 12px; }
+  .cfg-row {
+    display: flex; align-items: center; gap: 10px; padding: 8px 0;
+    border-bottom: 1px solid var(--border); flex-wrap: wrap;
+  }
+  .cfg-row:last-child { border-bottom: none; }
+  .cfg-key {
+    font-family: var(--mono); font-size: 12px; min-width: 190px;
+    overflow-wrap: anywhere;
+  }
+  .cfg-val {
+    flex: 1; min-width: 120px; color: #c3c9d4; font-family: var(--mono);
+    font-size: 12px; overflow-wrap: anywhere;
+  }
+  .cfg-input {
+    flex: 1; min-width: 120px; max-width: 420px; background: var(--surface-2);
+    color: var(--text); border: 1px solid var(--border); border-radius: 8px;
+    padding: 5px 8px; font-family: var(--mono); font-size: 12px; outline: none;
+  }
+  .cfg-input:focus { border-color: #2c3547; }
+  .cfg-input.invalid { border-color: var(--danger); }
+  .badge.env { color: var(--warn); border-color: rgba(251,191,36,.4); }
+  .badge.file { color: var(--accent); border-color: rgba(94,234,212,.4); }
+  .badge.dotenv { color: #93c5fd; border-color: rgba(147,197,253,.4); }
+  .badge.default { color: var(--muted); }
+  .locked { color: var(--muted); font-size: 11.5px; }
+  .note { color: var(--muted); font-size: 12px; line-height: 1.6; }
   @media (max-width: 720px) {
     header { padding: 10px 12px; gap: 8px; }
     .token { width: 150px; }
@@ -130,6 +157,7 @@
     main { padding: 12px; }
     .grid, .grid-2 { grid-template-columns: 1fr; }
     .row .name { min-width: 110px; }
+    .cfg-key { min-width: 110px; }
   }
 </style>
 </head>
@@ -197,11 +225,16 @@
   </section>
 
   <section class="view hidden" id="view-config">
-    <div class="placeholder">
-      <strong>Configurazione</strong>
-      Configurazione effettiva con sorgente per chiave e modifica delle impostazioni allowlist.
-      Questa vista arriverà con il ticket #247.
+    <div id="config-banner-slot"></div>
+    <div class="tile" id="config-summary">
+      <div class="row">
+        <span class="name">File configurazione</span>
+        <span class="grow"></span>
+        <span class="mono" id="config-file">n/d</span>
+      </div>
     </div>
+    <div id="config-sections"></div>
+    <p class="note">Legenda: <span class="badge env">env</span> bloccata dall'ambiente, non modificabile · <span class="badge file">file</span> modificabile, verrà scritta nel file host montato · <span class="badge dotenv">dotenv</span> da .env · <span class="badge default">default</span> valore predefinito. Le chiavi bootstrap e i segreti sono in sola lettura.</p>
   </section>
 </main>
 
@@ -227,9 +260,14 @@ const statsGoalsEl = $("stats-goals");
 const statsMinionsEl = $("stats-minions");
 const statsBackupsEl = $("stats-backups");
 
+const configBannerSlot = $("config-banner-slot");
+const configFileEl = $("config-file");
+const configSectionsEl = $("config-sections");
+
 let busy = false;
 let activeTab = "status";
 let statsLoaded = false;
+let configLoaded = false;
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -936,9 +974,285 @@ async function refreshStats() {
   }
 }
 
+function showConfigBanner(kind, text) {
+  clear(configBannerSlot);
+  const banner = el("div", "banner " + kind);
+  banner.appendChild(el("span", "", text));
+  configBannerSlot.appendChild(banner);
+}
+
+function clearConfigView() {
+  clear(configSectionsEl);
+}
+
+function showConfigEmptyState(title, text) {
+  clear(configBannerSlot);
+  clearConfigView();
+  configFileEl.textContent = "n/d";
+  configSectionsEl.appendChild(emptyBox(title, text, true));
+}
+
+function renderConfigLoading() {
+  clear(configBannerSlot);
+  clearConfigView();
+  configFileEl.textContent = "…";
+  for (let i = 0; i < 4; i += 1) {
+    const card = el("div", "tile loading-state");
+    card.appendChild(el("div", "skeleton mid"));
+    card.appendChild(el("div", "skeleton"));
+    card.appendChild(el("div", "skeleton short"));
+    configSectionsEl.appendChild(card);
+  }
+}
+
+function sourceBadge(source) {
+  const name = String(source || "default");
+  const known = ["env", "file", "dotenv", "default"].includes(name) ? name : "default";
+  return el("span", "badge " + known, name);
+}
+
+function formatConfigValue(entry) {
+  if (!entry) return "n/d";
+  if (entry.secret) return "•••••••• (segreta, mai mostrata)";
+  const value = entry.value;
+  if (value === null || value === undefined) return "null";
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+
+function inputValueFor(entry) {
+  const value = entry ? entry.value : null;
+  if (value === null || value === undefined) return "";
+  if (Array.isArray(value)) return value.map(String).join(", ");
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+
+function parseConfigInput(entry, raw) {
+  const value = entry ? entry.value : null;
+  const text = String(raw).trim();
+  if (Array.isArray(value)) {
+    return text ? text.split(",").map((part) => part.trim()).filter(Boolean) : [];
+  }
+  if (typeof value === "boolean") return text === "true";
+  if (typeof value === "number") {
+    if (text === "") return null;
+    const parsed = Number(text);
+    return Number.isNaN(parsed) ? text : parsed;
+  }
+  if (value === null || value === undefined) return text === "" ? null : text;
+  return raw;
+}
+
+async function configErrorMessage(response) {
+  try {
+    const data = await response.json();
+    const detail = data && data.detail;
+    if (detail && typeof detail === "object") {
+      const code = detail.error ? String(detail.error) : "";
+      const message = detail.detail ? String(detail.detail) : "";
+      if (code && message) return code + ": " + message;
+      if (message) return message;
+      if (code) return code;
+    }
+    if (typeof detail === "string") return detail;
+  } catch (_) { /* non-JSON error body */ }
+  return "";
+}
+
+function renderConfigRow(section, key, entry) {
+  const fullKey = section + "." + key;
+  const row = el("div", "cfg-row");
+  row.dataset.key = fullKey;
+  row.appendChild(el("span", "cfg-key", key));
+
+  if (entry && entry.editable) {
+    let input;
+    if (typeof entry.value === "boolean") {
+      input = el("select", "cfg-input");
+      const yes = el("option", "", "true");
+      yes.value = "true";
+      const no = el("option", "", "false");
+      no.value = "false";
+      input.appendChild(yes);
+      input.appendChild(no);
+      input.value = entry.value ? "true" : "false";
+    } else {
+      input = el("input", "cfg-input");
+      input.type = typeof entry.value === "number" ? "number" : "text";
+      if (input.type === "number") input.step = "any";
+      input.value = inputValueFor(entry);
+    }
+    input.setAttribute("aria-label", fullKey);
+    row.appendChild(input);
+    row.appendChild(sourceBadge(entry.source));
+    const save = el("button", "btn-primary", "Salva");
+    save.type = "button";
+    save.addEventListener("click", () => saveConfigKey(fullKey, entry, input, save));
+    row.appendChild(save);
+  } else {
+    const val = el("span", "cfg-val", formatConfigValue(entry));
+    if (entry && entry.secret) val.title = "Valore segreto: mai mostrato";
+    row.appendChild(val);
+    row.appendChild(sourceBadge(entry && entry.source));
+    const locked = el("span", "locked", "🔒 lock");
+    locked.title = entry && entry.source === "env"
+      ? "Bloccata dall'ambiente"
+      : "Chiave in sola lettura";
+    row.appendChild(locked);
+  }
+  return row;
+}
+
+function renderConfig(data, options) {
+  const sections = (data && data.sections) || {};
+  const names = Object.keys(sections);
+  if (!names.length) {
+    showConfigEmptyState("Nessuna sezione", "Il server non ha restituito alcuna sezione di configurazione.");
+    return;
+  }
+  const keepBanner = Boolean(options && options.keepBanner);
+  if (!keepBanner) {
+    clear(configBannerSlot);
+    if (data.restart_required) {
+      showConfigBanner("warn", "Configurazione modificata su disco · riavvio richiesto per applicare.");
+    }
+  }
+  configFileEl.textContent = String(data.config_file || "n/d");
+  clearConfigView();
+  let rows = 0;
+  for (const section of names) {
+    const entries = sections[section] || {};
+    const keys = Object.keys(entries);
+    if (!keys.length) continue;
+    const card = el("div", "tile");
+    card.appendChild(el("h3", "", section));
+    for (const key of keys) {
+      card.appendChild(renderConfigRow(section, key, entries[key]));
+      rows += 1;
+    }
+    configSectionsEl.appendChild(card);
+  }
+  if (!rows) {
+    showConfigEmptyState("Nessuna sezione", "La configurazione effettiva è vuota.");
+  }
+}
+
+async function loadConfig(options) {
+  const token = tokenInput.value.trim();
+  if (!token) {
+    showConfigEmptyState("Token richiesto", "Inserisci il token API nell'header per vedere la configurazione.");
+    return false;
+  }
+  try {
+    const response = await fetch("/admin/config", {
+      method: "GET",
+      headers: { Authorization: "Bearer " + token, Accept: "application/json" },
+    });
+    if (response.status === 401) {
+      configLoaded = false;
+      showConfigEmptyState("Accesso non autorizzato", "Inserisci un token API valido nell'header.");
+      showConfigBanner("error", "401 · Token mancante o non valido. Inserisci un token API valido nell'header.");
+      return false;
+    }
+    if (!response.ok) {
+      const serverMessage = await errorMessageFrom(response);
+      configLoaded = false;
+      showConfigEmptyState("Errore del server", "Impossibile caricare la configurazione.");
+      showConfigBanner("error", "Errore " + String(response.status)
+        + (serverMessage ? ": " + serverMessage : "") + " · Riprova.");
+      return false;
+    }
+    const data = await response.json();
+    renderConfig(data, options);
+    configLoaded = true;
+    return true;
+  } catch (_) {
+    configLoaded = false;
+    showConfigEmptyState("Server non raggiungibile", "Controlla la connessione e riprova.");
+    showConfigBanner("error", "Errore di rete: il server non risponde · Riprova.");
+    return false;
+  }
+}
+
+async function refreshConfig() {
+  if (busy) return;
+  const token = tokenInput.value.trim();
+  if (token) setToken(token);
+  if (!token) {
+    showConfigEmptyState("Token richiesto", "Inserisci il token API nell'header per vedere la configurazione.");
+    return;
+  }
+  busy = true;
+  refreshBtn.disabled = true;
+  renderConfigLoading();
+  try {
+    await loadConfig({});
+  } finally {
+    busy = false;
+    refreshBtn.disabled = false;
+  }
+}
+
+async function saveConfigKey(fullKey, entry, input, button) {
+  const token = tokenInput.value.trim();
+  if (!token) {
+    showConfigEmptyState("Token richiesto", "Inserisci il token API nell'header per vedere la configurazione.");
+    return;
+  }
+  const changes = {};
+  changes[fullKey] = parseConfigInput(entry, input.value);
+  input.classList.remove("invalid");
+  busy = true;
+  refreshBtn.disabled = true;
+  button.disabled = true;
+  try {
+    const response = await fetch("/admin/config", {
+      method: "PUT",
+      headers: {
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({ changes: changes }),
+    });
+    if (response.status === 401) {
+      configLoaded = false;
+      showConfigEmptyState("Accesso non autorizzato", "Inserisci un token API valido nell'header.");
+      showConfigBanner("error", "401 · Token mancante o non valido. Inserisci un token API valido nell'header.");
+      return;
+    }
+    if (!response.ok) {
+      const serverMessage = await configErrorMessage(response);
+      input.classList.add("invalid");
+      showConfigBanner("error", "Errore " + String(response.status)
+        + (serverMessage ? ": " + serverMessage : "")
+        + " · File non modificato.");
+      return;
+    }
+    const result = await response.json();
+    const values = result.values || {};
+    const summary = Object.keys(values).map((key) => {
+      return String(key) + " = " + formatConfigValue({ value: values[key] });
+    }).join(" · ");
+    await loadConfig({ keepBanner: true });
+    showConfigBanner("warn", "Modifica salvata: " + summary
+      + " · riavvio richiesto per applicare. Backup: "
+      + String(result.backup || "nessuno"));
+  } catch (_) {
+    showConfigBanner("error", "Errore di rete: il server non risponde · Riprova.");
+  } finally {
+    busy = false;
+    refreshBtn.disabled = false;
+    button.disabled = false;
+  }
+}
+
 async function refresh() {
   if (activeTab === "stats") {
     await refreshStats();
+  } else if (activeTab === "config") {
+    await refreshConfig();
   } else {
     await refreshStatus();
   }
@@ -961,6 +1275,13 @@ function switchTab(name) {
       showStatsEmptyState("Token richiesto", "Inserisci il token API nell'header per vedere le statistiche.");
     }
   }
+  if (name === "config" && !configLoaded) {
+    if (tokenInput.value.trim()) {
+      refreshConfig();
+    } else {
+      showConfigEmptyState("Token richiesto", "Inserisci il token API nell'header per vedere la configurazione.");
+    }
+  }
 }
 
 document.querySelectorAll(".tab").forEach((tab) => {
@@ -970,6 +1291,7 @@ refreshBtn.addEventListener("click", refresh);
 tokenInput.addEventListener("input", () => {
   setToken(tokenInput.value.trim());
   statsLoaded = false;
+  configLoaded = false;
 });
 tokenInput.addEventListener("keydown", (event) => {
   if (event.key === "Enter") {

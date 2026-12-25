@@ -222,6 +222,17 @@ class ErrorResponse(BaseModel):
     detail: str = Field(..., description="Error details")
 
 
+# ─── Admin Config Schemas ────────────────────────────────────────────────────
+
+
+class ConfigUpdateRequest(BaseModel):
+    """Allowlisted configuration changes keyed by ``<section>.<key>``."""
+
+    changes: dict[str, Any] = Field(
+        ..., description="Map of <section>.<key> to the new JSON value"
+    )
+
+
 # Update forward references
 SessionWithMessages.model_rebuild()
 GoalResponse.model_rebuild()

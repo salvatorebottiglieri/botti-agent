@@ -361,7 +361,7 @@ def test_admin_json_routes_require_bearer_token(monkeypatch: pytest.MonkeyPatch,
     app.dependency_overrides[get_app_state] = lambda: {}
     app.dependency_overrides[get_db_pool] = lambda: FakeStatsPool()
     client = TestClient(app)
-    for path in ("/admin/status", "/admin/stats"):
+    for path in ("/admin/status", "/admin/stats", "/admin/config"):
         for headers in (
             {},
             {"Authorization": "Bearer not-a-real-token"},
@@ -373,6 +373,22 @@ def test_admin_json_routes_require_bearer_token(monkeypatch: pytest.MonkeyPatch,
             assert "subsystems" not in body
             assert "sessions" not in body
             assert "generated_at" not in body
+            assert "sections" not in body
+            assert "config_file" not in body
+    for headers in (
+        {},
+        {"Authorization": "Bearer not-a-real-token"},
+        {"Authorization": "Basic abc"},
+    ):
+        response = client.put(
+            "/admin/config",
+            headers=headers,
+            json={"changes": {"trace.retention_days": 60}},
+        )
+        assert response.status_code == 401, (headers, response.text)
+        body = response.json()
+        assert "config_file" not in body
+        assert "changed" not in body
 
 
 def test_admin_page_serves_html_without_token(tmp_path: Any):
