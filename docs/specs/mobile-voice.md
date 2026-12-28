@@ -460,6 +460,19 @@ stateDiagram-v2
   Unavailable --> Idle : dismiss()
 ```
 
+## Tickets
+
+One ticket, matching the approved review level (`Tickets: 1`): voice input and read-aloud share the
+same Android voice bridge and injected Dart seam, and one feature demo exercises both sides
+(dictate/review/send, then tap Read aloud and stop). Published as sub-issue #269 of #253, labelled
+`ready-for-agent`.
+
+- #269 — Android: voice input in the composer and read-aloud answers. Blocked by: none. Covers the
+  composer microphone with partial/final transcript and explicit Send, Android permission and
+  manifest queries, English/Italian device locale resolution with graceful notices, read-aloud on
+  complete turns with Stop and no auto-play, the injected `VoiceRecognizer`/`Speaker` seam with
+  fakes, and unit/widget/design tests; no server change.
+
 ## Design answers
 
 nessuna domanda aperta — l'issue #253 e il piano approvato fissano ambito e vincoli; tutte le
