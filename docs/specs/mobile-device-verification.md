@@ -288,3 +288,14 @@ The states are documented outcomes in the checklist's results table, not code en
 ## Tickets
 
 - #268 — Mobile device verification: owner checklist, preflight and live-instance checks. Blocked by: none. One ticket because the review level is `low` with `Tickets: 1`: delivers the owner checklist in `docs/verification/mobile-device-verification.md` and `tests/app/demo/mobile-device-verification.sh` (`preflight`, `live`, `live --fixture`), runs the automated checks on the branch and records the paste-ready result block in the checklist; the physical-device pass and the `docs/specs/mobile-app.md` § *Not done* closing update stay with the owner.
+
+## Traceability
+
+| RF | Tests | NFR |
+|---|---|---|
+| AC-1 | `tests/unit/test_mobile_device_verification.py::test_checklist_covers_every_scope_item` | — |
+| AC-2 | `tests/unit/test_mobile_device_verification.py::test_checklist_results_table_closing_step_and_automated_block` | — |
+| AC-3 | `tests/unit/test_mobile_device_verification.py::test_preflight_with_stub_flutter_runs_ci_commands_and_hashes_apk`, `tests/unit/test_mobile_device_verification.py::test_preflight_fails_when_flutter_test_fails` | — |
+| AC-4 | `tests/unit/test_mobile_device_verification.py::test_live_fixture_end_to_end_matrix_and_markdown_block`, `tests/unit/test_mobile_device_verification.py::test_live_unreachable_base_url_exits_nonzero_and_never_prints_token` | — |
+| AC-5 | `tests/unit/test_mobile_device_verification.py::test_live_fixture_end_to_end_matrix_and_markdown_block` | — |
+| AC-6 | `tests/unit/test_mobile_device_verification.py::test_checklist_results_table_closing_step_and_automated_block` | — |
