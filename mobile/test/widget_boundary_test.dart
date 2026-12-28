@@ -77,11 +77,13 @@ List<String> dartPrefsOffenders(Map<String, String> sources) {
     if (source.contains('getSharedPreferences')) {
       offenders.add('${entry.key} calls getSharedPreferences');
     }
-    final ownsPairingStorage = entry.key == 'lib/src/storage/pairing_store.dart' ||
+    final ownsDeviceStorage =
+        entry.key == 'lib/src/storage/pairing_store.dart' ||
         entry.key == 'lib/src/storage/push_subscription_store.dart' ||
         entry.key == 'lib/src/storage/theme_store.dart' ||
+        entry.key == 'lib/src/state/history_cache.dart' ||
         entry.key == 'lib/main.dart';
-    if (!ownsPairingStorage &&
+    if (!ownsDeviceStorage &&
         (source.contains('SharedPreferences') || source.contains('FlutterSecureStorage'))) {
       offenders.add('${entry.key} touches device storage directly');
     }

@@ -1,5 +1,5 @@
-/// The entry point: edge-to-edge, the stored theme from the first frame, and
-/// pairing from device storage.
+/// The entry point: edge-to-edge, the stored theme from the first frame,
+/// pairing and the device history cache from device storage.
 library;
 
 import 'package:flutter/material.dart';
@@ -9,32 +9,46 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app.dart';
 import 'design/theme.dart';
+import 'src/state/history_cache.dart';
 import 'src/state/notifications_bootstrap.dart';
 import 'src/state/providers.dart';
 import 'src/storage/pairing_store.dart';
 import 'src/storage/theme_store.dart';
 
-/// The stores the app boots from: one `SharedPreferences` instance feeds both
-/// the pairing and theme stores; unavailable storage falls back to unpaired
-/// and the in-memory dark theme so the app still starts.
-Future<({PairingStore pairingStore, ThemeStore themeStore})> loadBootstrapStores({
+/// The stores the app boots from: one `SharedPreferences` instance feeds the
+/// pairing store, the theme store and the history cache; unavailable storage
+/// falls back to unpaired, the in-memory dark theme and no cache so the app
+/// still starts.
+Future<({
+  PairingStore pairingStore,
+  ThemeStore themeStore,
+  HistoryCache historyCache,
+})> loadBootstrapStores({
   Future<SharedPreferences> Function()? getPreferences,
 }) async {
   try {
-    // One `SharedPreferences` instance feeds both stores: the pairing URL and
-    // the theme preference share the `cortex.*` namespace.
+    // One `SharedPreferences` instance feeds all three stores: the pairing
+    // URL, the theme preference and the history cache share the `cortex.*`
+    // namespace.
     final preferences = getPreferences == null
         ? await SharedPreferences.getInstance()
         : await getPreferences();
     return (
       pairingStore: DevicePairingStore(preferences: preferences),
       themeStore: DeviceThemeStore(preferences: preferences),
+      historyCache: SharedPreferencesHistoryCache(preferences: preferences),
     );
   } catch (_) {
-    // Storage unavailable: the app still runs, unpaired, in dark, and says so.
+    // Storage unavailable: the app still runs, unpaired, in dark, without a
+    // cache, and says so.
     final fallbackPairingStore = DevicePairingStore();
     final fallbackThemeStore = MemoryThemeStore();
-    return (pairingStore: fallbackPairingStore, themeStore: fallbackThemeStore);
+    final fallbackHistoryCache = SharedPreferencesHistoryCache();
+    return (
+      pairingStore: fallbackPairingStore,
+      themeStore: fallbackThemeStore,
+      historyCache: fallbackHistoryCache,
+    );
   }
 }
 
@@ -49,6 +63,7 @@ Future<void> main(List<String> args) async {
   final stores = await loadBootstrapStores();
   final pairingStore = stores.pairingStore;
   final themeStore = stores.themeStore;
+  final historyCache = stores.historyCache;
 
   SystemChrome.setSystemUIOverlayStyle(
     CortexTheme.overlayStyle(
@@ -61,6 +76,7 @@ Future<void> main(List<String> args) async {
       overrides: [
         pairingStoreProvider.overrideWithValue(pairingStore),
         themeStoreProvider.overrideWithValue(themeStore),
+        historyCacheProvider.overrideWithValue(historyCache),
       ],
       child: const CortexApp(),
     ),

@@ -300,12 +300,14 @@ def _dart_store_offenders(sources: dict[str, str]) -> list[str]:
             offenders.append(f"{path} names the native widget preferences")
         if "getSharedPreferences" in source:
             offenders.append(f"{path} calls getSharedPreferences")
-        if path not in (
+        storage_owners = (
             "lib/src/storage/pairing_store.dart",
             "lib/src/storage/push_subscription_store.dart",
             "lib/src/storage/theme_store.dart",
+            "lib/src/state/history_cache.dart",
             "lib/main.dart",
-        ) and (
+        )
+        if path not in storage_owners and (
             "SharedPreferences" in source or "FlutterSecureStorage" in source
         ):
             offenders.append(f"{path} touches device storage directly")
@@ -1290,7 +1292,7 @@ def _assert_publisher() -> None:
     assert "const SystemLaunchSource()" in providers
 
     assert "if (turn == null) return MascotState.idle;" in presence_mapping
-    assert "TurnStatus.streaming =>" in presence_mapping
+    assert "TurnStatus.streaming || TurnStatus.resuming =>" in presence_mapping
     assert "MascotState.acting" in presence_mapping and "MascotState.thinking" in presence_mapping
     assert "TurnStatus.failed || TurnStatus.disconnected => MascotState.error" in presence_mapping
     assert "TurnStatus.awaitingAnswer => MascotState.idle" in presence_mapping

@@ -3,6 +3,13 @@ library;
 
 import '../state/health_history.dart';
 
+/// A wall-clock time as `HH:mm`, in the device's local timezone.
+String formatClock(DateTime time) {
+  final local = time.toLocal();
+  String two(int value) => value.toString().padLeft(2, '0');
+  return '${two(local.hour)}:${two(local.minute)}';
+}
+
 /// The one-line health history caption under a component row.
 ///
 /// The status part is the last buffered change when there is one, or how long

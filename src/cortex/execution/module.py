@@ -5,15 +5,17 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import AsyncGenerator, AsyncIterable
+from collections.abc import AsyncGenerator, AsyncIterable, Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from cortex.agentic.loop import AgentLoop
 from cortex.agentic.models import ChatResponse, GoalResult, MaxIterationsError
 from cortex.events import EventEmitter
+from cortex.execution.turns import TurnBuffer, TurnStream, encode_frame
 from cortex.goals import GoalRepository
 from cortex.goals.models import Goal, GoalStatus
+from cortex.shared.loop_events import ErrorEvent, ResponseDoneEvent
 
 if TYPE_CHECKING:
     from cortex.events import EventBus
@@ -55,6 +57,7 @@ class ExecutionModule:
         event_bus: EventBus | None = None,
         trace_recorder: TraceRecorder | None = None,
         conversation_extractor: ConversationFactExtractor | None = None,
+        turn_buffer: TurnBuffer | None = None,
     ) -> None:
         self._agent_loop = agent_loop
         self._event_bus = event_bus
@@ -71,10 +74,16 @@ class ExecutionModule:
         # Conversation fact extraction (issue #82) is injected here by the
         # composition root; None disables extraction (e.g. in unit tests).
         self._conversation_extractor = conversation_extractor
+        # One process-local buffer per session, owned by the loop's module so the
+        # turn outlives its HTTP reader (ADR-0035). Tests inject a bounded clock.
+        self._turn_buffer = turn_buffer if turn_buffer is not None else TurnBuffer()
         # Strong references to background goal tasks so they are never
         # garbage-collected before running (the dropped-task anti-pattern);
         # each task removes itself once it finishes.
         self._goal_tasks: set[asyncio.Task[None]] = set()
+        # Same strong-reference pattern for detached chat turns (ADR-0035):
+        # the response is a reader, the turn outlives a client disconnect.
+        self._turn_tasks: set[asyncio.Task[None]] = set()
 
     async def run_chat(
         self,
@@ -164,6 +173,105 @@ class ExecutionModule:
         )
         async for event in events:
             yield event
+
+    def start_turn(
+        self,
+        *,
+        session_id: UUID,
+        user_message: str,
+        max_iterations: int | None = None,
+        stream: bool = True,
+        trace_enabled: bool = False,
+        on_done: Callable[[ResponseDoneEvent], Awaitable[None]] | None = None,
+    ) -> TurnStream:
+        """Open a buffered turn, run it detached, and return its frame stream.
+
+        The loop runs in an ``asyncio.Task`` held in ``_turn_tasks``; the HTTP
+        response only reads the buffer, so a disconnect stops the reader and
+        never the turn (ADR-0035). The opening ``turn`` frame is already at seq
+        1 when this returns.
+        """
+        turn_id = self._turn_buffer.open(session_id, user_message)
+        task = asyncio.create_task(
+            self._run_turn(
+                turn_id,
+                session_id=session_id,
+                user_message=user_message,
+                max_iterations=max_iterations,
+                stream=stream,
+                trace_enabled=trace_enabled,
+                on_done=on_done,
+            )
+        )
+        self._turn_tasks.add(task)
+        task.add_done_callback(self._turn_tasks.discard)
+        return TurnStream(
+            turn_id=turn_id,
+            frames=self._turn_buffer.follow(session_id, turn_id, 0),
+        )
+
+    def resume_turn(self, session_id: UUID, turn_id: str, after: int) -> TurnStream:
+        """Validate and attach synchronously, then return the turn's frame stream.
+
+        ``follow`` validates through ``replay`` and registers the follower at
+        call time, so a non-resumable turn raises ``NoResumableTurn`` before
+        the route starts streaming (the 404). The returned iterator replays
+        ``seq > after`` and continues live until the terminal frame without
+        re-validating; a supersession after attachment never raises in-stream.
+        """
+        return TurnStream(
+            turn_id=turn_id,
+            frames=self._turn_buffer.follow(session_id, turn_id, after),
+        )
+
+    async def _run_turn(
+        self,
+        turn_id: str,
+        *,
+        session_id: UUID,
+        user_message: str,
+        max_iterations: int | None = None,
+        stream: bool = True,
+        trace_enabled: bool = False,
+        on_done: Callable[[ResponseDoneEvent], Awaitable[None]] | None = None,
+    ) -> None:
+        """Drain the loop into the turn buffer; every failure becomes a frame."""
+        try:
+            async for event in self.stream_chat(
+                session_id,
+                user_message,
+                max_iterations=max_iterations,
+                stream=stream,
+                trace_enabled=trace_enabled,
+            ):
+                encoded = encode_frame(event)
+                if encoded is None:
+                    logger.warning(
+                        "Unhandled loop event: %s", type(event).__name__
+                    )
+                    continue
+                event_name, data = encoded
+                if isinstance(event, ResponseDoneEvent):
+                    # Attribution before the client sees the done frame.
+                    if on_done is not None:
+                        await on_done(event)
+                    self._turn_buffer.append(turn_id, event_name, data)
+                    self._turn_buffer.complete(turn_id)
+                    return
+                self._turn_buffer.append(turn_id, event_name, data)
+                if isinstance(event, ErrorEvent):
+                    self._turn_buffer.complete(turn_id)
+                    return
+        except Exception as exc:
+            # Unexpected loop failures become an error frame (never silent and
+            # never re-raised out of a detached task).
+            logger.exception("Unexpected error streaming chat events")
+            if not self._turn_buffer.is_complete(turn_id):
+                self._turn_buffer.append(
+                    turn_id, "error", {"error": str(exc), "code": None}
+                )
+        finally:
+            self._turn_buffer.complete(turn_id)
 
     async def _extract_user_facts(self, user_message: str, session_id: UUID) -> None:
         """Extract and store facts from the user's message, best-effort.

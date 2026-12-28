@@ -160,12 +160,13 @@ void main() {
 
   test('the turn stream decodes frames arriving in arbitrary chunks', () async {
     final chunks = <String>[
-      'event: thinking\ndata: {"message":"on it"}\n\n',
-      'event: tool_start\ndata: {"tool_name":"file_read",',
-      '"tool_call_id":"c1"}\n\nevent: tool_done\ndata: {"tool_name":"file_read",',
+      'id: 1\nevent: turn\ndata: {"turn_id":"turn-1","session_id":"abc"}\n\n',
+      'id: 2\nevent: thinking\ndata: {"message":"on it"}\n\n',
+      'id: 3\nevent: tool_start\ndata: {"tool_name":"file_read",',
+      '"tool_call_id":"c1"}\n\nid: 4\nevent: tool_done\ndata: {"tool_name":"file_read",',
       '"tool_call_id":"c1","success":true,"execution_time_ms":8}\n\n',
-      'event: text\ndata: {"delta":"Hel',
-      'lo"}\n\nevent: done\ndata: {"final_message":"Hello","tool_calls":[],"iterations":1}\n\n',
+      'id: 5\nevent: text\ndata: {"delta":"Hel',
+      'lo"}\n\nid: 6\nevent: done\ndata: {"final_message":"Hello","tool_calls":[],"iterations":1}\n\n',
     ];
     final api = apiWith(
       MockClient.streaming((request, body) async {
@@ -181,16 +182,80 @@ void main() {
       }),
     );
 
-    final events = await api.streamChat(sessionId: 'abc', message: 'hi').toList();
-    expect(events.map((e) => e.runtimeType), <Type>[
+    final frames = await api.streamChat(sessionId: 'abc', message: 'hi').toList();
+    expect(frames.map((f) => f.event.runtimeType), <Type>[
+      TurnOpenedEvent,
       ThinkingEvent,
       ToolStartEvent,
       ToolDoneEvent,
       TextDeltaEvent,
       TurnDoneEvent,
     ]);
-    expect((events[3] as TextDeltaEvent).delta, 'Hello');
-    expect((events.last as TurnDoneEvent).iterations, 1);
+    expect(frames.map((f) => f.seq), <int?>[1, 2, 3, 4, 5, 6]);
+    final opened = frames.first.event as TurnOpenedEvent;
+    expect(opened.turnId, 'turn-1');
+    expect(opened.sessionId, 'abc');
+    expect((frames[4].event as TextDeltaEvent).delta, 'Hello');
+    expect((frames.last.event as TurnDoneEvent).iterations, 1);
+  });
+
+  test('resumeTurn hits /chat/stream/resume with the cursor and bearer auth', () async {
+    final api = apiWith(
+      MockClient.streaming((request, body) async {
+        expect(request.method, 'GET');
+        expect(request.url.path, '/chat/stream/resume');
+        expect(
+          request.url.queryParameters,
+          <String, String>{'session_id': 'abc', 'turn_id': 'turn-9', 'after': '4'},
+        );
+        expect(request.headers['authorization'], 'Bearer ctx_test');
+        expect(request.headers['accept'], contains('text/event-stream'));
+        final chunks = <String>[
+          'id: 5\nevent: text\ndata: {"delta":"tail"}\n\n',
+          'id: 6\nevent: done\ndata: {"final_message":"Hello","tool_calls":[],"iterations":1}\n\n',
+        ];
+        return http.StreamedResponse(
+          Stream<List<int>>.fromIterable(chunks.map(utf8.encode)),
+          200,
+        );
+      }),
+    );
+
+    final frames =
+        await api.resumeTurn(sessionId: 'abc', turnId: 'turn-9', after: 4).toList();
+    expect(frames.map((f) => f.seq), <int?>[5, 6]);
+    expect((frames.first.event as TextDeltaEvent).delta, 'tail');
+    expect(frames.last.event, isA<TurnDoneEvent>());
+  });
+
+  test('resumeTurn 404 no_resumable_turn carries the code before any event', () async {
+    final api = apiWith(
+      MockClient.streaming((request, body) async {
+        return http.StreamedResponse(
+          Stream<List<int>>.value(
+            utf8.encode(
+              jsonEncode(<String, Object?>{
+                'detail': <String, Object?>{
+                  'error': 'no_resumable_turn',
+                  'detail': 'No resumable turn for this session',
+                },
+              }),
+            ),
+          ),
+          404,
+        );
+      }),
+    );
+
+    await expectLater(
+      api.resumeTurn(sessionId: 'abc', turnId: 'turn-9', after: 4).toList(),
+      throwsA(
+        isA<CortexApiException>()
+            .having((e) => e.statusCode, 'statusCode', 404)
+            .having((e) => e.code, 'code', 'no_resumable_turn')
+            .having((e) => e.message, 'message', 'No resumable turn for this session'),
+      ),
+    );
   });
 
   test('a 404 before the stream is an exception, not an empty turn', () async {

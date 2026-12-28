@@ -264,6 +264,7 @@ class CortexBanner extends StatelessWidget {
     this.actionLabel,
     this.onAction,
     this.tone = BannerTone.warning,
+    this.loading = false,
     super.key,
   });
 
@@ -271,6 +272,9 @@ class CortexBanner extends StatelessWidget {
   final String? actionLabel;
   final VoidCallback? onAction;
   final BannerTone tone;
+
+  /// Shows a spinner instead of the offline icon (the resuming state).
+  final bool loading;
 
   @override
   Widget build(BuildContext context) {
@@ -297,14 +301,43 @@ class CortexBanner extends StatelessWidget {
           border: Border.all(color: accent, width: CortexSize.hairline),
         ),
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(Icons.cloud_off_outlined, color: accent, size: CortexSpace.xl),
+            if (loading)
+              SizedBox(
+                width: CortexSpace.lg,
+                height: CortexSpace.lg,
+                child: CircularProgressIndicator(
+                  strokeWidth: CortexSize.caretWidth,
+                  color: accent,
+                ),
+              )
+            else
+              Icon(Icons.cloud_off_outlined, color: accent, size: CortexSpace.xl),
             const SizedBox(width: CortexSpace.md),
             Expanded(
-              child: Text(message, style: context.cortexText.bodyMedium),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(message, style: context.cortexText.bodyMedium),
+                  if (actionLabel != null && onAction != null) ...[
+                    const SizedBox(height: CortexSpace.xs),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minHeight: CortexSize.touchTarget,
+                      ),
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: TextButton(
+                          onPressed: onAction,
+                          child: Text(actionLabel!),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ),
-            if (actionLabel != null && onAction != null)
-              TextButton(onPressed: onAction, child: Text(actionLabel!)),
           ],
         ),
       ),
