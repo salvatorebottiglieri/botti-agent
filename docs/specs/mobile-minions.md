@@ -241,3 +241,8 @@ The route derives `state` from the presence of `last_heartbeat_at` (P3), so `Onl
 ## Design answers
 
 nessuna domanda aperta — every choice (entry point on Status, displayed fields, nullable fallbacks, manual refresh, read-only boundary) is inside the approved plan and decided in Implementation Decisions; the pairing-token premise is Confirmed (P1/P2) and no owner decision remains.
+## Approvals
+
+| Target | Approved | Digest | Signature |
+|---|---|---|---|
+| Design answers | 2026-12-28, owner in chat — "Approva piani, review suggerito (Recommended)" | sha256:442d0d72e002b6cf35a5364f921488a7d84e1fade6b18a09392b43b441f3113c | sig:y5XVYkAipCcNLvblzdCwMRmUG3GBMpaqaGbH1I3SKmTfw2jpiQX75uzW7tdSP4a1Utn3+YwxgaItHTUHsR2xDw== |
