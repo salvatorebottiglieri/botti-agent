@@ -429,6 +429,26 @@ never fatal. Unpair removes every `cortex.cache.*` key together with the pairing
   are written in the implementation loop, before the code they pin; the `pyproject.toml` contract
   in the module-law row is added there too, proven red by a control violation.
 
+## Tickets
+
+One tracer-bullet ticket: the feature is a single vertical slice whose two halves — the server
+resume contract and the Android client's cache and reconnect — meet at one wire contract. The
+tracker item is the feature's own issue; no sub-issue is opened.
+
+- #251 — offline cache and stream resume end to end: the server turn buffer and `GET /chat/stream/resume` (with `id: <seq>` and the opening `turn` frame), the Android client's history cache and reconnect-to-resume path, and their tests. Blocked by: none.
+
+| Piece | What lands | Pinned by |
+|---|---|---|
+| Server (`cortex`) | the turn buffer in `execution`, the detached turn task, `id: <seq>` on every frame plus the opening `turn` frame, `GET /chat/stream/resume` and `404 no_resumable_turn`, the `protected` import contract for `cortex.execution` internals | invariants 1–10 |
+| Client (`mobile`) | the history cache over `shared_preferences` (scoped to the pairing, no token, cleared on unpair), the saved/stale banner, reconnect → resume with `TurnStatus.resuming`, reconcile-and-drop on `no_resumable_turn` | invariants 11–17 |
+| Docs | `docs/specs/mobile-app.md` § "Errors, offline, and what the app does not do" and § "Not done"; the as-built model `docs/models/mobile-offline-resume.md` | `## Testing Decisions`, `## Delivery` |
+
+The slice is done when every row of `### System invariants` has its test green and red on a
+mutation, and every frame of the wire contract is unchanged outside the `id:` line and the `turn`
+frame. Work the frontier: the only ticket can start immediately. If the implementer prefers two
+PRs inside #251, the server resume contract lands first (its contract is what the client tests
+fake) and the docs move with each slice.
+
 ## Testing Decisions
 
 - **Good tests** assert external behaviour at a seam and must go red when the behaviour is
