@@ -20,6 +20,7 @@
     <dimen name="cortex_widget_radius_lg">16dp</dimen>
     <dimen name="cortex_widget_hairline">1dp</dimen>
     <dimen name="cortex_widget_mascot_size">40dp</dimen>
+    <dimen name="cortex_widget_touch_target">48dp</dimen>
     <dimen name="cortex_widget_type_label">13sp</dimen>
     <dimen name="cortex_widget_type_caption">12sp</dimen>
 </resources>

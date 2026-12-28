@@ -126,6 +126,18 @@ String functionBody(String source, String name) {
   fail('Unbalanced Kotlin body for $name');
 }
 
+/// How often [needle] occurs in [source].
+int countOccurrencesForTest(String source, String needle) {
+  var count = 0;
+  var start = 0;
+  while (true) {
+    final index = source.indexOf(needle, start);
+    if (index < 0) return count;
+    count++;
+    start = index + needle.length;
+  }
+}
+
 /// The drawable a `when` mapping function resolves for [state].
 String whenDrawable(String kotlin, String functionName, String state) {
   final body = functionBody(kotlin, functionName);
@@ -291,6 +303,8 @@ void main() {
       expect(dimens['cortex_widget_radius_lg'], '${CortexRadius.lg.toInt()}dp');
       expect(dimens['cortex_widget_hairline'], '${CortexSize.hairline.toInt()}dp');
       expect(dimens['cortex_widget_mascot_size'], '${CortexSize.mascotInline.toInt()}dp');
+      expect(dimens['cortex_widget_touch_target'], '${CortexSize.touchTarget.toInt()}dp');
+      expect(dimens['cortex_widget_touch_target'], '48dp');
       expect(dimens['cortex_widget_type_label'], '${CortexType.labelSize.toInt()}sp');
       expect(dimens['cortex_widget_type_caption'], '${CortexType.captionSize.toInt()}sp');
 
@@ -304,6 +318,7 @@ void main() {
         '@color/cortex_widget_text_muted',
         '@dimen/cortex_widget_type_caption',
         '@color/cortex_widget_text_secondary',
+        '@dimen/cortex_widget_touch_target',
       ]) {
         expect(layout, contains(reference), reason: 'layout uses $reference');
       }
@@ -381,9 +396,11 @@ void main() {
       expect(strings['widget_status_not_paired'], 'Not paired');
       expect(strings['widget_status_not_checked'], 'Not checked');
       expect(strings['widget_status_not_checked_hint'], 'tap ↻ to check');
+      expect(strings['widget_status_checking'], 'Checking…');
       expect(strings['widget_status_healthy'], 'healthy');
       expect(strings['widget_status_unhealthy'], 'unhealthy');
       expect(strings['widget_status_offline'], 'offline');
+      expect(strings['widget_refresh_description'], 'Refresh health');
       expect(strings['widget_secondary_format'], 'v%1\$s · %2\$s');
       expect(strings['widget_time_format'], 'HH:mm');
 
@@ -402,10 +419,203 @@ void main() {
       ]) {
         expect(layout, contains('@+id/$id'), reason: 'layout declares $id');
       }
+      expect(layout, contains('@+id/cortex_widget_refresh'));
+      expect(layout, contains('@string/widget_refresh_description'));
+    });
+
+    test('every_widget_state_has_label_and_colour', () {
+      final strings = stringResources(readResource('res/values/strings.xml'));
+      final expectedLabels = <String, String>{
+        'widget_status_not_paired': 'Not paired',
+        'widget_status_not_checked': 'Not checked',
+        'widget_status_checking': 'Checking…',
+        'widget_status_healthy': 'healthy',
+        'widget_status_unhealthy': 'unhealthy',
+        'widget_status_offline': 'offline',
+        'widget_status_not_checked_hint': 'tap ↻ to check',
+        'widget_refresh_description': 'Refresh health',
+      };
+      for (final entry in expectedLabels.entries) {
+        expect(strings[entry.key], entry.value, reason: 'label ${entry.key}');
+      }
+
+      final colors = colorResources(readResource('res/values/cortex_widget_tokens.xml'));
+      for (final token in <String>[
+        'cortex_widget_success',
+        'cortex_widget_danger',
+        'cortex_widget_text_muted',
+      ]) {
+        expect(colors[token], isNotNull, reason: '$token colour token must exist');
+      }
+
+      final kotlin = readResource(
+        'kotlin/com/cortex/cortex_mobile/CortexWidgetProvider.kt',
+      );
+      final statusText = functionBody(kotlin, 'statusText');
+      for (final label in <String>[
+        'widget_status_not_paired',
+        'widget_status_checking',
+        'widget_status_not_checked',
+        'widget_status_healthy',
+        'widget_status_unhealthy',
+        'widget_status_offline',
+      ]) {
+        expect(statusText, contains(label), reason: 'statusText renders $label');
+      }
       expect(
-        layout.toLowerCase(),
-        isNot(contains('refresh')),
-        reason: 'no refresh control in this slice',
+        statusText.indexOf('widget_status_not_paired'),
+        lessThan(statusText.indexOf('widget_status_checking')),
+        reason: 'Not paired wins over Checking…',
+      );
+
+      final statusColor = functionBody(kotlin, 'statusColor');
+      expect(statusColor, contains('refreshing'));
+      expect(statusColor, contains('baseUrl == null'));
+      expect(
+        RegExp(r'HEALTHY\s*->\s*R\.color\.cortex_widget_success')
+            .hasMatch(statusColor),
+        isTrue,
+        reason: 'healthy maps to the success token',
+      );
+      expect(
+        RegExp(r'UNHEALTHY[\s\S]*?OFFLINE[\s\S]*?->\s*R\.color\.cortex_widget_danger')
+                .hasMatch(statusColor) ||
+            RegExp(r'OFFLINE\s*->\s*R\.color\.cortex_widget_danger')
+                .hasMatch(statusColor),
+        isTrue,
+        reason: 'unhealthy/offline map to the danger token',
+      );
+      expect(
+        countOccurrencesForTest(statusColor, 'cortex_widget_text_muted'),
+        greaterThanOrEqualTo(2),
+        reason: 'Not paired/Not checked/Checking… map to muted',
+      );
+
+      final buildViews = functionBody(kotlin, 'buildViews');
+      expect(buildViews, contains('cortex_widget_refresh'));
+      expect(buildViews, contains('refreshIntent(context)'));
+      expect(buildViews, contains('View.VISIBLE'));
+      expect(buildViews, contains('View.GONE'));
+      expect(buildViews, contains('refreshing'));
+      expect(kotlin, contains('effectiveHealth(state.appHealth, state.widgetHealth)'));
+    });
+
+    test('widget_declares_no_periodic_update', () {
+      final info = readResource('res/xml/cortex_widget_info.xml');
+      final attrs = attributesOf(singleTag(info, 'appwidget-provider'));
+      expect(attrs['android:updatePeriodMillis'], '0');
+
+      final kotlin = readResource(
+        'kotlin/com/cortex/cortex_mobile/CortexWidgetProvider.kt',
+      );
+      for (final banned in <String>[
+        'AlarmManager',
+        'JobScheduler',
+        'WorkManager',
+        'postDelayed',
+        'scheduleAtFixedRate',
+      ]) {
+        expect(kotlin, isNot(contains(banned)), reason: 'no periodic wakeup via $banned');
+      }
+    });
+
+    test('widget_assets_and_touch_target', () {
+      for (final name in <String>[
+        'cortex_widget_mascot.png',
+        'cortex_widget_mascot_thinking.png',
+      ]) {
+        final file = File('$_main/res/drawable-nodpi/$name');
+        expect(file.existsSync(), isTrue, reason: '$name must ship');
+        final bytes = file.readAsBytesSync();
+        expect(bytes.sublist(0, 8), <int>[137, 80, 78, 71, 13, 10, 26, 10]);
+        final header = ByteData.sublistView(Uint8List.fromList(bytes.sublist(16, 24)));
+        final width = header.getUint32(0);
+        final height = header.getUint32(4);
+        expect(
+          width > height ? width : height,
+          lessThanOrEqualTo(256),
+          reason: '$name long edge must not exceed 256 px',
+        );
+      }
+
+      final dimens = dimenResources(readResource('res/values/cortex_widget_tokens.xml'));
+      final layout = readResource('res/layout/cortex_widget.xml');
+      final refreshTags = tagsNamed(layout, 'TextView')
+          .where((tag) => tag.contains('@+id/cortex_widget_refresh'))
+          .toList(growable: false);
+      expect(refreshTags, hasLength(1), reason: 'one refresh control in the layout');
+      final attrs = attributesOf(refreshTags.single);
+      expect(attrs['android:contentDescription'], '@string/widget_refresh_description');
+      expect(attrs['android:clickable'], 'true');
+
+      int resolveDp(String value) {
+        if (value.endsWith('dp')) {
+          return int.parse(value.substring(0, value.length - 2));
+        }
+        expect(value.startsWith('@dimen/'), isTrue, reason: 'unexpected size $value');
+        final dimen = dimens[value.substring('@dimen/'.length)];
+        expect(dimen, isNotNull, reason: 'unknown dimen $value');
+        expect(dimen!.endsWith('dp'), isTrue, reason: '$value must be dp');
+        return int.parse(dimen.substring(0, dimen.length - 2));
+      }
+
+      final widthAttr = attrs['android:layout_width'];
+      final heightAttr = attrs['android:layout_height'];
+      final hasLayoutSize = widthAttr != null && heightAttr != null;
+      final hasMinSize = attrs['android:minWidth'] != null && attrs['android:minHeight'] != null;
+      expect(
+        hasLayoutSize || hasMinSize,
+        isTrue,
+        reason: '48 dp target must come from layout width/height or minWidth/minHeight',
+      );
+      if (hasLayoutSize) {
+        expect(resolveDp(widthAttr), greaterThanOrEqualTo(48));
+        expect(resolveDp(heightAttr), greaterThanOrEqualTo(48));
+      }
+      if (attrs['android:minWidth'] != null) {
+        expect(resolveDp(attrs['android:minWidth']!), greaterThanOrEqualTo(48));
+      }
+      if (attrs['android:minHeight'] != null) {
+        expect(resolveDp(attrs['android:minHeight']!), greaterThanOrEqualTo(48));
+      }
+
+      // Exactly the three shortcuts, with manifest meta-data and widget receiver.
+      final shortcuts = shortcutBlocks(readResource('res/xml/shortcuts.xml'));
+      expect(shortcuts, hasLength(3));
+      expect(
+        shortcuts
+            .map((block) => attributesOf(
+                  RegExp(r'<shortcut\b[^>]*>').firstMatch(block)!.group(0)!,
+                )['android:shortcutId'])
+            .toList(growable: false),
+        <String>['new_chat', 'goals', 'status'],
+      );
+
+      final manifest = readResource('AndroidManifest.xml');
+      final activity = activityBlock(manifest, '.MainActivity');
+      final activityMeta = tagsNamed(activity, 'meta-data').map(attributesOf).toList();
+      expect(
+        activityMeta.any(
+          (attributes) =>
+              attributes['android:name'] == 'android.app.shortcuts' &&
+              attributes['android:resource'] == '@xml/shortcuts',
+        ),
+        isTrue,
+        reason: 'MainActivity declares the shortcuts meta-data',
+      );
+
+      final receiver = receiverBlock(manifest, '.CortexWidgetProvider');
+      final receiverStart = RegExp(r'<receiver\b[^>]*>').firstMatch(receiver)!.group(0)!;
+      expect(attributesOf(receiverStart)['android:exported'], 'false');
+      final receiverMeta = tagsNamed(receiver, 'meta-data').map(attributesOf).toList();
+      expect(
+        receiverMeta.any(
+          (attributes) =>
+              attributes['android:name'] == 'android.appwidget.provider' &&
+              attributes['android:resource'] == '@xml/cortex_widget_info',
+        ),
+        isTrue,
+        reason: 'the widget receiver points at its provider info',
       );
     });
 

@@ -13,6 +13,8 @@ import 'package:flutter_test/flutter_test.dart';
 const String _androidMain = 'android/app/src/main';
 const String _kotlinDir = '$_androidMain/kotlin/com/cortex/cortex_mobile';
 const String _widgetSnapshot = '$_kotlinDir/WidgetSnapshot.kt';
+const String _widgetHealthClient = '$_kotlinDir/WidgetHealthClient.kt';
+const String _widgetProvider = '$_kotlinDir/CortexWidgetProvider.kt';
 
 String _read(String path) => File(path).readAsStringSync();
 
@@ -323,16 +325,6 @@ void main() {
       expect(snapshot, contains('const val PREFIX_APP_HEALTH = "app_health_"'));
       expect(snapshot, contains('setOf("idle", "thinking", "acting", "error")'));
 
-      // This slice writes app health only; the widget-owned health record and
-      // effective-health selection arrive with the refresh ticket.
-      expect(snapshot.contains('widget_health'), isFalse);
-      for (final entry in _sources(_dartLibFiles()).entries) {
-        expect(entry.value.contains('widget_health'), isFalse, reason: entry.key);
-      }
-      for (final entry in _sources(_kotlinFiles()).entries) {
-        expect(entry.value.contains('widget_health'), isFalse, reason: entry.key);
-      }
-
       final setAppHealth = functionBody(snapshot, 'setAppHealth');
       expect(countOccurrences(setAppHealth, '.edit()'), 1);
       expect(countOccurrences(setAppHealth, '.commit()'), 1);
@@ -344,6 +336,7 @@ void main() {
       expect(countOccurrences(setBaseUrl, '.edit()'), 1);
       expect(countOccurrences(setBaseUrl, '.commit()'), 1);
       expect(setBaseUrl, isNot(contains('APP_HEALTH')));
+      expect(setBaseUrl, isNot(contains('WIDGET_HEALTH')));
 
       final setMascotState = functionBody(snapshot, 'setMascotState');
       expect(countOccurrences(setMascotState, '.edit()'), 1);
@@ -351,6 +344,7 @@ void main() {
       expect(setMascotState, contains('MASCOT_STATES'));
       expect(setMascotState, contains('return false'));
       expect(setMascotState, isNot(contains('APP_HEALTH')));
+      expect(setMascotState, isNot(contains('WIDGET_HEALTH')));
 
       final clearServerState = functionBody(snapshot, 'clearServerState');
       expect(countOccurrences(clearServerState, '.edit()'), 1);
@@ -359,6 +353,10 @@ void main() {
       expect(clearServerState, contains('remove(KEY_APP_HEALTH_STATUS)'));
       expect(clearServerState, contains('remove(KEY_APP_HEALTH_VERSION)'));
       expect(clearServerState, contains('remove(KEY_APP_HEALTH_CHECKED_AT)'));
+      expect(clearServerState, contains('remove(KEY_WIDGET_HEALTH_STATUS)'));
+      expect(clearServerState, contains('remove(KEY_WIDGET_HEALTH_VERSION)'));
+      expect(clearServerState, contains('remove(KEY_WIDGET_HEALTH_CHECKED_AT)'));
+      expect(clearServerState, isNot(contains('KEY_MASCOT_STATE')));
 
       // Writes are serialized and health statuses accept only wire values.
       expect(countOccurrences(snapshot, '@Synchronized'), greaterThanOrEqualTo(4));
@@ -366,6 +364,283 @@ void main() {
       expect(snapshot, contains('"healthy"'));
       expect(snapshot, contains('"unhealthy"'));
       expect(snapshot, contains('"offline"'));
+    });
+
+    test('snapshot_keys_are_disjoint_by_writer', () {
+      final snapshot = _read(_widgetSnapshot);
+      expect(snapshot, contains('const val PREFIX_APP_HEALTH = "app_health_"'));
+      expect(snapshot, contains('const val PREFIX_WIDGET_HEALTH = "widget_health_"'));
+      expect(
+        snapshot,
+        contains('const val KEY_WIDGET_HEALTH_STATUS = PREFIX_WIDGET_HEALTH + "status"'),
+      );
+      expect(
+        snapshot,
+        contains('const val KEY_WIDGET_HEALTH_VERSION = PREFIX_WIDGET_HEALTH + "version"'),
+      );
+      expect(
+        snapshot,
+        contains('const val KEY_WIDGET_HEALTH_CHECKED_AT = PREFIX_WIDGET_HEALTH + "checked_at"'),
+      );
+
+      final setAppHealth = functionBody(snapshot, 'setAppHealth');
+      expect(countOccurrences(setAppHealth, '.edit()'), 1);
+      expect(countOccurrences(setAppHealth, '.commit()'), 1);
+      expect(setAppHealth, contains('KEY_APP_HEALTH_STATUS'));
+      expect(setAppHealth, contains('KEY_APP_HEALTH_VERSION'));
+      expect(setAppHealth, contains('KEY_APP_HEALTH_CHECKED_AT'));
+      expect(setAppHealth, isNot(contains('WIDGET_HEALTH')));
+      expect(setAppHealth, isNot(contains('widget_health')));
+
+      final setWidgetHealth = functionBody(snapshot, 'setWidgetHealth');
+      expect(countOccurrences(setWidgetHealth, '.edit()'), 1);
+      expect(countOccurrences(setWidgetHealth, '.commit()'), 1);
+      expect(setWidgetHealth, contains('KEY_WIDGET_HEALTH_STATUS'));
+      expect(setWidgetHealth, contains('KEY_WIDGET_HEALTH_VERSION'));
+      expect(setWidgetHealth, contains('KEY_WIDGET_HEALTH_CHECKED_AT'));
+      expect(setWidgetHealth, isNot(contains('APP_HEALTH')));
+      expect(setWidgetHealth, isNot(contains('app_health')));
+
+      final clearServerState = functionBody(snapshot, 'clearServerState');
+      expect(countOccurrences(clearServerState, '.edit()'), 1);
+      expect(countOccurrences(clearServerState, '.commit()'), 1);
+      for (final key in <String>[
+        'KEY_BASE_URL',
+        'KEY_APP_HEALTH_STATUS',
+        'KEY_APP_HEALTH_VERSION',
+        'KEY_APP_HEALTH_CHECKED_AT',
+        'KEY_WIDGET_HEALTH_STATUS',
+        'KEY_WIDGET_HEALTH_VERSION',
+        'KEY_WIDGET_HEALTH_CHECKED_AT',
+      ]) {
+        expect(clearServerState, contains('remove($key)'), reason: 'unpair removes $key');
+      }
+      expect(clearServerState, isNot(contains('KEY_MASCOT_STATE')));
+      expect(clearServerState, isNot(contains('mascot_state')));
+
+      // read() loads both whole records from their own namespaces.
+      final read = functionBody(snapshot, 'read');
+      expect(read, contains('appHealth'));
+      expect(read, contains('widgetHealth'));
+      expect(snapshot, contains('readHealth(PREFIX_APP_HEALTH)'));
+      expect(snapshot, contains('readHealth(PREFIX_WIDGET_HEALTH)'));
+
+      // The Dart push only carries app health; Dart never writes widget keys.
+      for (final entry in _sources(_dartLibFiles()).entries) {
+        expect(entry.value.contains('widget_health'), isFalse, reason: entry.key);
+        expect(entry.value.contains('setWidgetHealth'), isFalse, reason: entry.key);
+      }
+      final bridge = _read('lib/src/platform/widget_bridge.dart');
+      expect(bridge, contains("'setHealth'"));
+
+      // The native refresh client produces a widget record and never writes app keys.
+      final client = _read(_widgetHealthClient);
+      expect(client, isNot(contains('app_health')));
+      expect(client, isNot(contains('setAppHealth')));
+      expect(client, isNot(contains('PREFIX_APP_HEALTH')));
+      final provider = _read(_widgetProvider);
+      final refresh = functionBody(provider, 'refreshIfPaired');
+      expect(refresh, contains('setWidgetHealth('));
+      expect(refresh, isNot(contains('setAppHealth')));
+    });
+
+    test('effective_health_is_latest_whole_record', () {
+      final snapshot = _read(_widgetSnapshot);
+      final effective = functionBody(snapshot, 'effectiveHealth');
+      expect(effective, contains('checkedAt'));
+      expect(effective, contains('widget.checkedAt >= app.checkedAt'));
+      expect(effective, contains('return widget'));
+      expect(effective, contains('return app'));
+      expect(effective, isNot(contains('.copy(')));
+      expect(effective, isNot(contains('status =')));
+      expect(effective, isNot(contains('version =')));
+      expect(effective, isNot(contains('checkedAt =')));
+      expect(effective, isNot(contains('PREFIX_')));
+
+      // The renderer/status mapping reads the whole latest record, not state.appHealth.
+      final provider = _read(_widgetProvider);
+      final status = functionBody(provider, 'statusText');
+      expect(
+        status,
+        contains('effectiveHealth(state.appHealth, state.widgetHealth)'),
+        reason: 'statusText renders the effective record',
+      );
+      expect(status, isNot(contains('state.appHealth ?:')));
+      final secondary = functionBody(provider, 'secondaryText');
+      expect(
+        secondary,
+        contains('effectiveHealth(state.appHealth, state.widgetHealth)'),
+        reason: 'secondaryText renders the effective record',
+      );
+      final colour = functionBody(provider, 'statusColor');
+      expect(
+        colour,
+        contains('effectiveHealth(state.appHealth, state.widgetHealth)'),
+        reason: 'statusColor renders the effective record',
+      );
+    });
+  });
+
+  group('refresh contract', () {
+    test('widget_refresh_is_bounded_single_flight_and_unauthenticated', () {
+      final client = _read(_widgetHealthClient);
+      final provider = _read(_widgetProvider);
+
+      // Exactly one GET to <baseUrl>/health, preserving any base path prefix.
+      expect(client, contains('"GET"'));
+      for (final method in <String>['POST', 'PUT', 'PATCH', 'DELETE']) {
+        expect(client, isNot(contains('"$method"')), reason: 'GET only, no $method');
+      }
+      expect(client, contains("trimEnd('/')"));
+      expect(client, contains('"/health"'));
+      final pathLiterals = RegExp(r'"([^"]*)"')
+          .allMatches(client)
+          .map((match) => match.group(1)!)
+          .where((value) => value.startsWith('/') || value.contains('://'))
+          .toList(growable: false);
+      expect(
+        pathLiterals,
+        <String>['/health'],
+        reason: 'the widget calls no path other than /health',
+      );
+      expect(client, isNot(contains('components')));
+      expect(client, isNot(contains('timestamp')));
+
+      // 10 s connect/read timeouts live in named constants.
+      expect(client, contains('CONNECT_TIMEOUT_MS'));
+      expect(client, contains('READ_TIMEOUT_MS'));
+      expect(
+        client,
+        matches(RegExp(r'connectTimeoutMs\s*:\s*Int\s*=\s*\w*CONNECT_TIMEOUT_MS')),
+      );
+      expect(
+        client,
+        matches(RegExp(r'readTimeoutMs\s*:\s*Int\s*=\s*\w*READ_TIMEOUT_MS')),
+      );
+      expect(
+        RegExp(r'const val \w*CONNECT_TIMEOUT_MS\w*\s*=\s*10_000')
+            .hasMatch(client),
+        isTrue,
+      );
+      expect(
+        RegExp(r'const val \w*READ_TIMEOUT_MS\w*\s*=\s*10_000').hasMatch(client),
+        isTrue,
+      );
+      expect(
+        RegExp(r'\b10_000\b').allMatches(client).length,
+        2,
+        reason: 'the 10 s literal appears only in the named timeout constants',
+      );
+      expect(client, contains('connectTimeout = connectTimeoutMs'));
+      expect(client, contains('readTimeout = readTimeoutMs'));
+      expect(client, contains('disconnect()'));
+
+      // No credential header anywhere in the widget refresh path.
+      for (final source in <String>[client, provider]) {
+        expect(source, isNot(contains('Authorization')));
+        expect(source, isNot(contains('Bearer')));
+        expect(source.toLowerCase(), isNot(contains('token')));
+      }
+
+      // One request per trigger: no retry, no backoff, no loop in the client.
+      expect(client, isNot(contains('while (')));
+      expect(client.toLowerCase(), isNot(contains('retry')));
+      expect(client.toLowerCase(), isNot(contains('backoff')));
+      expect(countOccurrences(client, 'openConnection()'), 1);
+
+      // Single-flight guard and the single-thread background worker.
+      expect(provider, contains('AtomicBoolean'));
+      expect(provider, contains('compareAndSet(false, true)'));
+      expect(provider, contains('singleFlight.set(false)'));
+      expect(provider, contains('goAsync()'));
+      expect(provider, contains('executor.execute'));
+      expect(provider, contains('pending.finish()'));
+      expect(provider, contains('newSingleThreadExecutor'));
+      expect(provider, contains('isDaemon = true'));
+      expect(provider, contains('"cortex-widget-refresh"'));
+      expect(provider, contains('@Volatile'));
+      expect(provider, contains('refreshing = true'));
+
+      // The refresh control sends an explicit, package-scoped immutable broadcast.
+      expect(provider, contains('const val ACTION_REFRESH = "com.cortex.cortex_mobile.action.REFRESH_WIDGET"'));
+      final refreshIntent = functionBody(provider, 'refreshIntent');
+      expect(refreshIntent, contains('setClass('));
+      expect(refreshIntent, contains('CortexWidgetProvider::class.java'));
+      expect(refreshIntent, contains('setAction(ACTION_REFRESH)'));
+      expect(refreshIntent, contains('PendingIntent.getBroadcast'));
+      expect(refreshIntent, contains('FLAG_UPDATE_CURRENT'));
+      expect(refreshIntent, contains('FLAG_IMMUTABLE'));
+
+      // The body tap stays the plain launcher intent.
+      final bodyIntent = functionBody(provider, 'bodyIntent');
+      expect(bodyIntent, contains('Intent.ACTION_MAIN'));
+      expect(bodyIntent, contains('CATEGORY_LAUNCHER'));
+      expect(bodyIntent, isNot(contains('ACTION_REFRESH')));
+      expect(bodyIntent, contains('PendingIntent.getActivity'));
+
+      // No periodic polling: updatePeriodMillis=0 and no background scheduler.
+      final info = _read('$_androidMain/res/xml/cortex_widget_info.xml');
+      expect(info, contains('android:updatePeriodMillis="0"'));
+      for (final banned in <String>[
+        'AlarmManager',
+        'JobScheduler',
+        'WorkManager',
+        'postDelayed',
+        'scheduleAtFixedRate',
+      ]) {
+        expect(provider, isNot(contains(banned)), reason: 'no polling via $banned');
+      }
+
+      // onUpdate renders synchronously from the snapshot and never fetches.
+      final onUpdate = functionBody(provider, 'onUpdate');
+      expect(onUpdate, contains('renderWidgets('));
+      expect(onUpdate, isNot(contains('fetch(')));
+      expect(onUpdate, isNot(contains('executor')));
+
+      // An unpaired snapshot makes no request and renders Not paired.
+      final refreshIfPaired = functionBody(provider, 'refreshIfPaired');
+      expect(refreshIfPaired, contains('baseUrl == null'));
+      expect(refreshIfPaired, contains('renderWidgets('));
+      expect(
+        refreshIfPaired.indexOf('baseUrl == null'),
+        lessThan(refreshIfPaired.indexOf('fetch(')),
+        reason: 'the unpaired check runs before any fetch',
+      );
+    });
+
+    test('health_route_is_unauthenticated', () {
+      final healthRoute = File('../src/cortex/api/routes/health.py').readAsStringSync();
+      final mainSource = File('../src/cortex/api/main.py').readAsStringSync();
+      final schemas = File('../src/cortex/api/schemas.py').readAsStringSync();
+
+      // The route has no API key dependency and reads no auth header.
+      expect(healthRoute, contains('@router.get('));
+      expect(healthRoute, contains('APIRouter(prefix="/health"'));
+      expect(healthRoute, isNot(contains('get_api_key')));
+      expect(healthRoute, isNot(contains('Authorization')));
+      expect(healthRoute, isNot(contains('HTTPBearer')));
+
+      // health_router is mounted before the protected routes.
+      final healthMount = mainSource.indexOf('include_router(health_router)');
+      final protected = mainSource.indexOf('# Protected routes');
+      expect(healthMount, greaterThanOrEqualTo(0), reason: 'health_router is mounted');
+      expect(protected, greaterThan(healthMount), reason: 'health is mounted before protected routes');
+
+      // HealthResponse carries status and version; the widget ignores the rest.
+      final start = schemas.indexOf('class HealthResponse');
+      expect(start, greaterThanOrEqualTo(0));
+      final responseBlock = schemas.substring(start, start + 400);
+      expect(responseBlock, contains('status:'));
+      expect(responseBlock, contains('version:'));
+      expect(responseBlock, contains('components:'));
+      expect(responseBlock, contains('timestamp:'));
+
+      // The widget parses only status and version from the existing response.
+      final client = _read(_widgetHealthClient);
+      expect(client, contains('"status"'));
+      expect(client, contains('"version"'));
+      expect(client, isNot(contains('"components"')));
+      expect(client, isNot(contains('"timestamp"')));
     });
   });
 }

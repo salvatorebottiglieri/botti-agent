@@ -6,9 +6,10 @@ import android.util.Log
 
 /**
  * The widget's own snapshot store in the app-internal `cortex_widget`
- * preferences file. The Flutter app pushes the base URL, mascot state and
- * health summary through [WidgetChannel]; the widget renders from here with
- * the Flutter engine dead.
+ * preferences file. The Flutter app pushes the base URL, mascot state and its
+ * own health record through [WidgetChannel]; the widget refresh writes the
+ * separate `widget_health_*` record. The renderer reads the whole record with
+ * the greater `checked_at` and renders from here with the Flutter engine dead.
  */
 class WidgetSnapshot(context: Context) {
     enum class HealthStatus(val wire: String) {
@@ -31,6 +32,7 @@ class WidgetSnapshot(context: Context) {
         val baseUrl: String?,
         val mascotState: String,
         val appHealth: WidgetHealth?,
+        val widgetHealth: WidgetHealth?,
     )
 
     private val prefs: SharedPreferences = context.applicationContext
@@ -73,12 +75,29 @@ class WidgetSnapshot(context: Context) {
     }
 
     @Synchronized
+    fun setWidgetHealth(health: WidgetHealth) {
+        val version = health.version
+        val editor = prefs.edit()
+            .putString(KEY_WIDGET_HEALTH_STATUS, health.status.wire)
+            .putLong(KEY_WIDGET_HEALTH_CHECKED_AT, health.checkedAt)
+        if (version.isNullOrEmpty()) {
+            editor.remove(KEY_WIDGET_HEALTH_VERSION)
+        } else {
+            editor.putString(KEY_WIDGET_HEALTH_VERSION, version)
+        }
+        if (!editor.commit()) Log.w(TAG, "Could not persist widget health")
+    }
+
+    @Synchronized
     fun clearServerState() {
         val ok = prefs.edit()
             .remove(KEY_BASE_URL)
             .remove(KEY_APP_HEALTH_STATUS)
             .remove(KEY_APP_HEALTH_VERSION)
             .remove(KEY_APP_HEALTH_CHECKED_AT)
+            .remove(KEY_WIDGET_HEALTH_STATUS)
+            .remove(KEY_WIDGET_HEALTH_VERSION)
+            .remove(KEY_WIDGET_HEALTH_CHECKED_AT)
             .commit()
         if (!ok) Log.w(TAG, "Could not clear server state")
     }
@@ -92,20 +111,27 @@ class WidgetSnapshot(context: Context) {
             WidgetState(
                 baseUrl = baseUrl,
                 mascotState = mascotState,
-                appHealth = readAppHealth(),
+                appHealth = readHealth(PREFIX_APP_HEALTH),
+                widgetHealth = readHealth(PREFIX_WIDGET_HEALTH),
             )
         } catch (error: Exception) {
             Log.w(TAG, "Unreadable widget snapshot; using defaults", error)
-            WidgetState(baseUrl = null, mascotState = DEFAULT_MASCOT_STATE, appHealth = null)
+            WidgetState(
+                baseUrl = null,
+                mascotState = DEFAULT_MASCOT_STATE,
+                appHealth = null,
+                widgetHealth = null,
+            )
         }
     }
 
-    private fun readAppHealth(): WidgetHealth? {
-        val status = prefs.getString(KEY_APP_HEALTH_STATUS, null) ?: return null
+    private fun readHealth(prefix: String): WidgetHealth? {
+        val status = prefs.getString(prefix + "status", null) ?: return null
         val parsedStatus = HealthStatus.fromWire(status) ?: return null
-        if (!prefs.contains(KEY_APP_HEALTH_CHECKED_AT)) return null
-        val checkedAt = prefs.getLong(KEY_APP_HEALTH_CHECKED_AT, 0L)
-        val version = prefs.getString(KEY_APP_HEALTH_VERSION, null)?.takeIf { it.isNotEmpty() }
+        val checkedAtKey = prefix + "checked_at"
+        if (!prefs.contains(checkedAtKey)) return null
+        val checkedAt = prefs.getLong(checkedAtKey, 0L)
+        val version = prefs.getString(prefix + "version", null)?.takeIf { it.isNotEmpty() }
         return WidgetHealth(status = parsedStatus, version = version, checkedAt = checkedAt)
     }
 
@@ -118,7 +144,21 @@ class WidgetSnapshot(context: Context) {
         const val KEY_APP_HEALTH_STATUS = PREFIX_APP_HEALTH + "status"
         const val KEY_APP_HEALTH_VERSION = PREFIX_APP_HEALTH + "version"
         const val KEY_APP_HEALTH_CHECKED_AT = PREFIX_APP_HEALTH + "checked_at"
+        const val PREFIX_WIDGET_HEALTH = "widget_health_"
+        const val KEY_WIDGET_HEALTH_STATUS = PREFIX_WIDGET_HEALTH + "status"
+        const val KEY_WIDGET_HEALTH_VERSION = PREFIX_WIDGET_HEALTH + "version"
+        const val KEY_WIDGET_HEALTH_CHECKED_AT = PREFIX_WIDGET_HEALTH + "checked_at"
         const val DEFAULT_MASCOT_STATE = "idle"
         val MASCOT_STATES = setOf("idle", "thinking", "acting", "error")
+
+        /**
+         * Returns the whole health record with the greater `checked_at`.
+         * An exact tie picks the widget refresh record; fields are never mixed.
+         */
+        fun effectiveHealth(app: WidgetHealth?, widget: WidgetHealth?): WidgetHealth? {
+            if (app == null) return widget
+            if (widget == null) return app
+            return if (widget.checkedAt >= app.checkedAt) widget else app
+        }
     }
 }
