@@ -593,6 +593,14 @@ Note: ticket #258's original wording "M-1 to M-7" means the module laws N-13..N-
 | AC-28 | `tests/unit/test_mobile_notifications.py::test_mobile_suite_pins_consent_notification_and_card_witnesses`, `tests/unit/test_mobile_notifications.py::test_dart_consent_flow_has_no_notification_actions` | — |
 | AC-29 | `tests/unit/test_notifications.py::TestNotificationForEvent::test_consent_payload_has_no_answer_fields`, `tests/unit/api/test_notifications_routes.py::TestPendingConsent::test_pending_consent_returns_the_gate_record_and_server_options`, `tests/unit/test_mobile_notifications.py::test_dart_consent_options_equal_python_source`, `tests/unit/test_mobile_notifications.py::test_mobile_suite_pins_consent_notification_and_card_witnesses` | N-1, N-2 |
 
+## Delivery
+
+- #258 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/274 · Model: docs/models/mobile-notifications.md · Mutation: mobile-notifications-mutation
+- #259 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/274 · Model: docs/models/mobile-notifications.md · Mutation: mobile-notifications-mutation
+- #260 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/274 · Model: docs/models/mobile-notifications.md · Mutation: mobile-notifications-mutation
+- #261 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/274 · Model: docs/models/mobile-notifications.md · Mutation: mobile-notifications-mutation
+- #262 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/274 · Model: docs/models/mobile-notifications.md · Mutation: mobile-notifications-mutation
+
 ## Model
 
 ### Lifecycle inventory
