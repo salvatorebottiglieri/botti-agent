@@ -144,6 +144,37 @@ Approved: 2026-12-28, owner in chat — "Approva piani, review suggerito (Recomm
 | Decision | high |
 | Approved | 2026-12-28, owner in chat — "Approva piani, review suggerito (Recommended)" |
 
+## Product review
+
+Decision: **run** — the feature adds phone UI (a permission rationale, a Status section,
+notification shade cards, the reopened consent card and its loading/expired edge states).
+
+Mockup: `.scratch/product-review/mobile-notifications/index.html` (self-contained HTML, no JS, no
+images, no SVG; palette from `mobile/lib/design/tokens.dart` dark ramp and the app's spacing/radii).
+
+The mockup renders the problem card, the success criteria — one or more for each persona in the
+user stories (owner, developer) and one for each edge-case state (empty, error, loading, long
+content, small 375 px / 320 dp viewport) — and ten wireframe panels: (1) the notification
+rationale bottom sheet over Chat, (2) the Android 13+ system permission dialog, (3) the
+denied-permission state in Status, (4) the Status screen with the new Notifications section
+(permission state, push subscription state, no background traffic), (5) local notifications for
+a finished turn, a failed turn and a consent halt raised while the app is backgrounded, (6) push
+notifications for a goal completed and failed, (7) the push consent notification with no actions
+next to the frozen consent card it opens, (8) the loading and expired/404 states of the reopened
+session, (9) the goal detail screen opened from a goal notification by id, and (10) the edge
+states: empty shade, a 300+ character goal description clamped to two lines, and a 320 dp card
+at text scale 2.0.
+
+Product decisions taken here (copy and placement, within the approved plan): the rationale is a
+bottom sheet over Chat shown once right after pairing, titled "Get told when Cortex needs you",
+with "Turn on notifications" and "Not now"; the Android system dialog is requested only from the
+primary button; Status gains a Notifications section between the pairing card and Components
+with the permission row (on / off + "Open system settings") and the push subscription row; the
+app composes the notification title and a two-line-clamped body from the payload facts; the
+consent notification says "Consent needed" with a tap note that no approve/deny action exists in
+the shade. Denying permission is a supported state: the app still works, Status says so, and the
+push subscription stays registered so granting permission later needs no re-pairing.
+
 ## Implementation Decisions
 
 Each decision is inside the approved plan; the rejected alternatives are named where the shape
