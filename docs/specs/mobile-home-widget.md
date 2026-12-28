@@ -605,6 +605,14 @@ Rules of the store (`WidgetSnapshot`, the only code that touches `cortex_widget`
   one design system, injected seams) and this spec; widget snapshot and health records are
   feature contracts, not new domain glossary terms.
 
+## Tickets
+
+- #263 — Launcher shortcuts to tabs and the mobile module fitness guard. Blocked by: none. Static shortcuts (`New chat`, `Goals`, `Status`) with manifest meta-data, `MainActivity`/`LaunchIntents` and the `cortex/launch` channel, Dart `LaunchSource`/`LaunchController`/`tabs.dart` mapping with the unpaired pending tab, and the Dart architecture-boundary guard; pins L1, L2, L4, L6, L7, D9, D10.
+- #264 — Home widget presence mirror and render states. Blocked by: #263. Native `WidgetSnapshot`/`WidgetChannel`/`CortexWidgetProvider`, the `cortex_widget` store and token-free render states (`Not paired`, `Not checked`, `healthy`, `unhealthy`, `offline`), token/mascot/PNG resources, Dart `WidgetBridge`/`WidgetPresenceController` publisher, and the `presenceState` move to `state/`; no refresh control or widget network call yet; pins L3, L5, D1, D8, D11.
+- #265 — Widget tap-to-refresh health, loading and offline states. Blocked by: #264. The 48 dp refresh control broadcast, `WidgetHealthClient` single unauthenticated `GET /health` (10 s timeout, single-flight, no retries, `updatePeriodMillis = 0`), the `widget_health_*` record and `effectiveHealth` newest whole record, the `Checking…` state, unpair clearing, and the widget resource/boundary guards; pins D2, D3, D4, D5, D6, D7, D12.
+
+Dependency order is linear (`#263` → `#264` → `#265`): the widget slices share `MainActivity` and the manifest with the shortcuts slice, and the issue asks for shortcuts first. All three are published as sub-issues of #250 with native blocking edges and the `ready-for-agent` label.
+
 ## Testing decisions
 
 - **Dart seams tested in widget/unit tests with fakes** (prior art: `Haptics` and its
