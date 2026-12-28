@@ -444,3 +444,8 @@ stateDiagram-v2
 
 nessuna domanda aperta — l'issue #253 e il piano approvato fissano ambito e vincoli; tutte le
 scelte di design restano dentro il piano approvato e sono registrate in questa spec (L-007).
+## Approvals
+
+| Target | Approved | Digest | Signature |
+|---|---|---|---|
+| Design answers | 2026-12-28, owner in chat — "Approva piani, review suggerito (Recommended)" | sha256:fb661954575badf1ada0efa17fc140693bfe5ddf31501c7ecdf745ab4f731dda | sig:agjclDEHL+eFB4O40AvdrNtu3JDJNEl5pfSWzpq1ms1Ie2J9ZnEHmxiuHRaUXtwJW6+pejWrMt9oHagoOHqKAg== |
