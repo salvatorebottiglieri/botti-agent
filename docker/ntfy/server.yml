@@ -1,0 +1,14 @@
+# ntfy server configuration for Cortex mobile notifications (#249, ADR-0034).
+#
+# The phone's ntfy app is the UnifiedPush distributor and subscribes to a topic
+# over the tailnet; Cortex POSTs notification payloads to the endpoint the app
+# registered. The tailnet is the trust boundary in v1 (no auth/ACL).
+#
+# Set base-url to the address the phone reaches this server at — the host's
+# tailnet address, e.g. http://100.x.y.z:8090 (or set NTFY_BASE_URL in the
+# compose service environment):
+# base-url: "http://100.x.y.z:8090"
+
+# The compose port mapping publishes container port 80 on ${NTFY_HOST_PORT:-8090}.
+listen-http: ":80"
+behind-proxy: false

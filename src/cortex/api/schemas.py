@@ -2,9 +2,10 @@
 
 from datetime import datetime
 from typing import Any, Literal
+from urllib.parse import urlsplit
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 # ─── Auth Schemas ──────────────────────────────────────────────────────────────
 
@@ -231,6 +232,54 @@ class ConfigUpdateRequest(BaseModel):
     changes: dict[str, Any] = Field(
         ..., description="Map of <section>.<key> to the new JSON value"
     )
+
+
+# ─── Notification Schemas ────────────────────────────────────────────────────
+
+
+class PushSubscriptionRequest(BaseModel):
+    """Register one device's UnifiedPush endpoint; upserted by endpoint."""
+
+    endpoint: str = Field(..., description="Absolute http/https UnifiedPush endpoint URL")
+    device_label: str | None = Field(
+        None, max_length=120, description="Optional human-readable device label"
+    )
+
+    @field_validator("endpoint")
+    @classmethod
+    def _validate_endpoint(cls, value: str) -> str:
+        if len(value) > 2048:
+            raise ValueError("endpoint must be at most 2048 characters")
+        if not value or any(character.isspace() for character in value):
+            raise ValueError("endpoint must be a URL without whitespace")
+        try:
+            parsed = urlsplit(value)
+            hostname = parsed.hostname
+        except ValueError as exc:
+            raise ValueError("endpoint must be an absolute http or https URL") from exc
+        if parsed.scheme not in ("http", "https") or not hostname:
+            raise ValueError("endpoint must be an absolute http or https URL")
+        return value
+
+
+class PushSubscriptionResponse(BaseModel):
+    """A stored push subscription row."""
+
+    id: UUID
+    endpoint: str
+    device_label: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class PendingConsentResponse(BaseModel):
+    """The answerable pending consent for a session, read-only."""
+
+    session_id: UUID
+    tool_name: str
+    tool_call_id: str
+    question: str
+    options: list[str]
 
 
 # Update forward references

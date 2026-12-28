@@ -11,6 +11,7 @@ import '../platform/haptics.dart';
 import '../platform/launch_source.dart';
 import '../platform/widget_bridge.dart';
 import '../storage/pairing_store.dart';
+import 'notification_center.dart';
 
 /// Overridden at bootstrap with a [DevicePairingStore] when device storage is
 /// available, and with an in-memory store in tests.
@@ -70,14 +71,29 @@ class PairingController extends AsyncNotifier<Pairing?> {
   Future<Pairing?> build() => _store.load();
 
   /// Persist a pair. The caller has already tested the connection.
+  ///
+  /// After the pair is saved, best-effort register this device's UnifiedPush
+  /// endpoint: a missing distributor or a failed registration never blocks
+  /// pairing (D6).
   Future<void> save(Pairing pairing) async {
     await _store.save(pairing);
     state = AsyncData<Pairing?>(pairing);
     ref.invalidate(cortexApiProvider);
+    try {
+      await ref.read(notificationCenterProvider.notifier).registerDevice();
+    } catch (_) {
+      // Notifications are hints: pairing succeeded regardless.
+    }
   }
 
-  /// Forget both halves.
+  /// Forget both halves, removing this device's push subscription first
+  /// (best effort).
   Future<void> unpair() async {
+    try {
+      await ref.read(notificationCenterProvider.notifier).unregisterDevice();
+    } catch (_) {
+      // A failed removal never blocks an Unpair.
+    }
     await _store.clear();
     state = const AsyncData<Pairing?>(null);
     ref.invalidate(cortexApiProvider);
@@ -193,6 +209,10 @@ final NotifierProvider<GoalDetailController, GoalDetailState> goalDetailProvider
 class GoalDetailController extends Notifier<GoalDetailState> {
   Timer? _timer;
 
+  /// Whether this screen has seen the goal running; the terminal notification
+  /// fires on the transition, never when an already-terminal goal is reopened.
+  bool _sawRunning = false;
+
   @override
   GoalDetailState build() {
     ref.onDispose(stop);
@@ -202,6 +222,7 @@ class GoalDetailController extends Notifier<GoalDetailState> {
   /// Open a goal and poll it while it runs.
   Future<void> open(String goalId) async {
     stop();
+    _sawRunning = false;
     state = GoalDetailState(loading: true);
     await _load(goalId);
     _schedulePoll(goalId);
@@ -214,7 +235,18 @@ class GoalDetailController extends Notifier<GoalDetailState> {
     try {
       final goal = await ref.read(cortexApiProvider).getGoal(goalId);
       if (!ref.mounted) return;
+      final reachedTerminal = goal.isTerminal && _sawRunning;
       state = GoalDetailState(goal: goal, loading: false);
+      if (!goal.isTerminal) {
+        _sawRunning = true;
+        return;
+      }
+      if (reachedTerminal) {
+        // The transition only: the poll stops, and a refresh of the terminal
+        // goal must not raise the same notification again.
+        _sawRunning = false;
+        ref.read(notificationCenterProvider.notifier).onGoalTerminal(goal);
+      }
     } catch (e) {
       if (!ref.mounted) return;
       state = state.copyWith(loading: false, error: _describe(e));

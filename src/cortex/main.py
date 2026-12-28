@@ -12,7 +12,7 @@ import logging
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
 from cortex.config.loader import get_settings
@@ -26,6 +26,8 @@ from cortex.validation import MAX_CONTEXT_FACTS
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
+
+    from cortex.agentic.consent import ConsentGate
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +74,8 @@ class CortexApp:
     llm_client: Any = field(default=None)
     rule_llm_client: Any = field(default=None)
     tool_executor_service: Any = field(default=None)
+    push_subscriptions: Any = field(default=None)
+    notification_publisher: Any = field(default=None)
     trace_recorder: Any = field(default=None)
     background_tasks: dict[str, Any] = field(default_factory=dict)
     concept_derivation_service: Any = field(default=None)
@@ -110,6 +114,12 @@ class CortexApp:
                 await self.minion_service.disconnect()
             except Exception as e:
                 logger.error(f"Error disconnecting minion service: {e}")
+
+        if self.notification_publisher:
+            try:
+                await self.notification_publisher.aclose()
+            except Exception as e:
+                logger.error(f"Error closing notification publisher: {e}")
 
         if self.event_bus:
             try:
@@ -341,6 +351,21 @@ async def initialize_app() -> CortexApp:
     logger.info(
         "Tool executor: %s", "host access sidecar" if settings.access.enabled else "local"
     )
+
+    # Notification publisher (issue #249): constructors do no I/O; an empty
+    # push_subscriptions table is a no-op at delivery. The consent gate is the
+    # sidecar executor when host access is enabled, None when it is disabled.
+    from cortex.notifications import (
+        NotificationPublisher,
+        PostgresPushSubscriptionRepository,
+    )
+
+    cortex.push_subscriptions = PostgresPushSubscriptionRepository()
+    cortex.notification_publisher = NotificationPublisher(cortex.push_subscriptions)
+    consent_gate: ConsentGate | None = (
+        cast("ConsentGate", base_executor) if settings.access.enabled else None
+    )
+
     tool_executor_service = ToolExecutorService(
         base_executor=base_executor,
         event_bus=cortex.event_bus,
@@ -424,6 +449,7 @@ async def initialize_app() -> CortexApp:
         event_bus=cortex.event_bus,
         session_repository=cortex.session_repository,
         notices=cortex.promotion_notices,
+        consent_gate=consent_gate,
     )
 
     # Create execution module
@@ -460,6 +486,9 @@ async def initialize_app() -> CortexApp:
         "llm_client": cortex.llm_client,
         "rule_llm_client": cortex.rule_llm_client,
         "tool_executor_service": cortex.tool_executor_service,
+        "push_subscriptions": cortex.push_subscriptions,
+        "notification_publisher": cortex.notification_publisher,
+        "consent_gate": consent_gate,
         "trace_recorder": cortex.trace_recorder,
         "evidence_store": cortex.evidence_store,
         "pattern_detector": cortex.pattern_detector,
@@ -558,6 +587,15 @@ async def _subscribe_services(cortex: CortexApp) -> None:
 
     # Subscribe execution module
     await cortex.execution_module.subscribe()
+
+    # Push notifications react to terminal goals and consent halts (#249).
+    if cortex.notification_publisher is not None:
+        publisher = cortex.notification_publisher
+        await cortex.event_bus.subscribe(EventTypes.GOAL_COMPLETED, publisher.handle_event)
+        await cortex.event_bus.subscribe(EventTypes.GOAL_FAILED, publisher.handle_event)
+        await cortex.event_bus.subscribe(
+            EventTypes.CONSENT_REQUESTED, publisher.handle_event
+        )
 
     # Extract facts from sensory events and store them via the fact store
     if cortex.fact_store and cortex.fact_extractor:

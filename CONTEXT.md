@@ -71,6 +71,31 @@ _Avoid_: guard clause, requirement, capability check
 The filter in `ContextBuilder.build()` and `build_quick()` that removes tool schemas whose tool precondition a checker proves false. Runs on every iteration, so a tool that becomes usable again reappears on the next one; a tool with no precondition, an unknown condition, an unknown tool or a failing checker is kept.
 _Avoid_: tool filter, permission layer, sandbox
 
+## Notifications
+
+Term definitions for the Android client's notifications. Specified in
+[`docs/specs/mobile-notifications.md`](docs/specs/mobile-notifications.md); decision in
+[ADR-0034](docs/adr/0034-mobile-notifications-ntfy.md).
+
+**Notification**:
+The user-visible alert on the paired phone for a Cortex event — a goal ending, a consent request
+a turn halted on, a turn ending while the app is backgrounded. Local when the app is alive, push
+over self-hosted ntfy when it is not. A hint, never the source of truth: the goal, session and
+pending consent stay in Cortex, and losing a notification loses nothing.
+_Avoid_: alert, ping, toast
+
+**Notification event**:
+The structured fact a notification is raised from: a goal's terminal status, a pending consent,
+or a turn's end or halt. Carries ids and facts — never a pre-rendered title or body, and never
+an answer to a consent request.
+_Avoid_: push message, payload
+
+**Push subscription**:
+One phone's UnifiedPush endpoint registered with Cortex so the server can publish a notification
+to it through the self-hosted ntfy server. A destination, not a credential: the API token
+remains the only credential.
+_Avoid_: device, channel, topic
+
 ## Memory
 
 **Fact**:

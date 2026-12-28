@@ -1,6 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- The app talks to your Cortex over the network; nothing else needs it. -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Android 13+ runtime permission for the local notifications the app raises
+         when a turn or a goal ends while it is in the background. Asked for after
+         pairing with an in-app rationale (see lib/src/ui/notifications_rationale.dart). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
 
     <application
         android:label="Cortex"

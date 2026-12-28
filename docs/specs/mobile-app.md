@@ -48,7 +48,8 @@ as the next message on the same session.
   from the Status screen. The choice lives for the process — it is not persisted (deferred,
   see *Not done*).
 - Edge-to-edge (`SystemUiMode.edgeToEdge`, every screen inside a `SafeArea`), predictive back
-  (`android:enableOnBackInvokedCallback="true"`), and `INTERNET` is the only permission.
+  (`android:enableOnBackInvokedCallback="true"`), and `INTERNET` plus `POST_NOTIFICATIONS`
+  (needed on Android 13+ for local notifications) are the only permissions.
 - Two ways in: the launcher, and Android's share sheet for `text/plain` (see *Share entry*).
 - No host and no token in the build. Every network call is a consequence of something the
   user did, except `GET /health` (see *Presence*).
@@ -345,10 +346,14 @@ from the repository files by `tests/unit/test_mobile_share_contract.py` and unve
   session usable, and offers Retry.
 - A stream that ends without `done` is `incomplete`: the parts stay, and the note says the
   closing metadata is what is missing.
-- `/health` is the only call the app makes without the user starting it: on the pairing test,
-  when the Status screen is built, and on app resume. The home widget makes one unauthenticated
-  `GET /health` on its explicit refresh tap or system update, never on a timer. No analytics, no
-  push, no background polling, no local cache of history.
+- The calls the app makes without the user starting them are `/health` (on the pairing test,
+  when the Status screen is built, on app resume, and one unauthenticated `GET /health` from the
+  home widget on its explicit refresh tap or system update — never on a timer) and the
+  push-subscription registration after pairing and on launch. No analytics, no background
+  polling, no local cache of history. Notifications exist per
+  [`mobile-notifications.md`](mobile-notifications.md): push is inbound — the server pushes
+  through a self-hosted ntfy server (UnifiedPush) and the app polls nothing — and local
+  notifications fire only when a turn or a watched goal ends while the app is not resumed.
 - Android's back gesture and the app bar both pop; predictive back is enabled in the manifest.
 
 ## Verification
@@ -357,7 +362,7 @@ from the repository files by `tests/unit/test_mobile_share_contract.py` and unve
 cd mobile
 flutter pub get
 flutter analyze          # no issues
-flutter test             # 184 tests
+flutter test             # 258 tests
 flutter build apk --release
 ```
 
@@ -391,11 +396,16 @@ What the tests pin, by file:
 | `share_intent_test.dart` | the `text/plain` gate (accepted verbatim, other types and blank rejected), and the real `cortex/share` → `takeSharedContent` channel contract with the `mimeType`/`text` keys, a missing handler and a `PlatformException` |
 | `share_prefill_test.dart` | a share fills the composer, sets the cursor at the end, sends nothing and creates no session, selects the Chat tab, leaves a non-text share untouched, fills the field with Send disabled during a streaming turn, clears an ended or idle conversation, replaces a draft, and waits as an info-tone notice on the pairing screen until pairing |
 | `share_demo_test.dart` | the demo of the share entry driven from the Android side only (a mock `cortex/share` handler): AC-2..AC-9 of `mobile-share-intent.md`, including that the app asks `takeSharedContent` |
+| `notifications_test.dart` | the notification center keys/ids, resumed suppression, tap navigation, permission read/request/settings, registration/rotation/unpair, rationale and consent card |
+| `notifications_payload_test.dart` | the payload decoder, `notificationText`, FNV-1a id, forward compatibility, no consent answer fields, and the wire contract pinned against the Python source |
+| `notifications_background_test.dart` | the `--unifiedpush-bg` flag, `appNotificationFromPayload`, and the headless registrar→gateway wiring |
 
 ## Not done (deferred, not hidden)
 
-- iOS, push notifications, voice, local caching of history, the minions admin surface — out of
-  scope by the ticket.
+- iOS, voice, local caching of history, the minions admin surface — out of scope by the
+  ticket. Push notifications are no longer deferred: they are delivered by
+  [`mobile-notifications.md`](mobile-notifications.md) (local notifications for foreground
+  events, UnifiedPush push over a self-hosted ntfy server for background events).
 - Syntax highlighting per language, LaTeX, mermaid and embedded HTML in an answer — out of scope,
   and not implied by the markdown subset above.
 - The release APK has been built but not run on a physical device or emulator: this environment

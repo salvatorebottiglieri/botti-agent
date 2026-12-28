@@ -13,9 +13,12 @@ import 'package:cortex_mobile/design/mascot.dart';
 import 'package:cortex_mobile/src/api/models.dart';
 import 'package:cortex_mobile/src/api/turn_event.dart';
 import 'package:cortex_mobile/src/platform/launch_source.dart';
+import 'package:cortex_mobile/src/platform/notifications.dart';
+import 'package:cortex_mobile/src/platform/unified_push.dart';
 import 'package:cortex_mobile/src/platform/widget_bridge.dart';
 import 'package:cortex_mobile/src/state/chat_controller.dart';
 import 'package:cortex_mobile/src/state/launch_controller.dart';
+import 'package:cortex_mobile/src/state/notification_center.dart';
 import 'package:cortex_mobile/src/state/providers.dart';
 import 'package:cortex_mobile/src/state/tabs.dart';
 import 'package:cortex_mobile/src/storage/pairing_store.dart';
@@ -124,6 +127,9 @@ class _Demo {
         cortexApiProvider.overrideWithValue(fakeApi),
         launchSourceProvider.overrideWithValue(launch),
         widgetBridgeProvider.overrideWithValue(widgetBridge),
+        notificationGatewayProvider.overrideWithValue(FakeNotificationGateway()),
+        pushEndpointRegistrarProvider.overrideWithValue(FakePushEndpointRegistrar()),
+        pushSubscriptionStoreProvider.overrideWithValue(MemoryPushSubscriptionStore()),
       ],
     );
     addTearDown(container.dispose);
