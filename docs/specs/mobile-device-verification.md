@@ -300,3 +300,7 @@ The states are documented outcomes in the checklist's results table, not code en
 | AC-4 | `tests/unit/test_mobile_device_verification.py::test_live_fixture_end_to_end_matrix_and_markdown_block`, `tests/unit/test_mobile_device_verification.py::test_live_unreachable_base_url_exits_nonzero_and_never_prints_token`, `tests/unit/test_mobile_device_verification.py::test_live_env_base_url_and_token_are_used_without_printing_token` | — |
 | AC-5 | `tests/unit/test_mobile_device_verification.py::test_live_fixture_end_to_end_matrix_and_markdown_block` | — |
 | AC-6 | `tests/unit/test_mobile_device_verification.py::test_checklist_results_table_closing_step_and_automated_block` | — |
+
+## Delivery
+
+- #268 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/271 · Model: docs/models/mobile-device-verification.md · Mutation: n/a — waived at review level low
