@@ -10,144 +10,17 @@ library;
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:cortex_mobile/app.dart';
-import 'package:cortex_mobile/design/theme.dart';
 import 'package:cortex_mobile/src/api/cortex_api.dart';
 import 'package:cortex_mobile/src/api/models.dart';
-import 'package:cortex_mobile/src/state/notification_center.dart';
-import 'package:cortex_mobile/src/state/providers.dart';
-import 'package:cortex_mobile/src/storage/pairing_store.dart';
 import 'package:cortex_mobile/src/ui/minions_screen.dart';
 import 'package:cortex_mobile/src/ui/status_screen.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'support/fakes.dart';
-
-const Pairing _pairing = Pairing(baseUrl: 'http://10.0.2.2:8000', token: 'ctx_demo');
-
-class _GatedListApi extends FakeCortexApi {
-  _GatedListApi(this.gate);
-
-  final Completer<List<Minion>> gate;
-
-  @override
-  Future<List<Minion>> listMinions() {
-    listMinionsCalls++;
-    return gate.future;
-  }
-}
-
-Future<void> _pumpPairedApp(
-  WidgetTester tester,
-  CortexApi api, {
-  Size size = const Size(420, 900),
-}) async {
-  tester.view.physicalSize = size;
-  tester.view.devicePixelRatio = 1.0;
-  addTearDown(tester.view.reset);
-  await tester.pumpWidget(
-    ProviderScope(
-      key: UniqueKey(),
-      overrides: <Override>[
-        pairingStoreProvider.overrideWithValue(MemoryPairingStore(_pairing)),
-        pushSubscriptionStoreProvider.overrideWithValue(
-          MemoryPushSubscriptionStore(rationaleShown: true),
-        ),
-        cortexApiProvider.overrideWithValue(api),
-        historyCacheProvider.overrideWithValue(MemoryHistoryCache()),
-      ],
-      child: const CortexApp(),
-    ),
-  );
-  await pumpFrames(tester, frames: 10);
-}
-
-Future<void> _openStatusTab(WidgetTester tester) async {
-  await tester.tap(
-    find.descendant(of: find.byType(NavigationBar), matching: find.text('Status')),
-  );
-  await pumpFrames(tester, frames: 6);
-}
-
-Future<void> _pumpMinionsScreen(
-  WidgetTester tester,
-  FakeCortexApi api, {
-  Size size = const Size(420, 900),
-  double textScale = 1.0,
-}) async {
-  tester.view.physicalSize = size;
-  tester.view.devicePixelRatio = 1.0;
-  addTearDown(tester.view.reset);
-  await tester.pumpWidget(
-    ProviderScope(
-      key: UniqueKey(),
-      overrides: <Override>[cortexApiProvider.overrideWithValue(api)],
-      child: MaterialApp(
-        theme: CortexTheme.dark(),
-        home: MediaQuery(
-          data: MediaQueryData(size: size, textScaler: TextScaler.linear(textScale)),
-          child: const MinionsScreen(),
-        ),
-      ),
-    ),
-  );
-  await pumpFrames(tester, frames: 6);
-}
-
-Future<void> _pumpMinionDetail(
-  WidgetTester tester,
-  FakeCortexApi api, {
-  String minionId = 'laptop-minion',
-  Size size = const Size(420, 900),
-  double textScale = 1.0,
-}) async {
-  tester.view.physicalSize = size;
-  tester.view.devicePixelRatio = 1.0;
-  addTearDown(tester.view.reset);
-  await tester.pumpWidget(
-    ProviderScope(
-      key: UniqueKey(),
-      overrides: <Override>[cortexApiProvider.overrideWithValue(api)],
-      child: MaterialApp(
-        theme: CortexTheme.dark(),
-        home: MediaQuery(
-          data: MediaQueryData(size: size, textScaler: TextScaler.linear(textScale)),
-          child: MinionDetailScreen(minionId: minionId),
-        ),
-      ),
-    ),
-  );
-  await pumpFrames(tester, frames: 6);
-}
-
-void _expectNoWriteControls() {
-  expect(find.byType(FloatingActionButton), findsNothing);
-  expect(find.byType(TextField), findsNothing);
-  final forbidden = RegExp(
-    r'(token|config|create|revoke|edit|delete|push)',
-    caseSensitive: false,
-  );
-  for (final element in find.byType(IconButton).evaluate()) {
-    final tooltip = (element.widget as IconButton).tooltip ?? '';
-    expect(forbidden.hasMatch(tooltip), isFalse, reason: 'write control: $tooltip');
-  }
-  for (final element in find.byType(InkWell).evaluate()) {
-    final texts = find
-        .descendant(
-          of: find.byElementPredicate((candidate) => candidate == element),
-          matching: find.byType(Text),
-        )
-        .evaluate()
-        .map((text) => (text.widget as Text).data ?? '')
-        .join(' ');
-    expect(forbidden.hasMatch(texts), isFalse, reason: 'write control: $texts');
-  }
-}
+import 'support/minions_harness.dart';
 
 void main() {
   setUpAll(serveTestAssets);
@@ -166,8 +39,8 @@ void main() {
         ),
         const Minion(minionId: 'phone-minion', minionType: 'phone', state: 'offline'),
       ];
-    await _pumpPairedApp(tester, api, size: const Size(420, 1600));
-    await _openStatusTab(tester);
+    await pumpMinionsApp(tester, api, size: const Size(420, 1600));
+    await openStatusTab(tester);
 
     expect(find.byType(StatusScreen), findsOneWidget);
     expect(find.text('Registered minions'), findsOneWidget);
@@ -211,7 +84,7 @@ void main() {
           'sensors': <String>['screen', 'keyboard'],
         },
       );
-    await _pumpMinionDetail(tester, fullApi);
+    await pumpMinionDetail(tester, fullApi);
 
     expect(find.text('IDENTITY'), findsOneWidget);
     expect(find.text('TIMELINE'), findsOneWidget);
@@ -242,7 +115,7 @@ void main() {
         minionType: 'phone',
         state: 'offline',
       );
-    await _pumpMinionDetail(tester, nullApi, minionId: 'phone-minion');
+    await pumpMinionDetail(tester, nullApi, minionId: 'phone-minion');
     expect(find.text('unknown'), findsNWidgets(3));
     expect(find.text('never'), findsOneWidget);
     expect(find.text('METADATA'), findsNothing);
@@ -257,7 +130,7 @@ void main() {
         code: 'not_found',
         message: 'Minion not found',
       );
-    await _pumpMinionsScreen(tester, missingApi);
+    await pumpMinionsScreen(tester, missingApi);
     await tester.tap(find.text('gone-minion'));
     await pumpTransition(tester);
     await pumpFrames(tester, frames: 6);
@@ -270,22 +143,10 @@ void main() {
     expect(find.byType(MinionDetailScreen), findsNothing);
     expect(find.byType(MinionsScreen), findsOneWidget);
 
-    final detailErrors = <CortexApiException>[
-      const CortexApiException(
-        statusCode: 401,
-        code: 'unauthorized',
-        message: 'Invalid API token',
-      ),
-      const CortexApiException(message: 'connection refused'),
-      const CortexApiException(
-        statusCode: 500,
-        code: 'internal_error',
-        message: 'Internal Server Error',
-      ),
-    ];
-    for (final error in detailErrors) {
+    for (final entry in minionErrorFixtures) {
+      final error = entry.error;
       final api = FakeCortexApi()..minionDetailError = error;
-      await _pumpMinionDetail(tester, api);
+      await pumpMinionDetail(tester, api);
       expect(find.text('The minion did not load'), findsOneWidget);
       expect(find.text(error.message), findsOneWidget);
       expect(find.text('Try again'), findsOneWidget);
@@ -311,7 +172,7 @@ void main() {
         state: 'online',
         lastKnownIp: '192.168.1.5',
       );
-    await _pumpMinionDetail(tester, refreshApi);
+    await pumpMinionDetail(tester, refreshApi);
     expect(find.text('192.168.1.5'), findsOneWidget);
     refreshApi.minionDetail = const Minion(
       minionId: 'laptop-minion',
@@ -329,8 +190,8 @@ void main() {
   testWidgets('AC-3 — the list shows loading, empty, error and refresh, and 320 dp text scale 2 fits',
       (tester) async {
     final gate = Completer<List<Minion>>();
-    final gated = _GatedListApi(gate);
-    await _pumpMinionsScreen(tester, gated);
+    final gated = GatedListApi(gate);
+    await pumpMinionsScreen(tester, gated);
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
     expect(find.text('No minions registered'), findsNothing);
     gate.complete(
@@ -343,7 +204,7 @@ void main() {
     expect(find.text('late-minion'), findsOneWidget);
 
     final emptyApi = FakeCortexApi();
-    await _pumpMinionsScreen(tester, emptyApi);
+    await pumpMinionsScreen(tester, emptyApi);
     expect(find.text('No minions registered'), findsOneWidget);
     expect(
       find.textContaining('A minion appears here once Cortex has a registration for it'),
@@ -359,22 +220,10 @@ void main() {
     expect(emptyApi.listMinionsCalls, 2);
     expect(find.text('card-minion'), findsOneWidget);
 
-    final listErrors = <CortexApiException>[
-      const CortexApiException(
-        statusCode: 401,
-        code: 'unauthorized',
-        message: 'Invalid API token',
-      ),
-      const CortexApiException(message: 'connection refused'),
-      const CortexApiException(
-        statusCode: 500,
-        code: 'internal_error',
-        message: 'Internal Server Error',
-      ),
-    ];
-    for (final error in listErrors) {
+    for (final entry in minionErrorFixtures) {
+      final error = entry.error;
       final api = FakeCortexApi()..minionsError = error;
-      await _pumpMinionsScreen(tester, api);
+      await pumpMinionsScreen(tester, api);
       expect(find.text('The minion list did not load'), findsOneWidget);
       expect(find.text(error.message), findsOneWidget);
       expect(find.text('Try again'), findsOneWidget);
@@ -393,7 +242,7 @@ void main() {
       ..minions = const <Minion>[
         Minion(minionId: 'first-minion', minionType: 'laptop', state: 'online'),
       ];
-    await _pumpMinionsScreen(tester, refreshApi);
+    await pumpMinionsScreen(tester, refreshApi);
     expect(refreshApi.listMinionsCalls, 1);
     refreshApi.minions = const <Minion>[
       Minion(minionId: 'second-minion', minionType: 'laptop', state: 'online'),
@@ -423,7 +272,7 @@ void main() {
           lastHeartbeatAt: DateTime.now().subtract(const Duration(minutes: 3)),
         ),
       ];
-    await _pumpMinionsScreen(
+    await pumpMinionsScreen(
       tester,
       edgeApi,
       size: const Size(320, 640),
@@ -448,7 +297,7 @@ void main() {
           'sensors': <String>['screen', 'keyboard'],
         },
       );
-    await _pumpMinionDetail(
+    await pumpMinionDetail(
       tester,
       edgeDetailApi,
       minionId: longDetailId,
@@ -524,13 +373,13 @@ void main() {
         minionType: 'laptop',
         state: 'online',
       );
-    await _pumpMinionsScreen(tester, fake);
-    _expectNoWriteControls();
+    await pumpMinionsScreen(tester, fake);
+    expectNoWriteControls(hasTiles: true);
     await tester.tap(find.text('laptop-minion'));
     await pumpTransition(tester);
     await pumpFrames(tester, frames: 6);
     expect(find.byType(MinionDetailScreen), findsOneWidget);
-    _expectNoWriteControls();
+    expectNoWriteControls(hasTiles: false);
   });
 
   testWidgets('AC-7 — the paired app flows Status to Minions to detail to refresh through two GET routes',
@@ -578,14 +427,14 @@ void main() {
       );
     });
     final api = HttpCortexApi(
-      baseUrl: _pairing.baseUrl,
-      token: _pairing.token,
+      baseUrl: minionsPairing.baseUrl,
+      token: minionsPairing.token,
       client: client,
     );
     addTearDown(api.close);
 
-    await _pumpPairedApp(tester, api, size: const Size(420, 1600));
-    await _openStatusTab(tester);
+    await pumpMinionsApp(tester, api, size: const Size(420, 1600));
+    await openStatusTab(tester);
     expect(find.text('Registered minions'), findsOneWidget);
     expect(
       recorded.where((request) => request.url.path.startsWith('/admin/minions')),

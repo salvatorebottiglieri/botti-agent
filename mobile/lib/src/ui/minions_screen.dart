@@ -315,59 +315,95 @@ class _MinionDetailScreenState extends ConsumerState<MinionDetailScreen> {
           const SizedBox(height: CortexSpace.lg),
           const CortexSectionLabel('Identity'),
           const SizedBox(height: CortexSpace.sm),
-          CortexCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _DetailRow(label: 'minion_id', value: minion.minionId, mono: true),
-                _DetailRow(label: 'type', value: minion.minionType),
-                _DetailRow(label: 'version', value: minionVersionLabel(minion)),
-                _DetailRow(label: 'state', value: minion.state),
-              ],
-            ),
-          ),
+          _IdentityCard(minion: minion),
           const SizedBox(height: CortexSpace.lg),
           const CortexSectionLabel('Timeline'),
           const SizedBox(height: CortexSpace.sm),
-          CortexCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _DetailRow(
-                  label: 'registered',
-                  value: minion.registeredAt == null
-                      ? 'unknown'
-                      : formatRelative(minion.registeredAt),
-                ),
-                _DetailRow(label: 'last heartbeat', value: minionLastSeen(minion)),
-                _DetailRow(
-                  label: 'last known IP',
-                  value: minion.lastKnownIp ?? 'unknown',
-                  mono: true,
-                ),
-              ],
-            ),
-          ),
+          _TimelineCard(minion: minion),
           if (minion.metadata.isNotEmpty) ...[
             const SizedBox(height: CortexSpace.lg),
             const CortexSectionLabel('Metadata'),
             const SizedBox(height: CortexSpace.sm),
-            CortexCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (final entry in minion.metadata.entries)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: CortexSpace.sm),
-                      child: Text(
-                        '${entry.key}: ${_metadataValue(entry.value)}',
-                        style: context.cortexText.bodyMedium,
-                      ),
-                    ),
-                ],
+            _MetadataCard(minion: minion),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Identity rows for the detail: id, type, version and state.
+class _IdentityCard extends StatelessWidget {
+  const _IdentityCard({required this.minion});
+
+  final Minion minion;
+
+  @override
+  Widget build(BuildContext context) {
+    return CortexCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _DetailRow(label: 'minion_id', value: minion.minionId, mono: true),
+          _DetailRow(label: 'type', value: minion.minionType),
+          _DetailRow(label: 'version', value: minionVersionLabel(minion)),
+          _DetailRow(label: 'state', value: minion.state),
+        ],
+      ),
+    );
+  }
+}
+
+/// Timeline rows for the detail: registration, heartbeat and IP.
+class _TimelineCard extends StatelessWidget {
+  const _TimelineCard({required this.minion});
+
+  final Minion minion;
+
+  @override
+  Widget build(BuildContext context) {
+    return CortexCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _DetailRow(
+            label: 'registered',
+            value: minion.registeredAt == null
+                ? 'unknown'
+                : formatRelative(minion.registeredAt),
+          ),
+          _DetailRow(label: 'last heartbeat', value: minionLastSeen(minion)),
+          _DetailRow(
+            label: 'last known IP',
+            value: minion.lastKnownIp ?? 'unknown',
+            mono: true,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The metadata key/value card, rendered only when the map is non-empty.
+class _MetadataCard extends StatelessWidget {
+  const _MetadataCard({required this.minion});
+
+  final Minion minion;
+
+  @override
+  Widget build(BuildContext context) {
+    return CortexCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final entry in minion.metadata.entries)
+            Padding(
+              padding: const EdgeInsets.only(bottom: CortexSpace.sm),
+              child: Text(
+                '${entry.key}: ${_metadataValue(entry.value)}',
+                style: context.cortexText.bodyMedium,
               ),
             ),
-          ],
         ],
       ),
     );

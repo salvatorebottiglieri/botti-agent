@@ -97,6 +97,8 @@ and a path prefix (`https://host/cortex`) is preserved.
 | create goal | `POST /goals` | New goal sheet |
 | turn | `POST /chat/stream` | Chat |
 | resume turn | `GET /chat/stream/resume?session_id=&turn_id=&after=` | Reconnect, app resume, opening a cached cut session |
+| list minions | `GET /admin/minions` | Minions list |
+| get minion | `GET /admin/minions/{id}` | Minion detail |
 
 `GET /goals/{id}` answers `GoalResponse` while the goal runs and `GoalResultResponse` once it
 ends. The route returns a union; the client tells the shapes apart by the presence of
@@ -255,6 +257,8 @@ Riverpod providers, one owner per concern:
 | `sessionsProvider` | the session list and the end/resume mutations |
 | `goalsProvider` | the goal list and creation |
 | `goalDetailProvider` | one goal, polled while its screen is open |
+| `minionsProvider` | the registered-minions list and its manual refresh |
+| `minionDetailProvider` | one minion's detail, no polling |
 | `chatProvider` | the session, the turns, the stream subscription |
 | `hapticsProvider` | the platform haptics gate |
 | `sharePlatformProvider` | the share platform seam (`cortex/share` in the app, a fake in widget tests) |
@@ -416,6 +420,8 @@ What the tests pin, by file:
 | `design_system_test.dart` | contrast in both themes, token ordering, the no-magic-numbers scan, the mascot files |
 | `pairing_test.dart` | validation, the component list from the test connection, save and unpair of both halves |
 | `sessions_goals_test.dart` | session list with last activity, open into chat, end and resume in place, cached sessions under the saved banner when offline, goal list, creation, and polling that stops at a terminal status |
+| `minions_test.dart` | the passive Status entry with no fetch on build, list rows in server order with id, type, version, state and last seen, loading, empty, error and refresh states, detail fields, null fallbacks, metadata, 404, errors and refresh, 320 dp layout at text scale 2.0, 48 dp targets, and the read-only no-write-affordance boundary |
+| `minions_demo_test.dart` | the lib-surface demo of AC-1..AC-4 and AC-7 of `mobile-minions.md` over the real client and recording transport |
 | `offline_resume_demo_test.dart` | the lib demo of AC-7..AC-11: cache-first open under the saved banner then reconcile with server truth, the token-free/scoped/unpair-cleared cache, reconnect resuming without resending, `no_resumable_turn` reconcile from history, answered ask/consent cards surviving a resume and app resume attempting the resume once |
 | `think_split_test.dart` | tags cut across deltas, a partial tag that never leaks into the answer, a block that never closes, `flush`, and the stream agreeing with the complete-text split |
 | `chat_reasoning_test.dart` | the tag never reaches the answer, a `done` frame with an inline block, and a reopened session splitting its stored messages |

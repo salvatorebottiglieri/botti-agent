@@ -191,38 +191,27 @@ class _MinionsEntry extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.cortex;
     return Semantics(
       button: true,
       label: 'Registered minions',
       child: CortexCard(
+        // A ListTile paints its ink on the nearest Material, and the card's
+        // own background would hide it.
         child: Material(
           color: Colors.transparent,
-          child: InkWell(
+          child: ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Registered minions'),
+            subtitle: const Text(
+              'Which sensors are up, and when they were last seen.',
+            ),
+            trailing: Icon(
+              Icons.chevron_right,
+              color: context.cortex.textMuted,
+              size: CortexSpace.lg,
+            ),
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute<void>(builder: (_) => const MinionsScreen()),
-            ),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: CortexSize.touchTarget),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Registered minions', style: context.cortexText.labelLarge),
-                        const SizedBox(height: CortexSpace.xxs),
-                        Text(
-                          'Which sensors are up, and when they were last seen.',
-                          style: context.cortexText.bodySmall,
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: CortexSpace.sm),
-                  Icon(Icons.chevron_right, color: colors.textMuted, size: CortexSpace.lg),
-                ],
-              ),
             ),
           ),
         ),

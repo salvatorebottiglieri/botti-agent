@@ -314,20 +314,6 @@ class MinionDetailState {
   final bool loading;
   final String? error;
   final bool notFound;
-
-  MinionDetailState copyWith({
-    Minion? minion,
-    bool? loading,
-    String? error,
-    bool? notFound,
-  }) {
-    return MinionDetailState(
-      minion: minion ?? this.minion,
-      loading: loading ?? this.loading,
-      error: error ?? this.error,
-      notFound: notFound ?? this.notFound,
-    );
-  }
 }
 
 /// `GET /admin/minions/{id}`, opened by the detail screen.

@@ -48,9 +48,6 @@ FLUTTER_SUITES_COMMAND = [
     "test/design_system_test.dart",
 ]
 
-#: The criteria the one lib demo test names in its output.
-DEMO_TEST_ACS = (1, 2, 3, 4, 7)
-
 #: What each step shows, printed as ``AC-<n> — <what the step shows> — ok|FAILED``.
 STEP_TEXT = {
     1: "the Status card is passive, then the list loads rows in server order",
@@ -201,8 +198,6 @@ def not_done_problems(root: Path) -> tuple[list[str], str]:
         return ["docs/specs/mobile-app.md has no ## Not done section"], ""
     problems: list[str] = []
     lowered = section.lower()
-    if "minions admin surface" in lowered:
-        problems.append('the Not done section still lists the minions admin surface')
     if "minions" in lowered:
         problems.append("the Not done section still mentions minions")
     if "ios" not in lowered:
