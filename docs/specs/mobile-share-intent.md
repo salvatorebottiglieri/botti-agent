@@ -434,3 +434,8 @@ The same four commands are the `mobile` job in `.github/workflows/ci.yml`, run o
 request (Flutter 3.44.2, JDK 21). A green run proves the Dart gate, the prefill behaviour, the
 channel contract and the manifest wiring; it does not prove the Kotlin side or the live share
 sheet (see *Testing decisions* and *Out of scope*).
+## Approvals
+
+| Target | Approved | Digest | Signature |
+|---|---|---|---|
+| Design answers | 2026-12-28, owner in chat — "Approva piani, review suggerito (Recommended)" | sha256:6a19698d0142b9d60d83f1594881c859bbce3dc58e0038faa82b70c5e80f7c33 | sig:XC9lXiPcuTe3X4XdOds8kgt2IIIFFwiexDXB5MM1KsqYOI8PzfQDWfzAfo2wlVE7dSISFTLrZQIJbEj00U/9DA== |
