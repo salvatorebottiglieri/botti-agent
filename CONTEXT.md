@@ -364,7 +364,7 @@ _Avoid_: sandbox, approval prompt, command filter
 ## Mobile client
 
 Term definitions for the Android client's offline behaviour. Specified in
-[`docs/specs/mobile-offline-resume.md`](docs/specs/mobile-offline-resume.md); decision in ADR-0034.
+[`docs/specs/mobile-offline-resume.md`](docs/specs/mobile-offline-resume.md); decision in ADR-0035.
 
 **History cache**:
 The app's local read model of the sessions list and the opened sessions' turns, saved on the device and cleared by unpair. It is never authoritative: the server's database is the truth, and cached state shown without the server is marked stale.

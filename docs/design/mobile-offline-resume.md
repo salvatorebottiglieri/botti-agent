@@ -1,7 +1,7 @@
 # Program design — mobile offline cache and stream resume
 
 > Not a source of truth: the behaviour is specified by issue #251,
-> [`docs/specs/mobile-offline-resume.md`](../specs/mobile-offline-resume.md) and ADR-0034. This file
+> [`docs/specs/mobile-offline-resume.md`](../specs/mobile-offline-resume.md) and ADR-0035. This file
 > owns only the shapes for the change and expires when the implementation lands.
 
 Feature: `mobile-offline-resume` · Tracker: #251 · Branch: `feat-251-mobile-offline-resume`
@@ -11,7 +11,7 @@ Feature: `mobile-offline-resume` · Tracker: #251 · Branch: `feat-251-mobile-of
 A phone loses its network mid-answer and reopens to an empty app. Today Cortex keeps the
 conversation only in memory and the only recovery is *Reconnect*, which resends the last user
 message as a new turn — a duplicate user message, a second model run and possibly repeated tool
-side effects. The spec and ADR-0034 decided a local history cache on the device and a server-side
+side effects. The spec and ADR-0035 decided a local history cache on the device and a server-side
 turn buffer with a resume route. This design fixes the shapes: what is stored where, which
 functions exist, who owns the frames, and what every call can return, be missing, raise or do.
 
@@ -975,7 +975,7 @@ system the repository does not own. No fixtures manifest is needed.
   `GET /sessions/{id}` instead of inventing; `docs/specs/mobile-app.md` must be updated where it
   says there is no cache and no resume endpoint.
 - **Owner sign-off**: 2026-12-28, owner in chat — "Cache + resume server (Recommended)" (recorded
-  verbatim in `docs/specs/mobile-offline-resume.md` § Design answers; ADR-0034).
+  verbatim in `docs/specs/mobile-offline-resume.md` § Design answers; ADR-0035).
 
 ## Decision — the history cache runs on shared_preferences, scoped to the pairing
 

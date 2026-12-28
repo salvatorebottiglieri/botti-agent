@@ -8,7 +8,7 @@ tracker: #251
 # Mobile offline cache and stream resume
 
 > Tracker: issue #251. Parent contract: [`mobile-app.md`](mobile-app.md), ADR-0032.
-> Decision for the server half: [ADR-0034](../adr/0034-turn-resume-contract.md).
+> Decision for the server half: [ADR-0035](../adr/0035-turn-resume-contract.md).
 
 ## Phase plan
 
@@ -173,7 +173,7 @@ Premises 2–3).
 
 ## Implementation Decisions
 
-### Server — turn buffer and resume contract (ADR-0034)
+### Server — turn buffer and resume contract (ADR-0035)
 
 - **Turn buffer.** One per session, process-local, holding the session's **latest** turn: its
   `turn_id`, the user message it belongs to, the ordered wire frames (event name + data) from
@@ -257,7 +257,7 @@ Premises 2–3).
   of history", "reconnect resends the last user message", "Cortex has no resume endpoint") and
   § "Not done" — rewritten to the as-built behaviour.
 - `docs/adr/0032-flutter-mobile-client.md`: its "adds no endpoint" consequence is amended by
-  ADR-0034 for the resume contract; the ADR itself is append-only and is not edited.
+  ADR-0035 for the resume contract; the ADR itself is append-only and is not edited.
 - `docs/models/mobile-offline-resume.md`: the as-built model, generated from this spec's design
   snapshot when the implementation lands.
 
@@ -414,7 +414,7 @@ never fatal. Unpair removes every `cortex.cache.*` key together with the pairing
   `_spawn_goal_task` pattern) that drains the loop, appends each encoded frame to the buffer and
   marks the buffer complete on the terminal frame; the HTTP response is a reader. The trace
   wiring (`trace_enabled and recorder is not None`) stays inside `stream_chat` and is unchanged.
-- **Rejected alternatives** live in ADR-0034 (using `loop_events` as the resume log, client-side
+- **Rejected alternatives** live in ADR-0035 (using `loop_events` as the resume log, client-side
   replay only, a Postgres `turn_events` table, reusing `POST /sessions/{id}/resume`).
 - **Single process.** One uvicorn process (measured: no `workers` anywhere), so a reconnect
   request sees the same in-memory buffer; a server restart loses buffers and answers
@@ -564,7 +564,7 @@ system the repository does not own.
   `GET /sessions/{id}` instead of inventing; `docs/specs/mobile-app.md` must be updated where it
   says there is no cache and no resume endpoint.
 - **Owner sign-off**: 2026-12-28, owner in chat — "Cache + resume server (Recommended)" (recorded
-  verbatim in `## Design answers`; ADR-0034).
+  verbatim in `## Design answers`; ADR-0035).
 
 ## Decision — the history cache runs on shared_preferences, scoped to the pairing
 
@@ -883,7 +883,7 @@ stateDiagram-v2
   the clear-text frames of the live turn in a separate, bounded, in-memory turn buffer; the trace
   store is untouched.
 - ADR-0032's "adds no endpoint" was a decision for ticket #236 (the client consumes the API as
-  shipped). The server resume contract is the new decision recorded in ADR-0034; no existing ADR
+  shipped). The server resume contract is the new decision recorded in ADR-0035; no existing ADR
   is edited.
 - The tracker allows splitting into two PRs; the phase plan carries one ticket. If the
   implementation splits, the server resume contract lands first (its contract is what the client

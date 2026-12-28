@@ -1,4 +1,4 @@
-# ADR-0034: A server-side turn buffer and resume contract for a cut stream
+# ADR-0035: A server-side turn buffer and resume contract for a cut stream
 
 ## Status
 
