@@ -35,6 +35,49 @@ Approved: 2026-12-28, owner in chat — "Approva piani, review suggerito (Recomm
 | Decision | high |
 | Approved | 2026-12-28, owner in chat — "Approva piani, review suggerito (Recommended)" |
 
+## Product review
+
+Decision: **run** — the feature adds and changes phone UI (the saved/offline banner, the
+cached-state screens, the reconnect-to-resume banner and the `resuming` state, the
+`no_resumable_turn` reconcile state, the empty/loading/error states and the unpair wording).
+
+Mockup: `.scratch/product-review/mobile-offline-resume/index.html` (self-contained HTML, no JS,
+no images, no SVG, inline styles; palette from `mobile/lib/design/tokens.dart` dark ramp — the
+app's default theme — and its radii/spacing roles).
+
+The mockup renders the problem card, the success criteria — at least one for every persona in the
+user stories (phone user opening offline, phone user reconnecting, phone user whose turn can no
+longer be resumed, owner of the machines Cortex acts on, security-conscious user, user pairing a
+different server, server operator, developer) and one for each edge-case state (empty, loading,
+error, long content, 320 dp viewport at text scale 2.0) — and fourteen wireframe panels:
+
+1. Sessions, offline — the cached list under a "Saved state · last synced 14:02" banner;
+2. Chat, offline — the open turn restored from cache, half-answer marked as saved mid-turn;
+3–5. the reconnect sequence left-to-right: the disconnected banner with **Reconnect**, the
+   `resuming` state with the composer disabled, and the resumed turn complete with one user
+   bubble, one answer and one tool card;
+6–8. the `no_resumable_turn` path: the interrupted turn with its unconfirmed tail dropped and the
+   user message kept, the reconciled state from `GET /sessions/{id}` (server truth), and a non-404
+   resume failure that keeps the saved turn and offers retry;
+9. cold open — cached content visible while the server is being checked (loading, never blank);
+10. empty — paired, nothing saved yet, offline;
+11. error — a 401 named as a pairing problem with the saved history kept;
+12. unpair confirmation naming the saved history it removes;
+13. long content — clamped session title, wrapping user bubble, horizontally scrolling code block;
+14. small viewport — 320 dp at text scale 2.0, banner wrapped, button reachable, nothing clipped.
+
+Product decisions taken here (copy and placement, inside the approved plan): the saved-state mark
+is a banner above the conversation and the sessions list, reading `Saved state · last synced
+HH:mm` with an offline sentence, and it disappears when the server's answer replaces the cache;
+the reconnect banner says "The connection dropped mid-turn. The turn is kept; reconnect to
+continue where it stopped." with a single **Reconnect** action (the word "resend" is gone); the
+resuming indication is an info banner with a spinner, the label "Resuming the turn" and the
+composer disabled with placeholder "Resuming…"; a turn that can no longer be resumed shows the
+note "Interrupted — the server no longer holds this turn" while the user message stays visible and
+the composer is usable; a 401 banner points at Status and says the saved history was kept; the
+unpair dialog states it removes the address, the token and every saved session and message on the
+device.
+
 ## Problem Statement
 
 A phone's network comes and goes: a lift, a dead zone, a tailnet reconnect. Cortex's Android client
