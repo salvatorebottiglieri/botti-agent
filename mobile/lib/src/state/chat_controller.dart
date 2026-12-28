@@ -11,7 +11,6 @@ import '../api/models.dart';
 import '../api/think.dart';
 import '../api/turn_event.dart';
 import '../storage/history_cache.dart';
-import '../storage/pairing_store.dart';
 import 'chat_state.dart';
 import 'providers.dart';
 
@@ -89,7 +88,7 @@ class ChatController extends Notifier<ChatState> {
     _streamingTurnId = null;
     _cancelPersistTimer();
 
-    final cached = await _loadCacheForPairing();
+    final cached = await loadCachedHistory(ref);
     final cachedTurns = cached?.turns[sessionId];
     final hasCached = cached != null && cachedTurns != null && cachedTurns.isNotEmpty;
 
@@ -464,28 +463,14 @@ class ChatController extends Notifier<ChatState> {
             status: TurnStatus.disconnected,
             thinking: false,
             note: _disconnectedNote,
-            parts: turn.parts,
           ),
         );
         unawaited(_flushPersist());
         return;
       }
-      if (apiError.isUnauthorized) {
-        // A 401 is a pairing problem; saved history is kept, never wiped.
-        _finishResumeAttempt(turnId);
-        _replaceTurn(
-          turnId,
-          turn.copyWith(
-            status: TurnStatus.disconnected,
-            thinking: false,
-            note: _disconnectedNote,
-            parts: turn.parts,
-          ),
-        );
-        state = state.copyWith(unauthorized: true);
-        unawaited(_flushPersist());
-        return;
-      }
+      // Any HTTP non-200 refusal — 404 no_resumable_turn, 401 or another
+      // status — reconciles from server truth: the unconfirmed tail is dropped,
+      // the saved history is kept, and the 401 banner shows in reconcile.
       unawaited(_reconcileAfterNoResume(turnId));
       return;
     }
@@ -679,22 +664,13 @@ class ChatController extends Notifier<ChatState> {
           .where((part) => part is AskUserPart || part is ConsentPart)
           .toList(growable: false);
       if (cards.isEmpty) continue;
-      var target = -1;
-      if (local.userMessage.isNotEmpty) {
-        for (var i = result.length - 1; i >= 0; i--) {
-          if (result[i].userMessage == local.userMessage) {
-            target = i;
-            break;
-          }
-        }
-      }
+      var target = _matchServerTurn(result, local.userMessage);
       if (target >= 0 &&
           result[target].parts.isEmpty &&
           target + 1 < result.length &&
           result[target + 1].userMessage.isEmpty) {
         target = target + 1;
       }
-      if (target < 0 && result.isNotEmpty) target = result.length - 1;
       if (target < 0) continue;
       final existingIds = result[target].parts.map((part) => part.id).toSet();
       final add = cards.where((part) => !existingIds.contains(part.id)).toList(growable: false);
@@ -708,21 +684,12 @@ class ChatController extends Notifier<ChatState> {
     if (!markIncomplete) return result;
 
     final cut = _turnIn(localTurns, cutTurnId);
-    var markIndex = -1;
-    if (cut != null && cut.userMessage.isNotEmpty) {
-      for (var i = result.length - 1; i >= 0; i--) {
-        if (result[i].userMessage == cut.userMessage) {
-          markIndex = i;
-          break;
-        }
-      }
-      if (markIndex >= 0 &&
-          markIndex + 1 < result.length &&
-          result[markIndex + 1].userMessage.isEmpty) {
-        markIndex = markIndex + 1;
-      }
+    var markIndex = _matchServerTurn(result, cut?.userMessage ?? '');
+    if (markIndex >= 0 &&
+        markIndex + 1 < result.length &&
+        result[markIndex + 1].userMessage.isEmpty) {
+      markIndex = markIndex + 1;
     }
-    if (markIndex < 0 && result.isNotEmpty) markIndex = result.length - 1;
     if (markIndex >= 0) {
       result[markIndex] = result[markIndex].copyWith(
         status: TurnStatus.incomplete,
@@ -744,6 +711,18 @@ class ChatController extends Notifier<ChatState> {
       );
     }
     return result;
+  }
+
+  /// The server turn a local turn lines up with: the last one with the same
+  /// user message, else the last server turn (-1 only when there are none).
+  static int _matchServerTurn(List<Turn> serverTurns, String userMessage) {
+    if (serverTurns.isEmpty) return -1;
+    if (userMessage.isNotEmpty) {
+      for (var i = serverTurns.length - 1; i >= 0; i--) {
+        if (serverTurns[i].userMessage == userMessage) return i;
+      }
+    }
+    return serverTurns.length - 1;
   }
 
   /// Apply a `done` frame. A turn that halted on a question stays frozen
@@ -857,28 +836,6 @@ class ChatController extends Notifier<ChatState> {
     return null;
   }
 
-  Future<Pairing?> _currentPairing() async {
-    final value = ref.read(pairingProvider);
-    if (value.hasValue) return value.value;
-    try {
-      return await ref.read(pairingProvider.future);
-    } catch (_) {
-      return null;
-    }
-  }
-
-  Future<CachedHistory?> _loadCacheForPairing() async {
-    final pairing = await _currentPairing();
-    if (pairing == null) return null;
-    try {
-      final cached = await ref.read(historyCacheProvider).load();
-      if (cached == null || cached.baseUrl != pairing.baseUrl) return null;
-      return cached;
-    } catch (_) {
-      return null;
-    }
-  }
-
   void _schedulePersist() {
     _persistTimer?.cancel();
     _persistTimer = Timer(CortexCache.writeDebounce, () {
@@ -919,21 +876,14 @@ class ChatController extends Notifier<ChatState> {
 
   Future<void> _persistNow() async {
     final epoch = _cacheEpoch;
-    final pairing = await _currentPairing();
+    final pairing = await currentPairing(ref);
     if (epoch != _cacheEpoch) return;
     if (pairing == null) return;
     final sessionId = state.sessionId;
     if (sessionId == null) return;
-    final cache = ref.read(historyCacheProvider);
 
-    CachedHistory? existing;
-    try {
-      existing = await cache.load();
-    } catch (_) {
-      existing = null;
-    }
+    final existing = await loadCacheForPairing(ref, pairing);
     if (epoch != _cacheEpoch) return;
-    if (existing != null && existing.baseUrl != pairing.baseUrl) existing = null;
 
     final now = DateTime.now().toUtc();
     final sessions = <Session>[...?existing?.sessions];
@@ -970,11 +920,7 @@ class ChatController extends Notifier<ChatState> {
       turns: turns,
     );
     if (epoch != _cacheEpoch) return;
-    try {
-      await cache.save(history);
-    } catch (_) {
-      // Best effort: storage unavailable leaves no cache, never a crash.
-    }
+    await saveCachedHistory(ref, history);
   }
 
   Session _sessionRow(String sessionId, DateTime now) {

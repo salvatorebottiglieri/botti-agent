@@ -29,7 +29,7 @@ design: [`docs/design/mobile-offline-resume.md`](../design/mobile-offline-resume
 
 | ID | Kind | Code | Source |
 |---|---|---|---|
-| `ChatController` | external | `mobile/lib/src/state/chat_controller.dart` | `mobile/lib/src/state/chat_controller.dart:32` |
+| `ChatController` | external | `mobile/lib/src/state/chat_controller.dart` | `mobile/lib/src/state/chat_controller.dart:31` |
 | `ChatState` | external | `mobile/lib/src/state/chat_state.dart` | `mobile/lib/src/state/chat_state.dart:295` |
 | `Turn` | external | `mobile/lib/src/state/chat_state.dart` | `mobile/lib/src/state/chat_state.dart:188` |
 | `TurnStatus` | external | `mobile/lib/src/state/chat_state.dart` | `mobile/lib/src/state/chat_state.dart:10` |
@@ -38,9 +38,9 @@ design: [`docs/design/mobile-offline-resume.md`](../design/mobile-offline-resume
 | `PairingController` | external | `mobile/lib/src/state/providers.dart` | `mobile/lib/src/state/providers.dart:61` |
 | `DevicePairingStore` | external | `mobile/lib/src/storage/pairing_store.dart` | `mobile/lib/src/storage/pairing_store.dart:58` |
 | `HomeShell` | external | `mobile/lib/src/ui/home_shell.dart` | `mobile/lib/src/ui/home_shell.dart:22` |
-| `HistoryCache` | external | `mobile/lib/src/storage/history_cache.dart` | `mobile/lib/src/storage/history_cache.dart:401` |
-| `SharedPreferencesHistoryCache` | external | `mobile/lib/src/storage/history_cache.dart` | `mobile/lib/src/storage/history_cache.dart:411` |
-| `CachedHistory` | external | `mobile/lib/src/storage/history_cache.dart` | `mobile/lib/src/storage/history_cache.dart:294` |
+| `HistoryCache` | external | `mobile/lib/src/storage/history_cache.dart` | `mobile/lib/src/storage/history_cache.dart:383` |
+| `SharedPreferencesHistoryCache` | external | `mobile/lib/src/storage/history_cache.dart` | `mobile/lib/src/storage/history_cache.dart:393` |
+| `CachedHistory` | external | `mobile/lib/src/storage/history_cache.dart` | `mobile/lib/src/storage/history_cache.dart:292` |
 | `POST /chat/stream` | route | `src.cortex.api.routes.chat.chat_stream` | `src/cortex/api/routes/chat.py:122` |
 | `GET /chat/stream/resume` | route | `src.cortex.api.routes.chat.chat_stream_resume` | `src/cortex/api/routes/chat.py:204` |
 | `GET /sessions/{id}` | route | `src.cortex.api.routes.sessions.get_session` | `src/cortex/api/routes/sessions.py:89` |
@@ -49,7 +49,7 @@ design: [`docs/design/mobile-offline-resume.md`](../design/mobile-offline-resume
 | `ExecutionModule.resume_turn` | symbol | `src.cortex.execution.module.ExecutionModule.resume_turn` | `src/cortex/execution/module.py:213` |
 | `TraceRecorder` | symbol | `src.cortex.trace.recorder.TraceRecorder` | `src/cortex/trace/recorder.py:77` |
 | `loop_events` | external | `migrations/007_traces.sql` | `migrations/007_traces.sql:11` |
-| `TurnBuffer` | entity | `src.cortex.execution.turns.TurnBuffer` | `src/cortex/execution/turns.py:133` |
+| `TurnBuffer` | entity | `src.cortex.execution.turns.TurnBuffer` | `src/cortex/execution/turns.py:134` |
 
 The Dart rows carry kind `external` on purpose: the vendored model checkers read the **Python**
 facts adapter (`guards/model_facts_python.py`), and the repository keeps no `docs/models/facts.json`.

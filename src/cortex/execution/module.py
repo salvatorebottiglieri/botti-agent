@@ -211,13 +211,14 @@ class ExecutionModule:
         )
 
     def resume_turn(self, session_id: UUID, turn_id: str, after: int) -> TurnStream:
-        """Validate a buffered turn synchronously, then return its frame stream.
+        """Validate and attach synchronously, then return the turn's frame stream.
 
-        ``replay`` performs the full validation so a non-resumable turn raises
-        ``NoResumableTurn`` before the route starts streaming; ``follow`` then
-        replays ``seq > after`` and continues live until the terminal frame.
+        ``follow`` validates through ``replay`` and registers the follower at
+        call time, so a non-resumable turn raises ``NoResumableTurn`` before
+        the route starts streaming (the 404). The returned iterator replays
+        ``seq > after`` and continues live until the terminal frame without
+        re-validating; a supersession after attachment never raises in-stream.
         """
-        self._turn_buffer.replay(session_id, turn_id, after)
         return TurnStream(
             turn_id=turn_id,
             frames=self._turn_buffer.follow(session_id, turn_id, after),

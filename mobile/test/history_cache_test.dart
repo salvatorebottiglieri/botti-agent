@@ -153,8 +153,8 @@ void main() {
 
   test('cache never contains the token', () async {
     SharedPreferences.setMockInitialValues(<String, Object>{
-      CortexCache.baseUrlKey: 'http://10.0.2.2:8000',
-      CortexCache.tokenKey: 'ctx_secret_token',
+      DevicePairingStore.urlKey: 'http://10.0.2.2:8000',
+      DevicePairingStore.tokenKey: 'ctx_secret_token',
     });
     final prefs = await SharedPreferences.getInstance();
     final cache = SharedPreferencesHistoryCache(preferences: prefs);
@@ -183,7 +183,7 @@ void main() {
 
   test('unpair clears the cache', () async {
     SharedPreferences.setMockInitialValues(<String, Object>{
-      CortexCache.baseUrlKey: 'http://10.0.2.2:8000',
+      DevicePairingStore.urlKey: 'http://10.0.2.2:8000',
     });
     final prefs = await SharedPreferences.getInstance();
     final cache = SharedPreferencesHistoryCache(preferences: prefs);
@@ -214,7 +214,7 @@ void main() {
 
   test('other server cache is ignored and corrupt is discarded', () async {
     SharedPreferences.setMockInitialValues(<String, Object>{
-      CortexCache.baseUrlKey: 'http://server-a.test:8000',
+      DevicePairingStore.urlKey: 'http://server-a.test:8000',
     });
     final prefs = await SharedPreferences.getInstance();
     final cache = SharedPreferencesHistoryCache(preferences: prefs);
@@ -225,11 +225,11 @@ void main() {
     expect(loaded!.baseUrl, 'http://server-a.test:8000');
 
     // Another pairing never sees the previous server's cache.
-    await prefs.setString(CortexCache.baseUrlKey, 'http://server-b.test:8000');
+    await prefs.setString(DevicePairingStore.urlKey, 'http://server-b.test:8000');
     expect(await cache.load(), isNull);
 
     // Corrupt JSON and a future schema version are discarded without throwing.
-    await prefs.setString(CortexCache.baseUrlKey, 'http://server-a.test:8000');
+    await prefs.setString(DevicePairingStore.urlKey, 'http://server-a.test:8000');
     await prefs.setString(CortexCache.entryKey, '{not json');
     expect(await cache.load(), isNull);
     await prefs.setString(

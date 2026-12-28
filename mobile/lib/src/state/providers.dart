@@ -123,6 +123,45 @@ class SessionsView {
 final AsyncNotifierProvider<SessionsController, SessionsView> sessionsProvider =
     AsyncNotifierProvider<SessionsController, SessionsView>(SessionsController.new);
 
+/// The current pairing, or null while none is known.
+Future<Pairing?> currentPairing(Ref ref) async {
+  final value = ref.read(pairingProvider);
+  if (value.hasValue) return value.value;
+  try {
+    return await ref.read(pairingProvider.future);
+  } catch (_) {
+    return null;
+  }
+}
+
+/// The stored cache entry for [pairing], or null when absent, unreadable or
+/// written for another pairing's baseUrl.
+Future<CachedHistory?> loadCacheForPairing(Ref ref, Pairing pairing) async {
+  try {
+    final cached = await ref.read(historyCacheProvider).load();
+    if (cached == null || cached.baseUrl != pairing.baseUrl) return null;
+    return cached;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// The stored cache entry for the current pairing, or null.
+Future<CachedHistory?> loadCachedHistory(Ref ref) async {
+  final pairing = await currentPairing(ref);
+  if (pairing == null) return null;
+  return loadCacheForPairing(ref, pairing);
+}
+
+/// Save [history] best effort: unavailable storage never breaks the caller.
+Future<void> saveCachedHistory(Ref ref, CachedHistory history) async {
+  try {
+    await ref.read(historyCacheProvider).save(history);
+  } catch (_) {
+    // Cache writes are best-effort: storage unavailable leaves no cache.
+  }
+}
+
 /// Lists sessions and mutates their lifecycle, falling back to saved state.
 class SessionsController extends AsyncNotifier<SessionsView> {
   @override
@@ -130,11 +169,7 @@ class SessionsController extends AsyncNotifier<SessionsView> {
 
   Future<void> refresh() async {
     state = const AsyncValue<SessionsView>.loading();
-    try {
-      state = AsyncData<SessionsView>(await _load());
-    } catch (error, stackTrace) {
-      state = AsyncError<SessionsView>(error, stackTrace);
-    }
+    state = await AsyncValue.guard(_load);
   }
 
   Future<void> end(String sessionId) async {
@@ -153,7 +188,7 @@ class SessionsController extends AsyncNotifier<SessionsView> {
       await _writeSessions(sessions);
       return SessionsView(sessions: sessions);
     } catch (error, stackTrace) {
-      final cached = await _loadCachedHistory();
+      final cached = await loadCachedHistory(ref);
       if (cached != null) {
         return SessionsView(
           sessions: cached.sessions,
@@ -165,51 +200,20 @@ class SessionsController extends AsyncNotifier<SessionsView> {
     }
   }
 
-  Future<Pairing?> _currentPairing() async {
-    final value = ref.read(pairingProvider);
-    if (value.hasValue) return value.value;
-    try {
-      return await ref.read(pairingProvider.future);
-    } catch (_) {
-      return null;
-    }
-  }
-
-  Future<CachedHistory?> _loadCachedHistory() async {
-    final pairing = await _currentPairing();
-    if (pairing == null) return null;
-    try {
-      final cached = await ref.read(historyCacheProvider).load();
-      if (cached == null || cached.baseUrl != pairing.baseUrl) return null;
-      return cached;
-    } catch (_) {
-      return null;
-    }
-  }
-
   Future<void> _writeSessions(List<Session> sessions) async {
-    final pairing = await _currentPairing();
+    final pairing = await currentPairing(ref);
     if (pairing == null) return;
-    final cache = ref.read(historyCacheProvider);
-    CachedHistory? existing;
-    try {
-      existing = await cache.load();
-    } catch (_) {
-      existing = null;
-    }
-    if (existing != null && existing.baseUrl != pairing.baseUrl) existing = null;
-    final history = CachedHistory(
-      version: CortexCache.schemaVersion,
-      baseUrl: pairing.baseUrl,
-      cachedAt: DateTime.now().toUtc(),
-      sessions: sessions,
-      turns: existing?.turns ?? const <String, List<CachedTurn>>{},
+    final existing = await loadCacheForPairing(ref, pairing);
+    await saveCachedHistory(
+      ref,
+      CachedHistory(
+        version: CortexCache.schemaVersion,
+        baseUrl: pairing.baseUrl,
+        cachedAt: DateTime.now().toUtc(),
+        sessions: sessions,
+        turns: existing?.turns ?? const <String, List<CachedTurn>>{},
+      ),
     );
-    try {
-      await cache.save(history);
-    } catch (_) {
-      // Cache writes are best-effort.
-    }
   }
 
   void _replace(Session updated) {

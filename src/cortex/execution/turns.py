@@ -127,6 +127,7 @@ class _Turn:
     last_frame_at: datetime | None = None
     superseded: bool = False
     capped: bool = False
+    expired: bool = False
     followers: set[asyncio.Queue[WireFrame | None]] = field(default_factory=set)
 
 
@@ -182,17 +183,22 @@ class TurnBuffer:
     def append(self, turn_id: str, event: str, data: dict[str, Any]) -> WireFrame | None:
         """Store a frame and wake followers; None when capped, expired or superseded.
 
-        Even when the frame is not stored, attached followers receive it live so
-        a long stream keeps flowing past the cap or after supersession.
+        Expiry is measured from the clock before ``last_frame_at`` is refreshed,
+        so a running turn silent past the TTL stores nothing (and stays
+        unresumable) while attached followers still receive the live frame.
         """
         turn = self._by_turn_id.get(turn_id)
         if turn is None:
             return None
+        now = self._clock()
+        expired = self._is_expired(turn)
+        if expired:
+            # Expiry is sticky: a later completion must not revive the buffer.
+            turn.expired = True
         turn.next_seq += 1
         frame = WireFrame(seq=turn.next_seq, event=event, data=data)
-        turn.last_frame_at = self._clock()
-        expired = self._is_expired(turn)
         if not turn.complete and not turn.superseded and not expired:
+            turn.last_frame_at = now
             if len(turn.frames) < self._max_frames:
                 turn.frames.append(frame)
                 self._broadcast(turn, frame)
@@ -246,10 +252,17 @@ class TurnBuffer:
             raise NoResumableTurn(f"Turn {turn_id} is complete before {after}")
         return [frame for frame in turn.frames if frame.seq > after]
 
-    async def follow(
+    def follow(
         self, session_id: UUID, turn_id: str, after: int
     ) -> AsyncIterator[WireFrame]:
-        """Replay ``seq > after`` and then yield live frames until terminal."""
+        """Validate and attach synchronously, then replay and stream live frames.
+
+        Validation and follower registration happen at call time, so a
+        non-resumable turn raises ``NoResumableTurn`` before the caller starts
+        streaming. The returned iterator replays ``seq > after`` and then live
+        frames until terminal; a supersession after attachment never raises
+        in-stream and the reader keeps receiving the old turn's live frames.
+        """
         replayed = self.replay(session_id, turn_id, after)
         turn = self._sessions.get(session_id)
         if turn is None or turn.turn_id != turn_id:
@@ -264,28 +277,34 @@ class TurnBuffer:
         already_complete = turn.complete
         queue: asyncio.Queue[WireFrame | None] = asyncio.Queue()
         if not already_complete:
-            # Register before yielding the replay so no live frame appended
-            # while the consumer is suspended is ever missed.
+            # Register before returning the iterator so no live frame appended
+            # while the consumer suspends is ever missed.
             turn.followers.add(queue)
-        try:
-            for frame in replayed:
-                yield frame
-            if already_complete:
-                return
-            # Always drain the queue until the terminal sentinel, yielding any
-            # frames appended while replay was suspended (no gap across the
-            # join). Frames in ``replayed`` were snapshotted before registration
-            # and any awaited yield, so they are never duplicated here.
-            while True:
-                item = await queue.get()
-                if item is None:
+
+        async def _stream() -> AsyncIterator[WireFrame]:
+            try:
+                for frame in replayed:
+                    yield frame
+                if already_complete:
                     return
-                yield item
-        finally:
-            turn.followers.discard(queue)
+                # Always drain the queue until the terminal sentinel, yielding
+                # any frames appended while replay was suspended (no gap across
+                # the join). Frames in ``replayed`` were snapshotted before
+                # registration, so they are never duplicated here.
+                while True:
+                    item = await queue.get()
+                    if item is None:
+                        return
+                    yield item
+            finally:
+                turn.followers.discard(queue)
+
+        return _stream()
 
     def _is_expired(self, turn: _Turn) -> bool:
         """TTL is measured from terminal_at when complete, else last frame."""
+        if turn.expired:
+            return True
         reference = turn.terminal_at if turn.complete else turn.last_frame_at
         if reference is None:
             return False

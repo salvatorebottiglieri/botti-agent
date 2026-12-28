@@ -168,6 +168,18 @@ async def _wait_until(condition: Any, timeout: float = 2.0) -> None:
         await asyncio.sleep(0.005)
 
 
+def _must_refuse(call: Any, message: str) -> None:
+    """Run ``call`` and fail when it does not raise ``NoResumableTurn``."""
+    from cortex.execution import NoResumableTurn
+
+    try:
+        call()
+    except NoResumableTurn:
+        pass
+    else:
+        raise AssertionError(message)
+
+
 # ─── AC-1: monotonic ids and the opening turn frame ─────────────────────────
 
 
@@ -353,7 +365,6 @@ async def check_ac3() -> str:
 async def check_ac4() -> str:
     from uuid import uuid4
 
-    from cortex.execution import NoResumableTurn
     from cortex.shared.loop_events import ResponseDoneEvent, TextDeltaEvent
 
     session_id = uuid4()
@@ -371,23 +382,19 @@ async def check_ac4() -> str:
     module = _module(loop)
 
     # No buffer for this session at all.
-    try:
-        module.resume_turn(uuid4(), "missing", 0)
-    except NoResumableTurn:
-        pass
-    else:
-        raise AssertionError("an absent session was resumable")
+    _must_refuse(
+        lambda: module.resume_turn(uuid4(), "missing", 0),
+        "an absent session was resumable",
+    )
 
     stream = module.start_turn(session_id=session_id, user_message="hi", stream=True)
     turn_id = stream.turn_id
 
     # Wrong turn_id on a live session.
-    try:
-        module.resume_turn(session_id, "wrong-turn", 0)
-    except NoResumableTurn:
-        pass
-    else:
-        raise AssertionError("a wrong turn_id was resumable")
+    _must_refuse(
+        lambda: module.resume_turn(session_id, "wrong-turn", 0),
+        "a wrong turn_id was resumable",
+    )
 
     # The live matching turn returns a stream that replays and follows to done.
     resumed = module.resume_turn(session_id, turn_id, 0)
@@ -397,23 +404,19 @@ async def check_ac4() -> str:
     assert [frame.seq for frame in frames] == [1, 2, 3], [frame.seq for frame in frames]
 
     # A cursor past the last buffered frame of the finished turn.
-    try:
-        module.resume_turn(session_id, turn_id, 99)
-    except NoResumableTurn:
-        pass
-    else:
-        raise AssertionError("a cursor past the last frame was resumable")
+    _must_refuse(
+        lambda: module.resume_turn(session_id, turn_id, 99),
+        "a cursor past the last frame was resumable",
+    )
 
     # A new turn on the same session supersedes the previous turn_id.
     second = module.start_turn(session_id=session_id, user_message="second", stream=True)
     assert second.turn_id != turn_id
     await asyncio.wait_for(_collect(second.frames), timeout=2.0)
-    try:
-        module.resume_turn(session_id, turn_id, 0)
-    except NoResumableTurn:
-        pass
-    else:
-        raise AssertionError("a superseded turn_id was resumable")
+    _must_refuse(
+        lambda: module.resume_turn(session_id, turn_id, 0),
+        "a superseded turn_id was resumable",
+    )
     await stream.frames.aclose()
     return (
         "NoResumableTurn raised for absent, wrong turn_id, past-the-end and superseded; "
@@ -427,7 +430,7 @@ async def check_ac4() -> str:
 async def check_ac5() -> str:
     from uuid import uuid4
 
-    from cortex.execution import NoResumableTurn, TurnBuffer
+    from cortex.execution import TurnBuffer
     from cortex.execution.turns import MAX_FRAMES, TURN_TTL
 
     assert MAX_FRAMES == 2000 and TURN_TTL == timedelta(minutes=10), (
@@ -444,12 +447,10 @@ async def check_ac5() -> str:
     assert capped.append(turn_id, "text", {"delta": "2"}) is not None
     assert [frame.seq for frame in capped.replay(session_id, turn_id, 0)] == [1, 2, 3]
     assert capped.append(turn_id, "text", {"delta": "3"}) is None
-    try:
-        capped.replay(session_id, turn_id, 0)
-    except NoResumableTurn:
-        pass
-    else:
-        raise AssertionError("a capped buffer was still resumable")
+    _must_refuse(
+        lambda: capped.replay(session_id, turn_id, 0),
+        "a capped buffer was still resumable",
+    )
 
     # One buffer per session: a new turn supersedes the previous buffer.
     superseded = TurnBuffer(clock=clock)
@@ -457,12 +458,10 @@ async def check_ac5() -> str:
     old = superseded.open(session, "old")
     new = superseded.open(session, "new")
     assert new != old
-    try:
-        superseded.replay(session, old, 0)
-    except NoResumableTurn:
-        pass
-    else:
-        raise AssertionError("a superseded turn was resumable")
+    _must_refuse(
+        lambda: superseded.replay(session, old, 0),
+        "a superseded turn was resumable",
+    )
     assert superseded.append(old, "text", {"delta": "late"}) is None
     assert [frame.event for frame in superseded.replay(session, new, 0)] == ["turn"]
 
@@ -478,12 +477,10 @@ async def check_ac5() -> str:
     ttl_clock.advance(TURN_TTL - timedelta(seconds=1))
     assert [frame.seq for frame in ttl_buffer.replay(ttl_session, ttl_turn, 0)] == [1, 2]
     ttl_clock.advance(timedelta(seconds=1))
-    try:
-        ttl_buffer.replay(ttl_session, ttl_turn, 0)
-    except NoResumableTurn:
-        pass
-    else:
-        raise AssertionError("an expired completed buffer was still resumable")
+    _must_refuse(
+        lambda: ttl_buffer.replay(ttl_session, ttl_turn, 0),
+        "an expired completed buffer was still resumable",
+    )
 
     # TTL runs from the last frame for a turn that never became terminal.
     stuck_clock = MutableClock()
@@ -491,12 +488,10 @@ async def check_ac5() -> str:
     stuck_session = uuid4()
     stuck_turn = stuck_buffer.open(stuck_session, "stuck")
     stuck_clock.advance(TURN_TTL)
-    try:
-        stuck_buffer.replay(stuck_session, stuck_turn, 0)
-    except NoResumableTurn:
-        pass
-    else:
-        raise AssertionError("a stuck buffer past TTL was still resumable")
+    _must_refuse(
+        lambda: stuck_buffer.replay(stuck_session, stuck_turn, 0),
+        "a stuck buffer past TTL was still resumable",
+    )
 
     return (
         "MAX_FRAMES=2000 and TURN_TTL=10m; the frame cap, supersession and both lazy TTL "

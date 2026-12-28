@@ -520,6 +520,63 @@ void main() {
       expect(cached.last.parts.whereType<TextPart>(), isEmpty);
     });
 
+    testWidgets('a 401 resume drops the tail, keeps the user message and the saved history',
+        (tester) async {
+      final cache = MemoryHistoryCache(
+        cachedHistory(
+          sessions: const <Session>[Session(id: 'session-1', state: 'active')],
+          turns: <String, List<CachedTurn>>{
+            'session-1': <CachedTurn>[
+              const CachedTurn(
+                turnId: 'turn-cut',
+                serverTurnId: 'srv-cut',
+                lastSeq: 2,
+                userMessage: 'hello',
+                status: TurnStatus.disconnected,
+                parts: <TurnPart>[
+                  TextPart(id: 'text-tail', text: 'Unconfirmed tail'),
+                ],
+              ),
+            ],
+          },
+        ),
+      );
+      final api = FakeCortexApi(
+        session: const Session(id: 'session-1', state: 'active'),
+      )
+        ..resumeError = const CortexApiException(
+          message: 'Unauthorized',
+          statusCode: 401,
+          code: 'unauthorized',
+        )
+        ..getSessionError = const CortexApiException(
+          message: 'Unauthorized',
+          statusCode: 401,
+          code: 'unauthorized',
+        );
+      final chat = await ChatHarness.pump(tester, api: api, historyCache: cache);
+
+      await chat.container.read(chatProvider.notifier).openSession('session-1');
+      await pumpFrames(tester, frames: 12);
+
+      expect(chat.api.resumeCalls, 1);
+      expect(chat.api.resumeRequests.single.turnId, 'srv-cut');
+      expect(chat.api.sentMessages, isEmpty);
+      expect(hasTextRun(tester, 'Unconfirmed tail'), isFalse);
+      expect(find.text('hello'), findsOneWidget);
+      final cut = chat.chatState.lastTurn!;
+      expect(cut.status, TurnStatus.incomplete);
+      expect(cut.note, 'Interrupted — the server no longer holds this turn');
+      expect(cut.parts.whereType<TextPart>(), isEmpty);
+      expect(cache.clears, 0);
+      expect(cache.history, isNotNull);
+      expect(
+        cache.history!.sessions.map((session) => session.id),
+        contains('session-1'),
+      );
+      expect(find.textContaining('Cortex rejected the token (HTTP 401)'), findsOneWidget);
+    });
+
     testWidgets('resuming moves on the first replayed frame', (tester) async {
       final chat = await ChatHarness.pump(tester);
       await chat.send('hello');

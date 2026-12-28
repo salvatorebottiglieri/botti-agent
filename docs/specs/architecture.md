@@ -349,7 +349,7 @@ Full contract in [agentic-loop.md](agentic-loop.md).
 
 ### The published interface (the door)
 
-The six modules below offer one surface each. The door is the package
+The eight modules below offer one surface each. The door is the package
 `__init__.py`: `from cortex.memory import ContextProvider` is how another module
 enters, and every other submodule is private to the module that owns it
 (ADR-0023, long form in [module-api.md](module-api.md)). `interfaces` and
@@ -363,6 +363,7 @@ because building the concretes is its job.
 | `rules` | `RuleService`, `render_rules`, `enqueue_turn` | `service`, `queue`, `render`, `scoring`, `repository`, `attribution`, `conflicts`, `feedback`, `splits`, `constants` |
 | `tools` | 33 names — the `Tool` interfaces, the registry, the two executors (`DefaultToolExecutor` and the host-access `SidecarToolExecutor` with `PendingConsent` / `read_token`), `ConstraintContext` / `ConstraintGuard` / `ToolPrecondition`, the five meta tools and the three control constants (`ASK_USER_CONTROL`, `ASK_USER_TOOL_NAME`, `CONSENT_CONTROL`); `src/cortex/tools/__init__.py::__all__` is the list | `executor`, `registry`, `access_client`, `constraints`, `meta` |
 | `goals` | `GoalRepository`, `InMemoryGoalRepository`, `PostgresGoalRepository` | `repository` |
+| `execution` | `ExecutionModule`, `TurnBuffer`, `TurnStream`, `WireFrame`, `NoResumableTurn`, `encode_frame` | `module`, `turns` |
 | `validation` | `LogicEngine`, `ConceptValidationService`, `ConceptDerivationService`, `ground_atom`, `fact_atom`, `sanitize_value`, `RuleShape`, `ValidationResult`, `DerivationOutcome`, and the abduction surface (`AbductionService`, `AbductionGate`, `Hypothesis`, `HypothesisVerdict`, `abduction_prompt`, `parse_hypotheses`, `MAX_HYPOTHESES`, `MAX_CONTEXT_FACTS`, `ABDUCTION_PRIOR`, `ABDUCTION_SALIENCE`) | `abduction_gate`, `abduction_prompt`, `abduction_service`, `derivation_service`, `logic_engine`, `service` |
 | `trace` | `TraceRepository`, `TraceEvent`, `PostgresTraceRepository` | `recorder`, `audit`, `repository`, `pseudonymizer` |
 | `hostaccess` | `AccessPolicy`, `AccessService`, `AuditLog`, `AuditRecord`, `PolicyDecision`, `PolicyError`, `create_access_app`, `decide`, `load_policy` | `policy`, `service`, `audit`, `server`, `__main__` |
@@ -374,7 +375,7 @@ view of them, not a second list to maintain. The door publishes
 **names, not namespaces**: `from cortex.rules import render` is an edge on the
 protected submodule, so `rules` publishes the function `render_rules` instead.
 The other three modules (`sessions`, `minions`, `learning`) are outside the
-seven: their internals are untouched and unprotected today. The
+eight: their internals are untouched and unprotected today. The
 container never enters `hostaccess` at all — a `forbidden` contract, not just
 the door, keeps `main`/`cli` out (L6).
 
@@ -685,7 +686,7 @@ module map above (ADR-0022, ADR-0023, issues #167 and #187):
 - an `acyclic_siblings` contract over the same groups, so a same-group import
   is legal only while it closes no cycle;
 - one `protected` contract per module whose surface is declared (`memory`,
-  `rules`, `tools`, `goals`, `trace`, `hostaccess`), plus one `forbidden`
+  `validation`, `rules`, `tools`, `goals`, `trace`, `execution`, `hostaccess`), plus one `forbidden`
   contract that keeps `shared` a kernel and one that keeps the container off
   `cortex.hostaccess`;
 - `exclude_type_checking_imports = true`, set once under `[tool.importlinter]`
@@ -695,7 +696,7 @@ module map above (ADR-0022, ADR-0023, issues #167 and #187):
   whole-map contract grows one.
 
 The `Boundaries` job in `.github/workflows/ci.yml` runs `uv run lint-imports`:
-twelve contracts kept — the two whole-map ones, the six per-module `protected`
+fourteen contracts kept — the two whole-map ones, the eight per-module `protected`
 ones, one `forbidden` for `cortex.shared`, one `forbidden` keeping the container
 off `cortex.hostaccess`, and the two legacy `rules` `protected` ones that keep
 `cortex.rules.repository` and `cortex.rules.scoring`

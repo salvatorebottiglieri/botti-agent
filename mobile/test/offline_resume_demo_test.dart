@@ -221,8 +221,8 @@ void main() {
 
   test('AC-8 — the cache is scoped, token-free, and cleared by unpair', () async {
     SharedPreferences.setMockInitialValues(<String, Object>{
-      CortexCache.baseUrlKey: 'http://10.0.2.2:8000',
-      CortexCache.tokenKey: 'ctx_demo_secret',
+      DevicePairingStore.urlKey: 'http://10.0.2.2:8000',
+      DevicePairingStore.tokenKey: 'ctx_demo_secret',
     });
     final prefs = await SharedPreferences.getInstance();
     final cache = SharedPreferencesHistoryCache(preferences: prefs);
@@ -262,12 +262,12 @@ void main() {
 
     // Another server never sees the previous pairing's cache; another schema
     // version is discarded too.
-    await prefs.setString(CortexCache.baseUrlKey, 'http://other.test:8000');
+    await prefs.setString(DevicePairingStore.urlKey, 'http://other.test:8000');
     expect(await cache.load(), isNull);
     final future = Map<String, Object?>.from(decoded)
       ..['version'] = CortexCache.schemaVersion + 1;
     expect(CachedHistory.fromJson(future, baseUrl: 'http://10.0.2.2:8000'), isNull);
-    await prefs.setString(CortexCache.baseUrlKey, 'http://10.0.2.2:8000');
+    await prefs.setString(DevicePairingStore.urlKey, 'http://10.0.2.2:8000');
     await prefs.setString('${CortexCache.keyPrefix}extra', 'leftover');
 
     // Unpair clears every cortex.cache.* key together with the pairing.

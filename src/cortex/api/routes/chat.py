@@ -204,7 +204,7 @@ async def chat_stream(
 async def chat_stream_resume(
     session_id: UUID,
     turn_id: str,
-    after: int = 0,
+    after: int,
     key: str = Depends(get_api_key),
     interaction_service: InteractionService = Depends(get_interaction_service),
     execution_module: ExecutionModule = Depends(get_execution_module),

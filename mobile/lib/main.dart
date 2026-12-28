@@ -29,15 +29,10 @@ Future<void> main() async {
     preferences = await SharedPreferences.getInstance();
   } catch (_) {
     // Storage unavailable: the app still runs, unpaired and without a cache.
-    preferences = null;
   }
 
-  final PairingStore store = preferences != null
-      ? DevicePairingStore(preferences: preferences)
-      : DevicePairingStore();
-  final HistoryCache historyCache = preferences != null
-      ? SharedPreferencesHistoryCache(preferences: preferences)
-      : SharedPreferencesHistoryCache();
+  final PairingStore store = DevicePairingStore(preferences: preferences);
+  final HistoryCache historyCache = SharedPreferencesHistoryCache(preferences: preferences);
 
   runApp(
     ProviderScope(

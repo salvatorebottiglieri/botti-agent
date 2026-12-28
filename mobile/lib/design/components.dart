@@ -313,14 +313,21 @@ class CortexBanner extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(message, style: context.cortexText.bodyMedium),
-                  if (actionLabel != null && onAction != null)
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton(
-                        onPressed: onAction,
-                        child: Text(actionLabel!),
+                  if (actionLabel != null && onAction != null) ...[
+                    const SizedBox(height: CortexSpace.xs),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minHeight: CortexSize.touchTarget,
+                      ),
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: TextButton(
+                          onPressed: onAction,
+                          child: Text(actionLabel!),
+                        ),
                       ),
                     ),
+                  ],
                 ],
               ),
             ),

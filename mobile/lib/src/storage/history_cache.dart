@@ -9,20 +9,18 @@ library;
 
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-// ignore: depend_on_referenced_packages
-import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 import '../api/models.dart';
 import '../state/chat_state.dart';
+import 'pairing_store.dart';
 
 /// The cache's pinned constants.
 abstract final class CortexCache {
   static const int schemaVersion = 1;
   static const String keyPrefix = 'cortex.cache.';
   static const String entryKey = '${keyPrefix}history';
-  static const String baseUrlKey = 'cortex.base_url';
-  static const String tokenKey = 'cortex.token';
   static const int maxSessions = 3;
   static const Duration writeDebounce = Duration(milliseconds: 250);
 }
@@ -306,22 +304,6 @@ class CachedHistory {
   final List<Session> sessions;
   final Map<String, List<CachedTurn>> turns;
 
-  CachedHistory copyWith({
-    int? version,
-    String? baseUrl,
-    DateTime? cachedAt,
-    List<Session>? sessions,
-    Map<String, List<CachedTurn>>? turns,
-  }) {
-    return CachedHistory(
-      version: version ?? this.version,
-      baseUrl: baseUrl ?? this.baseUrl,
-      cachedAt: cachedAt ?? this.cachedAt,
-      sessions: sessions ?? this.sessions,
-      turns: turns ?? this.turns,
-    );
-  }
-
   Map<String, Object?> toJson() {
     return <String, Object?>{
       'version': version,
@@ -414,18 +396,25 @@ class SharedPreferencesHistoryCache implements HistoryCache {
 
   final SharedPreferences? _preferences;
 
-  /// The platform store; null when the plugin is unavailable (an unregistered
-  /// method-channel store in widget tests never answers, so it is a no-op).
+  /// The platform store; null when the plugin is unavailable.
+  ///
+  /// The legacy `getInstance()` goes through a method channel that never
+  /// answers when no platform implementation is registered (widget tests that
+  /// do not mock shared_preferences). The async platform is registered by the
+  /// same federated implementations, so its absence is the availability probe.
   Future<SharedPreferences?> get _prefs async {
     final injected = _preferences;
     if (injected != null) return injected;
-    if (SharedPreferencesStorePlatform.instance.runtimeType.toString() ==
-        'MethodChannelSharedPreferencesStore') {
+    try {
+      SharedPreferencesAsync();
+    } on StateError {
       return null;
     }
     try {
       return await SharedPreferences.getInstance();
-    } catch (_) {
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
       return null;
     }
   }
@@ -437,7 +426,7 @@ class SharedPreferencesHistoryCache implements HistoryCache {
       if (prefs == null) return null;
       final raw = prefs.getString(CortexCache.entryKey);
       if (raw == null || raw.isEmpty) return null;
-      final pairingBaseUrl = prefs.getString(CortexCache.baseUrlKey);
+      final pairingBaseUrl = prefs.getString(DevicePairingStore.urlKey);
       if (pairingBaseUrl == null || pairingBaseUrl.isEmpty) return null;
       final decoded = jsonDecode(raw);
       if (decoded is! Map) return null;

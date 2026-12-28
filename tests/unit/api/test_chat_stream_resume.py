@@ -748,6 +748,14 @@ def test_resume_missing_or_malformed_query_is_422():
         assert (
             client.get(
                 "/chat/stream/resume",
+                params={"session_id": base["session_id"], "turn_id": base["turn_id"]},
+                headers=AUTH_HEADERS,
+            ).status_code
+            == 422
+        )
+        assert (
+            client.get(
+                "/chat/stream/resume",
                 params={**base, "session_id": "not-a-uuid"},
                 headers=AUTH_HEADERS,
             ).status_code
@@ -756,7 +764,15 @@ def test_resume_missing_or_malformed_query_is_422():
         assert (
             client.get(
                 "/chat/stream/resume",
-                params={"session_id": base["session_id"]},
+                params={"session_id": base["session_id"], "after": 0},
+                headers=AUTH_HEADERS,
+            ).status_code
+            == 422
+        )
+        assert (
+            client.get(
+                "/chat/stream/resume",
+                params={"turn_id": base["turn_id"], "after": 0},
                 headers=AUTH_HEADERS,
             ).status_code
             == 422

@@ -23,9 +23,12 @@ functions exist, who owns the frames, and what every call can return, be missing
   from seq 1, a lazy TTL of 10 minutes after the terminal frame and a cap of 2000 frames; `open`
   stores seq 1 as the `turn` frame and supersedes the session's previous buffer; a capped or
   expired buffer is not resumable (`replay` raises `NoResumableTurn`) while attached followers
-  still get live frames. `cortex.execution.__init__` publishes the four names; `pyproject.toml`
-  adds the protected contract keeping `cortex.execution.turns` and `cortex.execution.module`
-  importable only by `execution`, `main` and `cli`.
+  still get live frames. `append` measures expiry from the clock before refreshing
+  `last_frame_at`, so an expired running turn stores nothing while its attached followers still
+  receive the live frame. `cortex.execution.__init__` publishes `ExecutionModule`, `TurnBuffer`,
+  `TurnStream`, `WireFrame`, `NoResumableTurn` and `encode_frame`; `pyproject.toml` adds the
+  protected contract keeping `cortex.execution.turns` and `cortex.execution.module` importable
+  only by `execution`, `main` and `cli`.
 - **Server: the turn is detached.** `ExecutionModule.__init__` takes an optional `turn_buffer`
   (default: its own). `start_turn(...)` opens the buffer, spawns `_run_turn` as an
   `asyncio.Task` with a strong reference (the `_spawn_goal_task` pattern) and returns a
@@ -34,16 +37,20 @@ functions exist, who owns the frames, and what every call can return, be missing
   `on_done` callback on `ResponseDoneEvent` (the route's attribution enqueue), and completes the
   buffer on the terminal event, on `ErrorEvent` and in its `finally` path (an unexpected
   exception becomes an `error` frame with `code: null`). `resume_turn(session_id, turn_id, after)`
-  validates synchronously with `TurnBuffer.replay` — so a missing turn is a 404 **before** any
-  byte of stream — and returns `TurnStream(turn_id, buffer.follow(...))`, which replays
-  `seq > after` and then yields live frames until the buffer completes.
+  calls `TurnBuffer.follow`, which validates through `TurnBuffer.replay` and registers the
+  follower synchronously — so a missing turn is a 404 **before** any byte of stream — and
+  returns `TurnStream(turn_id, buffer.follow(...))`, which replays `seq > after` and then yields
+  live frames until the buffer completes. The returned iterator never re-validates: a turn
+  superseded after attachment keeps streaming its live frames to that reader and never raises
+  in-stream.
 - **Server: routes.** `chat_stream` resolves the session as today, then calls
   `execution_module.start_turn(...)` instead of iterating `stream_chat` inline, and streams
   `stream.frames` through `_sse_stream` → `_sse_frame` (`id: <seq>`, `event:`, `data:`;
   `_sse_event` is removed). `chat_stream_resume` (`GET /chat/stream/resume`, query `session_id`,
-  `turn_id`, `after=0`) checks the session (existing 404 `not_found`), calls `resume_turn`, and
-  maps `NoResumableTurn` to `404 {"error": "no_resumable_turn"}`. `stream_chat` itself is
-  unchanged (other callers, and the trace seam tests, keep it).
+  `turn_id`, `after` required — missing is 422) checks the session (existing 404 `not_found`),
+  calls `resume_turn`, and maps the synchronous `NoResumableTurn` to
+  `404 {"error": "no_resumable_turn"}`. `stream_chat` itself is unchanged (other callers, and the
+  trace seam tests, keep it).
 - **App: a cache seam and a frame cursor.** `TurnEvent` gains `TurnOpenedEvent` (the `turn`
   frame); `CortexApi.streamChat` and the new `resumeTurn(sessionId, turnId, after)` return
   `Stream<TurnFrame>` where `TurnFrame` carries the decoded event and the `int? seq` parsed from
@@ -53,9 +60,9 @@ functions exist, who owns the frames, and what every call can return, be missing
   `lastSeq`). No token and no header field exists in it. `ChatController` writes it debounced
   (250 ms) while streaming and on terminal states; `openSession` renders cached turns first with
   `stale: true` and `cachedAt`, then replaces them with server truth; `resumeTurn()` sets
-  `TurnStatus.resuming`, replays from `lastSeq`, and on `no_resumable_turn` calls
-  `_reconcileAfterNoResume` (`GET /sessions/{id}` replaces the open turns, the cut turn is marked
-  incomplete, the cache is rewritten). `retryLast()` stays for `failed`/`incomplete`;
+  `TurnStatus.resuming`, replays from `lastSeq`, and on `no_resumable_turn` (or any other
+  non-200 resume answer, 401 included) calls `_reconcileAfterNoResume` (`GET /sessions/{id}`
+  replaces the open turns, the cut turn is marked incomplete, the cache is rewritten). `retryLast()` stays for `failed`/`incomplete`;
   `PairingController.unpair` also clears the cache; `SessionsController` returns a `SessionsView`
   (`sessions`, `stale`, `cachedAt`) seeded from the cache when the server cannot be reached.
 - **Constants pinned here:** server `MAX_FRAMES = 2000`, `TURN_TTL = 10 min`; app
@@ -86,8 +93,7 @@ functions exist, who owns the frames, and what every call can return, be missing
    authenticate (get_api_key)
    interaction_service.get_session(session_id)               # 404 not_found when unknown
 +  ExecutionModule.resume_turn(session_id, turn_id, after)
-+    TurnBuffer.replay(session_id, turn_id, after)          # raises NoResumableTurn -> 404
-+    TurnBuffer.follow(session_id, turn_id, after)          # replay seq > after, then live
++    TurnBuffer.follow(session_id, turn_id, after)          # synchronous: replay validates, follower attaches, then seq > after and live
 +  _sse_stream(stream.frames)
 +    _sse_frame(frame)
    StreamingResponse(text/event-stream)
@@ -342,7 +348,7 @@ functions exist, who owns the frames, and what every call can return, be missing
     {
       "module": "src/cortex/execution/turns.py",
       "language": "python",
-      "code": "MAX_FRAMES = 2000\nTURN_TTL = timedelta(minutes=10)\n\n@dataclass(frozen=True)\nclass WireFrame:\n    seq: int\n    event: str\n    data: dict[str, Any]\n\n@dataclass(frozen=True)\nclass TurnStream:\n    turn_id: str\n    frames: AsyncIterator[WireFrame]\n\nclass NoResumableTurn(Exception):\n    ...\n\ndef encode_frame(event: LoopEvent) -> tuple[str, dict[str, Any]] | None:\n    ...\n\nclass TurnBuffer:\n    def __init__(self, *, max_frames: int = MAX_FRAMES, ttl: timedelta = TURN_TTL, clock: Callable[[], datetime] = _utcnow) -> None:\n        ...\n    def open(self, session_id: UUID, user_message: str) -> str:\n        ...\n    def append(self, turn_id: str, event: str, data: dict[str, Any]) -> WireFrame | None:\n        ...\n    def complete(self, turn_id: str) -> None:\n        ...\n    def replay(self, session_id: UUID, turn_id: str, after: int) -> list[WireFrame]:\n        ...\n    async def follow(self, session_id: UUID, turn_id: str, after: int) -> AsyncIterator[WireFrame]:\n        ...\n"
+      "code": "MAX_FRAMES = 2000\nTURN_TTL = timedelta(minutes=10)\n\n@dataclass(frozen=True)\nclass WireFrame:\n    seq: int\n    event: str\n    data: dict[str, Any]\n\n@dataclass(frozen=True)\nclass TurnStream:\n    turn_id: str\n    frames: AsyncIterator[WireFrame]\n\nclass NoResumableTurn(Exception):\n    ...\n\ndef encode_frame(event: LoopEvent) -> tuple[str, dict[str, Any]] | None:\n    ...\n\nclass TurnBuffer:\n    def __init__(self, *, max_frames: int = MAX_FRAMES, ttl: timedelta = TURN_TTL, clock: Callable[[], datetime] = _utcnow) -> None:\n        ...\n    def open(self, session_id: UUID, user_message: str) -> str:\n        ...\n    def append(self, turn_id: str, event: str, data: dict[str, Any]) -> WireFrame | None:\n        ...\n    def complete(self, turn_id: str) -> None:\n        ...\n    def replay(self, session_id: UUID, turn_id: str, after: int) -> list[WireFrame]:\n        ...\n    def follow(self, session_id: UUID, turn_id: str, after: int) -> AsyncIterator[WireFrame]:\n        ...\n"
     },
     {
       "module": "src/cortex/execution/module.py",
@@ -352,7 +358,7 @@ functions exist, who owns the frames, and what every call can return, be missing
     {
       "module": "src/cortex/api/routes/chat.py",
       "language": "python",
-      "code": "async def chat_stream(request: ChatRequest, key: str = Depends(get_api_key), interaction_service: InteractionService = Depends(get_interaction_service), execution_module: ExecutionModule = Depends(get_execution_module), rule_service: RuleService = Depends(get_rule_service), feedback_queue: FeedbackQueue = Depends(get_feedback_queue)) -> StreamingResponse:\n    ...\n\nasync def chat_stream_resume(session_id: UUID, turn_id: str, after: int = 0, key: str = Depends(get_api_key), interaction_service: InteractionService = Depends(get_interaction_service), execution_module: ExecutionModule = Depends(get_execution_module)) -> StreamingResponse:\n    ...\n\ndef _sse_frame(frame: WireFrame) -> str:\n    ...\n\nasync def _sse_stream(frames: AsyncIterator[WireFrame]) -> AsyncIterator[str]:\n    ...\n"
+      "code": "async def chat_stream(request: ChatRequest, key: str = Depends(get_api_key), interaction_service: InteractionService = Depends(get_interaction_service), execution_module: ExecutionModule = Depends(get_execution_module), rule_service: RuleService = Depends(get_rule_service), feedback_queue: FeedbackQueue = Depends(get_feedback_queue)) -> StreamingResponse:\n    ...\n\nasync def chat_stream_resume(session_id: UUID, turn_id: str, after: int, key: str = Depends(get_api_key), interaction_service: InteractionService = Depends(get_interaction_service), execution_module: ExecutionModule = Depends(get_execution_module)) -> StreamingResponse:\n    ...\n\ndef _sse_frame(frame: WireFrame) -> str:\n    ...\n\nasync def _sse_stream(frames: AsyncIterator[WireFrame]) -> AsyncIterator[str]:\n    ...\n"
     }
   ],
   "data_flow": {
@@ -459,10 +465,6 @@ functions exist, who owns the frames, and what every call can return, be missing
       },
       {
         "from": "ExecutionModule.resume_turn",
-        "to": "TurnBuffer.replay"
-      },
-      {
-        "from": "ExecutionModule.resume_turn",
         "to": "TurnBuffer.follow"
       },
       {
@@ -552,7 +554,7 @@ functions exist, who owns the frames, and what every call can return, be missing
         {
           "kind": "absent",
           "type": "never None — a missing buffer raises NoResumableTurn instead of returning",
-          "handled_at": "src/cortex/execution/turns.py: TurnBuffer.replay raises NoResumableTurn for absent/expired/superseded/mismatched/past-end"
+          "handled_at": "src/cortex/execution/turns.py: TurnBuffer.follow calls replay synchronously and raises NoResumableTurn for absent/expired/superseded/mismatched/past-end"
         },
         {
           "kind": "raises",
@@ -578,7 +580,7 @@ functions exist, who owns the frames, and what every call can return, be missing
         {
           "kind": "absent",
           "type": "never empty — replay validated at least one frame exists at seq > after",
-          "handled_at": "src/cortex/execution/turns.py: TurnBuffer.replay raises when after is at or past the last buffered seq"
+          "handled_at": "src/cortex/execution/turns.py: TurnBuffer.follow validates via replay synchronously at call time, before any stream byte"
         },
         {
           "kind": "raises",
@@ -672,52 +674,26 @@ functions exist, who owns the frames, and what every call can return, be missing
     },
     {
       "site": "ExecutionModule.resume_turn",
-      "callee": "TurnBuffer.replay",
-      "exits": [
-        {
-          "kind": "returns",
-          "type": "list of buffered WireFrames with seq > after (possibly empty when the reader is caught up with a running turn)",
-          "handled_at": "src/cortex/execution/module.py: resume_turn validates with replay, then returns TurnStream(turn_id, buffer.follow(session_id, turn_id, after))"
-        },
-        {
-          "kind": "absent",
-          "type": "no buffer, expired, superseded, turn_id mismatch, or after at/past the last buffered frame -> NoResumableTurn",
-          "handled_at": "src/cortex/execution/turns.py: TurnBuffer.replay raises NoResumableTurn in all five cases"
-        },
-        {
-          "kind": "raises",
-          "type": "NoResumableTurn — the only ordinary exception; it propagates to the route's 404",
-          "handled_at": "src/cortex/api/routes/chat.py: chat_stream_resume maps NoResumableTurn to HTTP 404 no_resumable_turn"
-        },
-        {
-          "kind": "effect",
-          "type": "none",
-          "handled_at": null
-        }
-      ]
-    },
-    {
-      "site": "ExecutionModule.resume_turn",
       "callee": "TurnBuffer.follow",
       "exits": [
         {
           "kind": "returns",
-          "type": "TurnStream(turn_id, fresh async iterator from after: replay then live tail until the buffer is complete)",
+          "type": "TurnStream(turn_id, fresh async iterator from after: replay then live tail until the buffer is complete), the follower already attached",
           "handled_at": "src/cortex/api/routes/chat.py: chat_stream_resume streams stream.frames"
         },
         {
           "kind": "absent",
-          "type": "never None — follow is called only after replay validated the turn",
-          "handled_at": "src/cortex/execution/module.py: resume_turn calls replay before follow"
+          "type": "never None — follow validates synchronously and raises NoResumableTurn instead of returning",
+          "handled_at": "src/cortex/execution/turns.py: TurnBuffer.follow calls replay synchronously and raises NoResumableTurn before returning the iterator"
         },
         {
           "kind": "raises",
-          "type": "None of its own at call time; the generator raises NoResumableTurn only if the turn is superseded between call and first frame",
-          "handled_at": "src/cortex/api/routes/chat.py: the stream ends without done; the client marks the turn incomplete and reconciles from GET /sessions/{id}"
+          "type": "NoResumableTurn synchronously at call time -> HTTP 404 before the stream; nothing is raised in-stream after attachment (a turn superseded later keeps broadcasting its live frames to the attached reader)",
+          "handled_at": "src/cortex/api/routes/chat.py: chat_stream_resume catches NoResumableTurn from resume_turn and raises HTTPException(404) before StreamingResponse"
         },
         {
           "kind": "effect",
-          "type": "registers a subscriber on the turn; unregisters on generator close",
+          "type": "registers a follower on the turn synchronously; unregisters on generator close; a later supersession still streams the old turn's live frames until complete",
           "handled_at": null
         }
       ]
@@ -832,18 +808,18 @@ functions exist, who owns the frames, and what every call can return, be missing
       "exits": [
         {
           "kind": "returns",
-          "type": "the replayed suffix from after, yielded before any live frame",
-          "handled_at": "src/cortex/execution/turns.py: TurnBuffer.follow yields the replayed frames first, then reads live ones"
+          "type": "the replayed suffix from after, captured at call time and yielded before any live frame",
+          "handled_at": "src/cortex/execution/turns.py: TurnBuffer.follow calls replay synchronously, registers the follower, and yields the snapshot first then live frames"
         },
         {
           "kind": "absent",
-          "type": "NoResumableTurn if the turn is superseded between resume_turn's validation and the first frame",
-          "handled_at": "src/cortex/execution/module.py: the request's stream ends without a terminal frame; the client marks the turn incomplete and reconciles"
+          "type": "NoResumableTurn synchronously at call time for absent/expired/superseded/mismatched/past-end — never raised inside the stream once attached",
+          "handled_at": "src/cortex/api/routes/chat.py: chat_stream_resume maps the synchronous NoResumableTurn to HTTP 404 no_resumable_turn before StreamingResponse"
         },
         {
           "kind": "raises",
-          "type": "NoResumableTurn — the same exception, produced inside the stream generator",
-          "handled_at": "src/cortex/api/routes/chat.py: the response generator ends; the client's onDone sees no done frame and reconciles"
+          "type": "NoResumableTurn from the call itself; the returned generator never re-validates and a later supersession only stops new storage while the attached reader keeps receiving live frames",
+          "handled_at": "src/cortex/api/routes/chat.py: chat_stream_resume catches NoResumableTurn and raises HTTPException(404) before any stream byte"
         },
         {
           "kind": "effect",

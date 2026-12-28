@@ -439,3 +439,80 @@ async def test_capped_turn_followers_still_receive_live_frames():
     assert seen[-1].event == "done"
     with pytest.raises(NoResumableTurn):
         buffer.replay(session_id, turn_id, 0)
+
+
+async def test_append_after_ttl_returns_none_but_followers_get_the_live_frame():
+    """A running turn silent past TURN_TTL stores no frame; live readers still flow (N-7)."""
+    clock = MutableClock()
+    buffer = TurnBuffer(ttl=TURN_TTL, clock=clock)
+    session_id = uuid4()
+    turn_id = buffer.open(session_id, "stuck")
+    assert buffer.append(turn_id, "text", {"delta": "before"}) is not None
+
+    seen: list[WireFrame] = []
+
+    async def consume() -> None:
+        async for frame in buffer.follow(session_id, turn_id, 1):
+            seen.append(frame)
+
+    consumer = asyncio.create_task(consume())
+    await asyncio.sleep(0)
+    assert [(frame.seq, frame.event) for frame in seen] == [(2, "text")]
+
+    clock.advance(TURN_TTL)
+    # Expiry is measured before last_frame_at is refreshed: the frame is not
+    # stored, but an already-attached reader still receives it live.
+    assert buffer.append(turn_id, "text", {"delta": "too late"}) is None
+    buffer.complete(turn_id)
+    await asyncio.wait_for(consumer, timeout=1)
+
+    assert [(frame.seq, frame.event) for frame in seen] == [
+        (2, "text"),
+        (3, "text"),
+    ]
+    with pytest.raises(NoResumableTurn):
+        buffer.replay(session_id, turn_id, 0)
+
+
+async def test_follow_validates_and_attaches_before_first_frame():
+    """A turn superseded after follow's call-time validation never raises in-stream."""
+    buffer = TurnBuffer(clock=MutableClock())
+    session_id = uuid4()
+    old = buffer.open(session_id, "old")
+    buffer.append(old, "text", {"delta": "one"})  # seq 2
+
+    follower = buffer.follow(session_id, old, 1)
+
+    new = buffer.open(session_id, "new")  # supersedes before the first frame
+    assert new != old
+
+    seen: list[WireFrame] = []
+
+    async def consume() -> None:
+        async for frame in follower:
+            seen.append(frame)
+
+    consumer = asyncio.create_task(consume())
+    await asyncio.sleep(0)
+    assert [(frame.seq, frame.event) for frame in seen] == [(2, "text")]
+
+    assert buffer.append(old, "text", {"delta": "late"}) is None  # seq 3, live only
+    assert (
+        buffer.append(
+            old,
+            "done",
+            {"final_message": "one late", "tool_calls": [], "iterations": 1},
+        )
+        is None
+    )  # seq 4, live only
+    buffer.complete(old)
+    await asyncio.wait_for(consumer, timeout=1)
+
+    assert [(frame.seq, frame.event) for frame in seen] == [
+        (2, "text"),
+        (3, "text"),
+        (4, "done"),
+    ]
+    # A new follow for the superseded turn is refused at call time.
+    with pytest.raises(NoResumableTurn):
+        buffer.follow(session_id, old, 0)
