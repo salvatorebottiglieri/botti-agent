@@ -297,6 +297,30 @@ internals.
 - **Regression.** `flutter analyze` clean, `flutter test` (122 tests before, P15), and the CI
   `mobile` job's `flutter build apk --release`.
 
+## Tickets
+
+One tracer-bullet ticket: the feature is a single vertical slice — the share filter on the Android
+activity, the pending share and the method channel, the pure gate and the pending-share state, the
+composer prefill, the pairing notice and the tests that pin them — and it fits one context window.
+The tracker item is the feature's own issue; no sub-issue is opened, and the approved review level
+counts one ticket.
+
+- #252 — share `text/plain` from Android into the Cortex composer end to end: the `ACTION_SEND` filter on the activity, the pending share and `cortex/share` (`takeSharedContent`), the pure `text/plain` gate, the pending-share notifier and its start/resume drain, the composer prefill with the Chat tab selected, the ended/idle fresh conversation, the pairing notice, and their tests. Blocked by: none.
+
+| Piece | What lands | Pinned by |
+|---|---|---|
+| Android component | `ACTION_SEND` + `CATEGORY_DEFAULT` + `text/plain` filter on `MainActivity`; a private pending share captured from the launch intent and replaced in `onNewIntent`; the `takeSharedContent` answer that clears it | the manifest pin test, the channel pin test; the Kotlin half named as untested (no Android test source set) |
+| Dart platform seam | `SharePlatform` + `SystemSharePlatform` over `cortex/share`; the pure `sharedTextOf` gate (`text/plain` prefix, non-blank, verbatim) | pure gate unit test, channel mock-handler test |
+| Dart state | `sharePlatformProvider`, `pendingShareProvider` (`drain()`, `take()`), the app-level `ShareIntake` draining at start and on resume | widget tests at the `CortexApp` seam |
+| UI | composer prefill (cursor at end, no focus, no keyboard), Chat tab selected, ended/idle → fresh conversation, the `CortexBanner` waiting notice on the pairing screen | widget tests |
+| Docs | `docs/specs/mobile-app.md` (share-sheet entry and the *Not done* line), `docs/models/mobile-share-intent.md` (as-built model), this spec's `## Delivery` row | the phase-6 model gate and the `Delivery` row |
+
+Order of work inside the slice follows the seams: the manifest filter and its pin test first (it
+fails before the filter exists), then the gate, the channel and the pending-share state with their
+tests, then the composer prefill and the pairing notice with the widget tests, then the docs. Work
+the frontier: the only ticket can start immediately. No server change is part of it, and phase 3 is
+skipped by the approved plan.
+
 ## Premises
 
 Measured on 2026-12-28 in this worktree (`feat-252-mobile-share-intent` at `2173664`) with
