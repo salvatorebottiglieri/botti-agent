@@ -568,3 +568,7 @@ Its shape, in one screen:
 | Target | Approved | Digest | Signature |
 |---|---|---|---|
 | Design answers | 2026-12-28, owner in chat — "Approva piani, review suggerito (Recommended)" | sha256:6a19698d0142b9d60d83f1594881c859bbce3dc58e0038faa82b70c5e80f7c33 | sig:XC9lXiPcuTe3X4XdOds8kgt2IIIFFwiexDXB5MM1KsqYOI8PzfQDWfzAfo2wlVE7dSISFTLrZQIJbEj00U/9DA== |
+
+## Delivery
+
+- #252 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/272 · Model: docs/models/mobile-share-intent.md · Mutation: n/a — waived at review level med
