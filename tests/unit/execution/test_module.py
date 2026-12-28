@@ -493,3 +493,90 @@ class TestExecutionModuleStreamChat:
         assert len(seen) == 1
         assert isinstance(seen[0], ErrorEvent)
         assert seen[0].code == "max_iterations"
+
+
+class TestExecutionModuleTerminalEvents:
+    """N-6: ExecutionModule is the sole emitter of terminal goal events (#258)."""
+
+    @pytest.fixture
+    def bus(self):
+        bus = MagicMock()
+        bus.publish = AsyncMock()
+        return bus
+
+    @staticmethod
+    def _published(bus) -> list:
+        return [call.args[0] for call in bus.publish.call_args_list]
+
+    @pytest.mark.asyncio
+    async def test_a_goal_publishes_one_terminal_event(self, bus):
+        """A completed goal emits exactly one goal.completed carrying description."""
+        mock_loop = MagicMock()
+        mock_loop.run_goal = AsyncMock(
+            return_value=GoalResult(
+                goal_id=uuid4(),
+                success=True,
+                message="All done",
+                iterations=3,
+            )
+        )
+        module = ExecutionModule(
+            agent_loop=mock_loop,
+            event_bus=bus,
+            goal_repository=InMemoryGoalRepository(),
+        )
+        goal = await module.create_goal(description="Ship the feature")
+
+        await module.run_goal(goal.id, "Ship the feature")
+
+        events = self._published(bus)
+        completed = [event for event in events if event.type == "goal.completed"]
+        failed = [event for event in events if event.type == "goal.failed"]
+        assert len(completed) == 1, [event.type for event in events]
+        assert failed == []
+        payload = completed[0].payload
+        assert payload["goal_id"] == str(goal.id)
+        assert payload.get("description") == "Ship the feature"
+        assert payload["message"] == "All done"
+        assert payload["iterations"] == 3
+        assert "timestamp" in payload
+
+    @pytest.mark.asyncio
+    async def test_a_failed_goal_publishes_one_terminal_event_with_description(self, bus):
+        """An exception emits one goal.failed carrying description and the error."""
+        mock_loop = MagicMock()
+        mock_loop.run_goal = AsyncMock(side_effect=RuntimeError("kaboom"))
+        module = ExecutionModule(
+            agent_loop=mock_loop,
+            event_bus=bus,
+            goal_repository=InMemoryGoalRepository(),
+        )
+        goal = await module.create_goal(description="Break things")
+
+        await module.run_goal(goal.id, "Break things")
+
+        events = self._published(bus)
+        failed = [event for event in events if event.type == "goal.failed"]
+        completed = [event for event in events if event.type == "goal.completed"]
+        assert len(failed) == 1, [event.type for event in events]
+        assert completed == []
+        assert failed[0].payload.get("description") == "Break things"
+        assert failed[0].payload["error"] == "kaboom"
+
+    @pytest.mark.asyncio
+    async def test_max_iterations_failure_carries_description(self, bus):
+        mock_loop = MagicMock()
+        mock_loop.run_goal = AsyncMock(side_effect=MaxIterationsError(10))
+        module = ExecutionModule(
+            agent_loop=mock_loop,
+            event_bus=bus,
+            goal_repository=InMemoryGoalRepository(),
+        )
+        goal = await module.create_goal(description="Long task")
+
+        await module.run_goal(goal.id, "Long task")
+
+        failed = [event for event in self._published(bus) if event.type == "goal.failed"]
+        assert len(failed) == 1
+        assert failed[0].payload.get("description") == "Long task"
+

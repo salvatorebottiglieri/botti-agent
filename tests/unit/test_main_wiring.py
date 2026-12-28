@@ -522,6 +522,71 @@ async def test_the_entry_point_shuts_the_app_down_when_serve_fails(entry_point, 
 FIVE_TOOLS = ("file_read", "file_write", "grep", "shell", "ask_user")
 
 
+async def test_agent_loop_gets_the_consent_gate_when_access_is_enabled(access_wired_app):
+    """N-12: the sidecar executor is the loop's consent gate in production."""
+    from cortex.tools import SidecarToolExecutor
+
+    cortex, *_ = access_wired_app
+    loop = cortex.execution_module._agent_loop
+
+    assert isinstance(cortex.base_executor, SidecarToolExecutor)
+    assert loop._consent_gate is cortex.base_executor
+
+
+async def test_access_off_wires_no_consent_gate(wired_app):
+    cortex, *_ = wired_app
+    loop = cortex.execution_module._agent_loop
+
+    assert loop._consent_gate is None
+
+
+async def test_the_state_dict_exposes_the_notification_publisher(access_wired_app):
+    from cortex.api.dependencies import get_app_state
+    from cortex.notifications import (
+        NotificationPublisher,
+        PostgresPushSubscriptionRepository,
+    )
+
+    cortex, *_ = access_wired_app
+    state = get_app_state()
+
+    assert isinstance(cortex.push_subscriptions, PostgresPushSubscriptionRepository)
+    assert isinstance(cortex.notification_publisher, NotificationPublisher)
+    assert state["push_subscriptions"] is cortex.push_subscriptions
+    assert state["notification_publisher"] is cortex.notification_publisher
+    assert state["consent_gate"] is cortex.base_executor
+
+
+async def test_subscribe_services_registers_the_notification_publisher(access_wired_app):
+    cortex, *_ = access_wired_app
+    subscriptions = {
+        str(call.args[0]): call.args[1]
+        for call in cortex.event_bus.subscribe.await_args_list
+    }
+
+    assert "consent.requested" in subscriptions, sorted(subscriptions)
+    for event_type in ("goal.completed", "goal.failed", "consent.requested"):
+        assert subscriptions[event_type].__self__ is cortex.notification_publisher
+
+
+async def test_shutdown_closes_the_notification_publisher():
+    from cortex.main import CortexApp
+
+    class FakePublisher:
+        def __init__(self) -> None:
+            self.closed = False
+
+        async def aclose(self) -> None:
+            self.closed = True
+
+    publisher = FakePublisher()
+    cortex = CortexApp(notification_publisher=publisher)
+
+    await cortex.shutdown()
+
+    assert publisher.closed is True
+
+
 async def test_access_off_keeps_todays_local_executor(wired_app):
     """``ACCESS_ENABLED=false`` (the default) leaves the composition root as it was."""
     from cortex.tools import DefaultToolExecutor

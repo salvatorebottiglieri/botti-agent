@@ -342,7 +342,8 @@ class TestAgentLoopGoalMode:
 
     @pytest.mark.asyncio
     async def test_run_goal_emits_events(self, loop, mock_event_bus):
-        """Run goal should emit status events."""
+        """ExecutionModule owns terminal goal events (#258): a plain goal run
+        publishes no goal.started / goal.completed / goal.failed from the loop."""
         goal_id = uuid4()
 
         loop._context_builder.build = AsyncMock(return_value=Context(session_id=uuid4()))
@@ -350,8 +351,8 @@ class TestAgentLoopGoalMode:
 
         await loop.run_goal(goal_id, "Task")
 
-        # Should emit goal status events
-        assert mock_event_bus.publish.called
+        published = [call.args[0].type for call in mock_event_bus.publish.call_args_list]
+        assert published == [], published
 
     @pytest.mark.asyncio
     async def test_run_goal_persists_tool_results_when_repository_wired(
