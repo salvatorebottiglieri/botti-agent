@@ -33,3 +33,193 @@ Approved: 2026-12-28, owner in chat — "Approva piani, review suggerito (Recomm
 | Suggested | med — read paths: docs/specs/mobile-theme-health.md, mobile/lib/, mobile/test/; stored data: no; public surface: no; tickets: 1; not low because mobile/lib/ is code, not a document or a test |
 | Decision | med |
 | Approved | 2026-12-28, owner in chat — "Approva piani, review suggerito (Recommended)" |
+
+## Problem Statement
+
+Two small gaps remain in the Android client:
+
+- The light theme chosen from Status lasts only for the process. On every cold start
+  `themeModeProvider` resets to dark, so a user who prefers light re-selects it on every launch.
+  The first frame is always dark even when the choice was saved earlier.
+- Status shows only the last `/health` snapshot. A component that flapped between two refreshes,
+  or whose latency has been creeping while it still reports `healthy`, looks identical to a
+  component that has been steady all along — the history the phone already saw is thrown away on
+  every refresh.
+
+## Solution
+
+Two client-only changes inside `mobile/lib` and `mobile/test`; the server contract, the
+`Health`/`HealthComponent` models and the dependency list are unchanged.
+
+### Persisted theme choice
+
+- The theme is stored in shared preferences under `cortex.theme_mode` (`dark` | `light`), the
+  same `SharedPreferences` instance and `cortex.*` namespace as the base URL, through its own
+  small store seam (`ThemeStore`, device implementation over `SharedPreferences`) injected at
+  bootstrap so tests use an in-memory double.
+- `main.dart` already awaits `SharedPreferences.getInstance()` before `runApp`; it reads the
+  stored value there and the `ThemeModeController` starts from it, so the **first frame is
+  already in the stored theme** (no dark flash).
+- Choosing light/dark in Status updates the provider immediately and writes the preference in
+  the background; the UI never waits on disk.
+- Missing key, unknown value, or unavailable storage all resolve to dark, the existing default.
+- Unpairing removes the pairing keys (`cortex.base_url`, `cortex.token`) and leaves
+  `cortex.theme_mode` untouched: the theme belongs to the phone, not to the paired server.
+- The system overlay (status-bar/navigation-bar icon brightness) follows the active theme
+  instead of the fixed `Brightness.light` set at launch, so icons stay legible on light.
+
+### Per-component health history
+
+- Every successful `GET /health` answer records one sample per component (`status`,
+  `latencyMs`, observation time) into a bounded per-component history: the **last 12 samples**
+  (named constant `CortexHealthHistory.capacity` beside the behaviour, not a number in a widget).
+  Samples live in memory for the life of the process — no local cache across cold starts, as
+  `mobile-app.md` states — and reset when the pairing changes (unpair or a new pair), so
+  histories of two servers never mix.
+- Recording lives beside the health fetch, not inside the `AsyncValue<Health>`: `refresh()`
+  replaces the health state with `loading` before the answer, so history is kept in its own
+  state and appended only after a successful answer; a failed request keeps the history and
+  shows the existing error card.
+- Status (`ComponentRow`) keeps its current dot/name/latency row and adds one muted caption line
+  per component when at least two samples exist:
+  - **last status change**: latest transition found in the buffer, e.g.
+    `last change: unhealthy → healthy, 2 checks ago`, or `stable healthy for 5 checks` when no
+    transition is in the buffer;
+  - **latency trend**: movement against the previous sample, e.g. `3 ms faster` / `4 ms slower`
+    / `unchanged` (delta below a named threshold reads `unchanged`), omitted when either sample
+    has no server latency.
+- The caption uses only design-system tokens (`context.cortexText.labelSmall`, colours from
+  `context.cortex` roles); any new value is added to `mobile/lib/design/tokens.dart`, never as a
+  literal in the widget, so `test/design_system_test.dart` keeps passing.
+
+### Decisions taken inside the approved plan
+
+| # | Decision | Rationale |
+|---|---|---|
+| D1 | Theme gets its own `ThemeStore` seam instead of adding methods to `PairingStore` | `PairingStore.clear()` is unpairing; the theme is device appearance, not pairing state, and must survive unpairing. Keeps the pairing contract untouched and the same `SharedPreferences` instance is shared at bootstrap. |
+| D2 | Synchronous read at bootstrap, asynchronous write on change | `main.dart` already awaits `SharedPreferences` before `runApp` (P3), so reading the key there costs no new await and guarantees the first frame is correct; a failed write leaves the in-memory choice for the process. |
+| D3 | History is per-process in-memory, capacity 12 | Issue allows memory or storage; `mobile-app.md` explicitly says no local cache of history; 12 checks covers a practical Status session without unbounded growth. |
+| D4 | History state separate from `healthProvider`'s `AsyncValue<Health>` | `HealthController.refresh()` emits `AsyncValue.loading()` before the answer (P11); deriving history from the current value would lose it. |
+| D5 | History clears on pairing change | Component names and latencies belong to one server; keeping them across unpair/re-pair would show another Cortex's trend. |
+| D6 | History caption is textual last-change + latency delta, no chart | Satisfies "or at least the last change" with the smallest surface: no CustomPaint, no new drawing tokens, testable by widget finders. |
+| D7 | System overlay style follows the active theme | Persisting light without fixing the hardcoded light-icon style (P10) would leave dark-on-dark status bar icons in light theme. |
+
+## User Stories
+
+1. As the phone owner, I choose light in Status, close the app and reopen it, and the first frame is already light, so my choice is respected without a flash of dark.
+2. As the phone owner, I switch back to dark and the next cold start opens in dark.
+3. As a first-time user with nothing stored, the app opens in dark.
+4. As the phone owner, if device storage is unavailable or the stored value is unrecognised, the app still starts in dark and never crashes.
+5. As the phone owner, status-bar and navigation-bar icons stay legible in both the dark and the light theme.
+6. As the phone owner, when I unpair the phone my theme choice is preserved, because unpairing removes the server credential and not my appearance preference.
+7. As the phone owner watching Status, I see under each component how long its current status has held, so a component that flapped between refreshes is not hidden by one lucky snapshot.
+8. As the phone owner, after a component changes status I see the last change (old → new and how many checks ago) under its row.
+9. As the phone owner, I see whether latency got faster or slower than the previous check, so creeping latency is visible even while the status stays healthy.
+10. As the phone owner, pulling to refresh or returning to the app adds a new sample and updates the trend; a failed check shows the error while keeping the history I already had.
+11. As the phone owner, only the last 12 samples per component are kept, so a long session does not grow memory without bound.
+12. As the phone owner, after unpairing and pairing a different server, the previous server's component history is gone.
+13. As the developer, the feature adds no dependency and no server change, keeps the design-system token rule enforced, and is covered by `flutter analyze`, `flutter test` and the existing widget suite.
+
+## Premises
+
+Measured on 2026-12-28 against `feat-255-mobile-theme-health` (HEAD `4ec6bcc`); every command is
+read-only except the two baseline runs.
+
+| # | Premise | Command | Output | Verdict |
+|---|---|---|---|---|
+| P1 | `themeModeProvider` is in-memory only: starts dark, no store read | `grep -n "ThemeModeController\|ThemeMode.dark\|toggle" mobile/lib/src/state/tabs.dart` | `24:final NotifierProvider<ThemeModeController, ThemeMode> themeModeProvider =` · `28:class ThemeModeController extends Notifier<ThemeMode> {` · `30:  ThemeMode build() => ThemeMode.dark;` · `33:    state = state == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;` | Confirmed |
+| P2 | No theme preference key exists; the only shared_preferences write is the base URL | `grep -rn "cortex\.theme\|theme_mode\|setString" mobile/lib` | `mobile/lib/src/storage/pairing_store.dart:84:    await prefs.setString(urlKey, pairing.baseUrl);` | Confirmed |
+| P3 | `shared_preferences` is already a dependency and the bootstrap already awaits it for the pairing store | `grep -n "shared_preferences" mobile/pubspec.yaml; grep -n "SharedPreferences\|DevicePairingStore\|pairingStoreProvider" mobile/lib/main.dart` | `mobile/pubspec.yaml:39:  shared_preferences: ^2.5.6` · `28:    store = DevicePairingStore(preferences: await SharedPreferences.getInstance());` · `36:      overrides: [pairingStoreProvider.overrideWithValue(store)],` | Confirmed |
+| P4 | Status holds a single `Health` snapshot and the app has no health history, sample buffer or trend state | `grep -n "healthProvider\|AsyncNotifierProvider<HealthController" mobile/lib/src/state/providers.dart; grep -rniE "health.?history\|samples\|trend" mobile/lib` | `81:final AsyncNotifierProvider<HealthController, Health> healthProvider =` · `82:    AsyncNotifierProvider<HealthController, Health>(HealthController.new);` · `NO_MATCHES` | Confirmed |
+| P5 | `HealthComponent` already carries `status` and `latency_ms`, and `Health` carries `timestamp`; no model change is needed | `grep -n "class HealthComponent\|latencyMs\|latency_ms\|class Health \|timestamp" mobile/lib/src/api/models.dart; head -12` | `18:class HealthComponent {` · `25:      latencyMs: _double(json['latency_ms']),` · `34:  final double? latencyMs;` · `39:class Health {` · `44:    this.timestamp,` · `73:  final DateTime? timestamp;` | Confirmed |
+| P6 | `/health` is requested only on Status build, manual refresh/pull and app resume | `grep -rn "healthProvider" mobile/lib` | `providers.dart:81` declaration; `status_screen.dart:25,36,42,120`; `home_shell.dart:45:      ref.read(healthProvider.notifier).refresh();` | Confirmed |
+| P7 | The no-raw-numbers rule is enforced by a test that scans every non-design Dart file under `lib/` | `grep -n "nonDesignSources\|no magic numbers\|magicNumberPatterns" mobile/test/design_system_test.dart` | `31:List<File> nonDesignSources() {` · `42:final List<RegExp> magicNumberPatterns = <RegExp>[` · `134:  group('no magic numbers outside lib/design', () {` · `137:      for (final file in nonDesignSources()) {` | Confirmed |
+| P8 | Baseline gate is green on this branch | `cd mobile && flutter analyze 2>&1 \| tail -1; flutter test 2>&1 \| tail -1` | `No issues found! (ran in 5.1s)` · `00:20 +122: All tests passed!` | Confirmed |
+| P9 | No existing test covers theme persistence, the Status theme toggle or the Status screen itself | `grep -rn "Light theme\|themeModeProvider\|StatusScreen" mobile/test \|\| echo NO_MATCHES` | `NO_MATCHES` | Confirmed |
+| P10 | The launch overlay style hardcodes light status/navigation-bar icons regardless of theme | `grep -n "statusBarIconBrightness\|systemNavigationBarIconBrightness" mobile/lib/main.dart` | `21:      statusBarIconBrightness: Brightness.light,` · `22:      systemNavigationBarIconBrightness: Brightness.light,` | Confirmed |
+| P11 | `HealthController.refresh()` emits a loading state before the answer, so a value-derived history would be lost | `sed -n '81,93p' mobile/lib/src/state/providers.dart` | `class HealthController extends AsyncNotifier<Health> { ... Future<void> refresh() async { state = const AsyncValue<Health>.loading(); state = await AsyncValue.guard(() => ref.read(cortexApiProvider).health()); } }` | Confirmed |
+
+## Model
+
+### Lifecycle inventory
+
+| Entity | Moves in time? | Statechart |
+|---|---|---|
+| `ThemeMode` (appearance choice) | yes — two persisted values, explicit `toggle()` / `set()` transitions, restored at bootstrap | required |
+| `HealthComponent` (observed status) | yes — `healthy` / `unhealthy` / `unknown` sampled across checks; the feature surfaces the last transition | required |
+| `HealthHistory` (per-component sample buffer) | no — bounded append-only list with no state of its own | — |
+
+### Elements
+
+| ID | Kind | Code | Source |
+|---|---|---|---|
+| `ThemeModeController` | symbol | `ThemeModeController` | `mobile/lib/src/state/tabs.dart:28` |
+| `themeModeProvider` | symbol | `themeModeProvider` | `mobile/lib/src/state/tabs.dart:24` |
+| `ThemeStore` | module | design-time: new store seam (planned `mobile/lib/src/storage/theme_store.dart`) | new, filled at as-built |
+| `DevicePairingStore` | symbol | `DevicePairingStore` | `mobile/lib/src/storage/pairing_store.dart:58` |
+| `SharedPreferences` | external | `shared_preferences` plugin | `mobile/pubspec.yaml:39` |
+| `CortexApp` | symbol | `CortexApp` | `mobile/lib/app.dart:16` |
+| `HealthController` | symbol | `HealthController` | `mobile/lib/src/state/providers.dart:85` |
+| `healthProvider` | symbol | `healthProvider` | `mobile/lib/src/state/providers.dart:81` |
+| `HealthHistory` | module | design-time: new per-component ring buffer and last-change derivation | new, filled at as-built |
+| `StatusScreen` | symbol | `StatusScreen` | `mobile/lib/src/ui/status_screen.dart:20` |
+| `ComponentRow` | symbol | `ComponentRow` | `mobile/lib/src/ui/status_screen.dart:221` |
+| `GET /health` | route | `CortexApi.health` / `HttpCortexApi.health` | `mobile/lib/src/api/cortex_api.dart:43,132` |
+| `CortexColors` | module | design tokens | `mobile/lib/design/tokens.dart` |
+
+### Flow — theme bootstrap and toggle
+
+```mermaid
+flowchart LR
+    Boot[main: awaited SharedPreferences] --> Read{Stored cortex.theme_mode}
+    Read -->|light| Light[First frame light]
+    Read -->|dark / missing / unreadable| Dark[First frame dark]
+    Light --> Status[Status: Appearance switch]
+    Dark --> Status
+    Status -->|toggle| Provider[Update themeModeProvider]
+    Provider --> Repaint[MaterialApp themeMode + overlay style]
+    Provider --> Write[Write cortex.theme_mode]
+    Write -->|failure ignored| Provider
+```
+
+### Flow — health sampling and history display
+
+```mermaid
+flowchart LR
+    Trigger[First build / pull / resume] --> Fetch[GET /health]
+    Fetch -->|failure| Err[Error card; history kept]
+    Fetch -->|success| Sample[Per component: status + latency]
+    Sample --> Append[Append sample per component]
+    Append --> Cap[Keep last 12 per component]
+    Cap --> Row[ComponentRow: dot, name, latency]
+    Row --> Caption[Caption: last change + latency delta]
+```
+
+### State machine — ThemeMode
+
+```mermaid
+stateDiagram-v2
+    %% ThemeMode
+    [*] --> Dark : no stored value / unknown / storage unavailable
+    [*] --> Light : stored cortex.theme_mode = light
+    Dark --> Light : user selects light
+    Light --> Dark : user selects dark
+```
+
+### State machine — HealthComponent observed status
+
+```mermaid
+stateDiagram-v2
+    %% HealthComponent (status values from GET /health)
+    [*] --> unknown : component absent or unparsable
+    unknown --> healthy : sample reports healthy
+    unknown --> unhealthy : sample reports unhealthy
+    healthy --> unhealthy : sample reports unhealthy
+    unhealthy --> healthy : sample reports healthy
+    healthy --> unknown : sample reports unknown
+    unhealthy --> unknown : sample reports unknown
+```
+
+## Design answers
+
+nessuna domanda aperta — the plan was approved without a separate design answer; every open choice (theme store seam, bootstrap read, history capacity, caption shape, overlay style) sits inside the approved plan and is decided under `## Solution` → "Decisions taken inside the approved plan".
