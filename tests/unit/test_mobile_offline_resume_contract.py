@@ -76,6 +76,18 @@ def test_resuming_moves_on_the_first_replayed_frame() -> None:
     )
 
 
+def test_question_cards_survive_resume_and_app_resume_fires_once() -> None:
+    """AC-11: answered cards survive a resume and app resume fires the attempt once."""
+    _assert_dart_test_exists(
+        "mobile/test/chat_turn_test.dart",
+        "an answered ask card survives a resume",
+    )
+    _assert_dart_test_exists(
+        "mobile/test/chat_turn_test.dart",
+        "app resume attempts the resume once",
+    )
+
+
 def test_ci_runs_flutter_analyze_test_and_release_build() -> None:
     """The mobile CI job analyzes, tests and builds the release APK."""
     workflow = WORKFLOW.read_text(encoding="utf-8")

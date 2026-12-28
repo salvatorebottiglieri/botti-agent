@@ -20,22 +20,26 @@ are enough for a real client.
 
 ## Solution
 
-A Flutter app in `mobile/` (package `cortex_mobile`), Android only, that consumes the API as
-shipped. It adds no route, changes no frame and owns no server state. One turn of the loop is
-rendered as a sequence of parts, and the three halting interactions (`ask_user`,
-`consent_requested`, `error`) are frozen cards inside the conversation whose answers are sent
-as the next message on the same session.
+A Flutter app in `mobile/` (package `cortex_mobile`), Android only, that consumes the shipped API.
+It adds no route of its own and owns no server state; since #251 it consumes the server's
+`GET /chat/stream/resume` contract and the `id:` / opening `turn` frame added by ADR-0035. One
+turn of the loop is rendered as a sequence of parts, and the three halting interactions
+(`ask_user`, `consent_requested`, `error`) are frozen cards inside the conversation whose answers
+are sent as the next message on the same session. Sessions and the opened conversations are also
+kept on the device as a read model for offline viewing.
 
 ## Sources of truth
 
 | Fact | Home |
 |---|---|
 | The wire contract (event names, field renames, ordering) | [`agentic-loop.md`](agentic-loop.md) § "The event stream", "Stream vs drain", "Flows" |
+| The resume wire contract (`id: <seq>`, the `turn` frame, `GET /chat/stream/resume`) | [ADR-0035](../adr/0035-turn-resume-contract.md) and `src/cortex/execution/turns.py` |
 | The consent labels and the parser that reads them | `src/cortex/shared/access.py` (`CONSENT_OPTIONS`, `parse_consent_reply`) |
 | The API shapes | `src/cortex/api/routes/*.py` and `src/cortex/api/schemas.py` |
 | The design system's values | `mobile/lib/design/tokens.dart` (this document names the rules, not the numbers) |
 | What an answer's markdown renders to | `src/cortex/api/static/index.html` (`renderMarkdown`) for the web's subset; `mobile/lib/src/ui/chat/markdown.dart` for the app's |
 | The token in device storage | `mobile/lib/src/storage/pairing_store.dart` |
+| The device history cache | `mobile/lib/src/storage/history_cache.dart` |
 
 ## What the app is
 
@@ -90,6 +94,7 @@ and a path prefix (`https://host/cortex`) is preserved.
 | get goal | `GET /goals/{id}` | Goal detail, polled |
 | create goal | `POST /goals` | New goal sheet |
 | turn | `POST /chat/stream` | Chat |
+| resume turn | `GET /chat/stream/resume?session_id=&turn_id=&after=` | Reconnect, app resume, opening a cached cut session |
 
 `GET /goals/{id}` answers `GoalResponse` while the goal runs and `GoalResultResponse` once it
 ends. The route returns a union; the client tells the shapes apart by the presence of
@@ -123,7 +128,7 @@ chunk at a time:
 - Unknown `event:` names and frames whose `data` is not a JSON object are ignored, not fatal:
   a newer server must not break an older app, and one malformed frame must not end a turn.
 
-`decodeTurnEvent` maps the eight wire names to typed events. `done`'s two renamed fields
+`decodeTurnEvent` maps the nine wire names (including the opening `turn` frame) to typed events. `done`'s two renamed fields
 (`final_message`, `tool_calls`) are the only field translation in the app; every other field
 keeps its wire name (`tool_name`, `tool_call_id`, `execution_time_ms`, `success`, `output`,
 `error`, `code`, `options`, `question`, `iterations`).
@@ -134,6 +139,7 @@ A `Turn` is a user message plus a list of parts, in arrival order.
 
 | Event | Effect on the turn |
 |---|---|
+| `turn` | Records the server's `turn_id` on the turn (needed to resume) and the session it belongs to. |
 | `thinking` | `thinking = true`; the thinking state is shown where the answer will be. No part is added, so no empty bubble. |
 | `text` | Appends to the last part when it is a text run, else starts a new run. Clears `thinking`. |
 | `tool_start` | Appends an unresolved tool card (name, call id, start time). |
@@ -151,6 +157,7 @@ A `Turn` is a user message plus a list of parts, in arrival order.
 | `incomplete` | the stream ended without `done` | enabled, with the note |
 | `failed` | an `error` frame, or a non-2xx answer before the stream | enabled, with Retry |
 | `disconnected` | a transport failure mid-stream | enabled, with the banner's Reconnect |
+| `resuming` | Reconnect / app resume / opening a cached cut session, before the first replayed frame | disabled, with the resuming banner |
 
 The model's reasoning arrives inline as one `thinking…answer` block inside the text — the
 server normalises a provider's out-of-band reasoning into the content, in the deltas and in
@@ -236,6 +243,7 @@ Riverpod providers, one owner per concern:
 | Provider | Owns |
 |---|---|
 | `pairingStoreProvider` | the storage seam (`DevicePairingStore` in the app, a map in tests) |
+| `historyCacheProvider` | the device history-cache seam (`SharedPreferencesHistoryCache` in the app, a map in tests) |
 | `pairingProvider` | load/save/unpair; the app's paired-or-not decision |
 | `cortexApiProvider` | the client, built from the pairing; overridden by a fake in widget tests |
 | `connectionTesterProvider` | the pairing test's throwaway `/health` call |
@@ -295,17 +303,38 @@ answers with a recording sink.
 
 ## Errors, offline, and what the app does not do
 
-- A transport failure mid-stream keeps everything already rendered, marks the turn
-  `disconnected`, and shows a banner. Reconnecting is an explicit tap, which resends the last
-  user message as a new turn; Cortex has no resume endpoint, and the app does not pretend
-  otherwise.
+- **Saved state when offline.** The sessions list and the turns of the most recently opened
+  sessions (up to three, including the open turn's parts and its stream cursor) are kept in
+  `shared_preferences` under `cortex.cache.*` as one versioned JSON entry scoped to the pairing's
+  `baseUrl`. Offline, both screens open to that state immediately, under the banner
+  `Saved state · last synced HH:mm` carrying `cachedAt`; when the server answers, its truth
+  replaces the cached state, the banner disappears and the cache is rewritten. An entry for
+  another `baseUrl` or schema version, or a malformed payload, is ignored without an error, and
+  the cache never contains the token or an auth header (the token stays in the keystore).
+- **A 401 is a pairing problem.** It is named as such and points at Status; saved history is
+  kept, never wiped.
+- **A cut turn resumes, never resends.** A transport failure mid-stream keeps everything already
+  rendered, marks the turn `disconnected`, and shows a banner. **Reconnect** (and the same
+  attempt once on app resume, or on opening a cached session whose last turn is `disconnected`
+  or `streaming`) calls `GET /chat/stream/resume` with the cached `turn_id` and `lastSeq`; it
+  never calls `streamChat` or `createSession`. The turn is `resuming` with the composer disabled
+  until the first replayed frame moves it to `streaming` (or straight to a terminal state), the
+  replay and live tail feed the same turn, and after every resumed stream the app refetches
+  `GET /sessions/{id}` so server truth replaces the open turns. One user bubble, one answer, no
+  duplicated tool card.
+- **Never invent an answer.** On `no_resumable_turn` (or any non-200 answer to the resume) the
+  app drops the cut turn's unconfirmed tail, reloads `GET /sessions/{id}`, keeps the user message
+  and marks the turn `incomplete` with the note `Interrupted — the server no longer holds this
+  turn`; answered `ask_user`/`consent_requested` cards survive the reconcile.
 - An `error` frame keeps its text and code (`max_iterations` gets its own headline), leaves the
-  session usable, and offers Retry.
+  session usable, and offers Retry. `retryLast()` is only for `incomplete`/`failed` turns and is
+  not wired to the Reconnect banner.
 - A stream that ends without `done` is `incomplete`: the parts stay, and the note says the
   closing metadata is what is missing.
-- `/health` is the only call the app makes without the user starting it: on the pairing test,
-  when the Status screen is built, and on app resume. No analytics, no push, no background
-  polling, no local cache of history.
+- Unpair removes the pairing and every `cortex.cache.*` key with it. There is no background
+  polling and no websocket: `/health` is the only call the app makes without the user starting
+  it (on the pairing test, when the Status screen is built, and on app resume). No analytics, no
+  push.
 - Android's back gesture and the app bar both pop; predictive back is enabled in the manifest.
 
 ## Verification
@@ -314,7 +343,7 @@ answers with a recording sink.
 cd mobile
 flutter pub get
 flutter analyze          # no issues
-flutter test             # 122 tests
+flutter test             # 145 tests
 flutter build apk --release
 ```
 
@@ -329,22 +358,29 @@ What the tests pin, by file:
 | Test | Pins |
 |---|---|
 | `sse_parser_test.dart` | chunk-split frames, multi-line data, `\r\n` split across chunks, comments, EOF with and without a blank line, unknown event types, non-JSON data, every wire name and the `done` renames |
-| `api_client_test.dart` | bearer header and base path, per-route URLs and shapes, the goal union, non-2xx and transport errors, frame decoding across chunk boundaries |
+| `api_client_test.dart` | bearer header and base path, per-route URLs and shapes, the goal union, non-2xx and transport errors, frame decoding across chunk boundaries, `resumeTurn`'s route/query/auth and the pre-stream `404 no_resumable_turn` |
 | `consent_options_test.dart` | the Dart list equals `CONSENT_OPTIONS` read from the Python source, in order |
-| `chat_turn_test.dart` | delta append into one run, caret, thinking without a bubble, markdown arriving mid-stream (half a fence, then a closed one) with no marker drawn and the caret at the end, tool card start→done with duration and mark, expansion, consent options equal `CONSENT_OPTIONS` and the exact label sent on the same session, ask_user chips plus free text, error frame leaves the session usable, Retry, EOF without `done`, dropped connection and Reconnect, text scale 2.0 on 320 dp without overflow, 48 dp targets and labels |
+| `chat_turn_test.dart` | delta append into one run, caret, thinking without a bubble, markdown arriving mid-stream (half a fence, then a closed one) with no marker drawn and the caret at the end, tool card start→done with duration and mark, expansion, consent options equal `CONSENT_OPTIONS` and the exact label sent on the same session, ask_user chips plus free text, error frame leaves the session usable, Retry, EOF without `done`, dropped connection and Reconnect, reconnect resumes via `/chat/stream/resume` without resending, the `resuming` state moving on the first replayed frame, `no_resumable_turn` reconciling from server history, cached turns under the saved banner until the server answers, answered ask/consent cards surviving a resume, app resume attempting the resume once, text scale 2.0 on 320 dp without overflow, 48 dp targets and labels |
+| `history_cache_test.dart` | the versioned codec round-trip of every part, answered state and cursor, the token-free payload, unpair clearing every `cortex.cache.*` key, another `baseUrl` ignored and corrupt/old-version JSON discarded, the stale mark and its reconciliation with server truth, and the three-opened-sessions bound |
 | `markdown_test.dart` | the block subset (paragraphs and their line breaks, headings 1–3, bullet and numbered lists, quotes, fenced code with its language and indentation), the inline subset (code span, strong, emphasis, http link), an unsafe scheme reduced to its label, and the two streaming prefixes: an unterminated fence runs to the end, an unterminated marker stays literal |
 | `markdown_view_test.dart` | structure drawn with no marker visible, strong/emphasis as styles, a fenced block selectable on its own horizontal scroll view, a long URL at text scale 2.0 on 320 dp, a link handed to the injected opener with its exact URL, an unterminated fence and a half-emphasis marker mid-stream |
 | `mascot_test.dart` | the four states' assets and semantics, the ring colours, breathing (and stillness on error), reduced motion, the four presence states, haptics on state change and silence when the system setting is off |
 | `design_system_test.dart` | contrast in both themes, token ordering, the no-magic-numbers scan, the mascot files |
 | `pairing_test.dart` | validation, the component list from the test connection, save and unpair of both halves |
-| `sessions_goals_test.dart` | session list with last activity, open into chat, end and resume in place, goal list, creation, and polling that stops at a terminal status |
+| `sessions_goals_test.dart` | session list with last activity, open into chat, end and resume in place, cached sessions under the saved banner when offline, goal list, creation, and polling that stops at a terminal status |
+| `offline_resume_demo_test.dart` | the lib demo of AC-7..AC-11: cache-first open under the saved banner then reconcile with server truth, the token-free/scoped/unpair-cleared cache, reconnect resuming without resending, `no_resumable_turn` reconcile from history, answered ask/consent cards surviving a resume and app resume attempting the resume once |
 | `think_split_test.dart` | tags cut across deltas, a partial tag that never leaks into the answer, a block that never closes, `flush`, and the stream agreeing with the complete-text split |
 | `chat_reasoning_test.dart` | the tag never reaches the answer, a `done` frame with an inline block, and a reopened session splitting its stored messages |
 
 ## Not done (deferred, not hidden)
 
-- iOS, push notifications, voice, local caching of history, the minions admin surface — out of
-  scope by the ticket.
+- iOS, push notifications, voice, the minions admin surface — out of scope by the ticket.
+- Offline composing and queued sending: a message sent with no connection fails honestly and is
+  not queued for later. Only the sessions list and the turns of the last three opened sessions
+  are cached; the Goals and Status screens stay live-only with their existing error states.
+- Multi-worker server deployments: the turn buffer and resume contract are process-local in the
+  single uvicorn process (ADR-0035). After a server restart or on another worker a resume answers
+  `no_resumable_turn` and the app reconciles from server history.
 - Syntax highlighting per language, LaTeX, mermaid and embedded HTML in an answer — out of scope,
   and not implied by the markdown subset above.
 - The release APK has been built but not run on a physical device or emulator: this environment
