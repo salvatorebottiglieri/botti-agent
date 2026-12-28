@@ -65,6 +65,9 @@ class FakeCortexApi implements CortexApi {
   /// Set to fail the next session creation, to test the error path.
   CortexApiException? createSessionError;
 
+  /// How many times the app asked for a new session.
+  int createSessionCalls = 0;
+
   StreamController<TurnEvent>? _stream;
 
   /// The live turn stream, for the test to emit frames into.
@@ -99,6 +102,7 @@ class FakeCortexApi implements CortexApi {
 
   @override
   Future<Session> createSession() async {
+    createSessionCalls++;
     final error = createSessionError;
     if (error != null) {
       createSessionError = null;

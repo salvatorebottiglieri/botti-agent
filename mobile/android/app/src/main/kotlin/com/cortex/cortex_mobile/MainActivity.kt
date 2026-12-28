@@ -1,10 +1,14 @@
 package com.cortex.cortex_mobile
 
+import android.content.Intent
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var pendingTab: String? = null
+    private var launchChannel: MethodChannel? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         // The Flutter engine does not surface Android's "touch feedback"
@@ -20,5 +24,39 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        // Launcher shortcuts (see lib/src/platform/launch_source.dart):
+        // a cold start answers `initialTab` once; a warm `onNewIntent`
+        // invokes `openTab` into Dart.
+        pendingTab = LaunchIntents.tabIdFrom(intent)
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cortex/launch")
+        launchChannel = channel
+        channel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "initialTab" -> {
+                    result.success(pendingTab)
+                    pendingTab = null
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val tab = LaunchIntents.tabIdFrom(intent) ?: return
+        val channel = launchChannel
+        if (channel == null) {
+            pendingTab = tab
+        } else {
+            channel.invokeMethod("openTab", tab)
+        }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        launchChannel?.setMethodCallHandler(null)
+        launchChannel = null
+        super.cleanUpFlutterEngine(flutterEngine)
     }
 }

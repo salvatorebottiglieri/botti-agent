@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'design/mascot.dart';
 import 'design/theme.dart';
+import 'src/state/launch_controller.dart';
 import 'src/state/providers.dart';
 import 'src/state/tabs.dart';
 import 'src/ui/home_shell.dart';
@@ -20,6 +21,8 @@ class CortexApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final pairing = ref.watch(pairingProvider);
     final mode = ref.watch(themeModeProvider);
+    // Installs the shortcut listener and consumes any cold-start tab.
+    ref.watch(launchControllerProvider);
 
     final Widget home;
     if (pairing.isLoading && !pairing.hasValue) {

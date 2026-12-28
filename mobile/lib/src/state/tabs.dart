@@ -8,6 +8,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 /// The shell's four surfaces.
 enum HomeTab { chat, sessions, goals, status }
 
+/// Maps a launcher shortcut id (`cortex://tab/<id>`) to its tab; unknown or
+/// missing ids select nothing.
+HomeTab? homeTabFromShortcutId(String? id) {
+  return switch (id) {
+    'chat' => HomeTab.chat,
+    'goals' => HomeTab.goals,
+    'status' => HomeTab.status,
+    _ => null,
+  };
+}
+
 /// The selected tab.
 final NotifierProvider<TabController, HomeTab> tabProvider =
     NotifierProvider<TabController, HomeTab>(TabController.new);
