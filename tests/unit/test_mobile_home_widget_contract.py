@@ -41,6 +41,7 @@ KOTLIN_FILES = (
     "WidgetSnapshot.kt",
     "WidgetHealthClient.kt",
     "CortexWidgetProvider.kt",
+    "VoiceBridge.kt",
 )
 
 #: The declared Dart areas and the edges the module map allows.
@@ -74,7 +75,16 @@ WIDGET_DART_FILES = (
     "lib/src/state/widget_presence.dart",
     "lib/src/state/presence.dart",
 )
-EXPECTED_DEPS = {"http", "flutter_riverpod", "flutter_secure_storage", "shared_preferences", "url_launcher"}
+# Home widget added no dependency; mobile-notifications (#249) added the two push plugins.
+EXPECTED_DEPS = {
+    "http",
+    "flutter_riverpod",
+    "flutter_secure_storage",
+    "shared_preferences",
+    "url_launcher",
+    "flutter_local_notifications",
+    "unifiedpush",
+}
 EXPECTED_DEV_DEPS = {"flutter_lints"}
 FORBIDDEN_FEATURE_TEST_TOKENS = ("MethodChannel(", "SystemLaunchSource(", "SystemWidgetBridge(")
 POLL_BANNED = ("AlarmManager", "JobScheduler", "WorkManager", "postDelayed", "scheduleAtFixedRate")
@@ -291,7 +301,11 @@ def _dart_store_offenders(sources: dict[str, str]) -> list[str]:
             offenders.append(f"{path} names the native widget preferences")
         if "getSharedPreferences" in source:
             offenders.append(f"{path} calls getSharedPreferences")
-        if path not in ("lib/src/storage/pairing_store.dart", "lib/main.dart") and (
+        if path not in (
+            "lib/src/storage/pairing_store.dart",
+            "lib/src/storage/push_subscription_store.dart",
+            "lib/main.dart",
+        ) and (
             "SharedPreferences" in source or "FlutterSecureStorage" in source
         ):
             offenders.append(f"{path} touches device storage directly")
@@ -472,7 +486,11 @@ def _assert_shortcuts() -> None:
 def _assert_manifest() -> None:
     manifest = _manifest_root()
     permissions = [node.get(f"{ANDROID}name") for node in manifest.findall("uses-permission")]
-    assert permissions == ["android.permission.INTERNET"], f"permissions are {permissions!r}"
+    assert permissions == [
+        "android.permission.INTERNET",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.POST_NOTIFICATIONS",
+    ], f"permissions are {permissions!r}"
 
     activity = _manifest_activity()
     assert activity.get(f"{ANDROID}exported") == "true"
@@ -1524,11 +1542,14 @@ def test_invariant_n5_cross_module_channels_only() -> None:
             "clearServerState",
             "EventChannel",
         ):
+            if needle == "EventChannel" and path == "lib/src/platform/voice.dart":
+                continue  # voice input/read-aloud owns its own event channels (#253)
             assert needle not in source, f"{path} bypasses the channel via {needle}"
     # Native never opens Dart storage; only the widget module writes the prefs.
     kotlin_sources = _kotlin_sources()
     for name, source in kotlin_sources.items():
-        assert "EventChannel" not in source
+        if name != "VoiceBridge.kt":
+            assert "EventChannel" not in source
         assert "OnSharedPreferenceChangeListener" not in source
         assert "registerOnSharedPreferenceChangeListener" not in source
         if name != "WidgetSnapshot.kt":

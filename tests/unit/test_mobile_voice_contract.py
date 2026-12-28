@@ -36,6 +36,7 @@ ANDROID = "{http://schemas.android.com/apk/res/android}"
 ALLOWED_PERMISSIONS = {
     "android.permission.INTERNET",
     "android.permission.RECORD_AUDIO",
+    "android.permission.POST_NOTIFICATIONS",
 }
 VOICE_QUERY_ACTIONS = (
     "android.intent.action.PROCESS_TEXT",
@@ -73,12 +74,15 @@ DESIGN_SIGNATURES = (
     "result: MethodChannel.Result)",
     "private fun stopSpeaking(result: MethodChannel.Result)",
 )
+# Voice added no package; mobile-notifications (#249) added the two push plugins.
 EXPECTED_DEPENDENCIES = {
     "http",
     "flutter_riverpod",
     "flutter_secure_storage",
     "shared_preferences",
     "url_launcher",
+    "flutter_local_notifications",
+    "unifiedpush",
 }
 EXPECTED_DEV_DEPENDENCIES = {"flutter_lints"}
 SERVER_VOICE_WORD = re.compile(r"\b(?:speech|tts|voice|text_to_speech)\b", re.IGNORECASE)
@@ -139,7 +143,7 @@ def test_manifest_declares_record_audio_and_voice_queries() -> None:
     permissions = [
         element.get(f"{ANDROID}name") for element in manifest.findall("uses-permission")
     ]
-    assert len(permissions) == 2, f"expected exactly two permissions, found {permissions}"
+    assert len(permissions) == 3, f"expected exactly three permissions, found {permissions}"
     assert set(permissions) == ALLOWED_PERMISSIONS, (
         f"uses-permission is {permissions}, expected {sorted(ALLOWED_PERMISSIONS)}"
     )
@@ -324,7 +328,7 @@ def test_no_server_voice_route_or_new_dart_dependency() -> None:
         element.get(f"{ANDROID}name") for element in manifest.findall("uses-permission")
     ]
     assert set(permissions) <= ALLOWED_PERMISSIONS, (
-        f"manifest permissions exceed INTERNET + RECORD_AUDIO: {permissions}"
+        f"manifest permissions exceed INTERNET + RECORD_AUDIO + POST_NOTIFICATIONS: {permissions}"
     )
 
 

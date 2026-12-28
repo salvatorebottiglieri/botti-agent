@@ -4,6 +4,10 @@
     <!-- Dictation records speech only when the user taps the microphone; TTS
          needs no runtime permission. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <!-- Android 13+ runtime permission for the local notifications the app raises
+         when a turn or a goal ends while it is in the background. Asked for after
+         pairing with an in-app rationale (see lib/src/ui/notifications_rationale.dart). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
 
     <application
         android:label="Cortex"

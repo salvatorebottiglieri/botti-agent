@@ -53,17 +53,21 @@ FLUTTER_COMMAND = [
 
 OUTPUT_TAIL = 6000
 
+# Voice added no package; mobile-notifications (#249) added the two push plugins.
 EXPECTED_DEPENDENCIES = {
     "flutter_riverpod",
     "flutter_secure_storage",
     "http",
     "shared_preferences",
     "url_launcher",
+    "flutter_local_notifications",
+    "unifiedpush",
 }
 EXPECTED_DEV_DEPENDENCIES = {"flutter_lints"}
 EXPECTED_PERMISSIONS = {
     "android.permission.INTERNET",
     "android.permission.RECORD_AUDIO",
+    "android.permission.POST_NOTIFICATIONS",
 }
 SERVER_VOICE_WORD = re.compile(r"\b(?:speech|tts|voice|text_to_speech)\b", re.IGNORECASE)
 
@@ -306,7 +310,7 @@ def scaffold_problems(root: Path) -> list[str]:
         permissions = [
             node.get(f"{ANDROID}name") for node in manifest.findall("uses-permission")
         ]
-        if len(permissions) != 2 or set(permissions) != EXPECTED_PERMISSIONS:
+        if len(permissions) != 3 or set(permissions) != EXPECTED_PERMISSIONS:
             problems.append(
                 "manifest permissions are "
                 + (", ".join(str(name) for name in permissions) or "none")

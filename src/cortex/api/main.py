@@ -22,6 +22,7 @@ from cortex.api.routes import (
     goals_router,
     health_router,
     minions_router,
+    notifications_router,
     sessions_router,
 )
 from cortex.config.models import Settings
@@ -108,6 +109,7 @@ def create_api_app(settings: Settings) -> FastAPI:
     app.include_router(sessions_router)
     app.include_router(goals_router)
     app.include_router(minions_router)
+    app.include_router(notifications_router)
 
     # Root endpoint
     @app.get("/", tags=["root"])

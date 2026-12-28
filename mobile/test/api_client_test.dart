@@ -294,6 +294,139 @@ void main() {
     );
   });
 
+  group('notification routes', () {
+    test('registerPushSubscription POSTs the endpoint and omits a null device label', () async {
+      late String method;
+      late String path;
+      late Map<String, dynamic> sent;
+      final api = apiWith(
+        MockClient((request) async {
+          method = request.method;
+          path = request.url.path;
+          sent = jsonDecode(request.body) as Map<String, dynamic>;
+          return http.Response(
+            jsonEncode(<String, Object?>{
+              'id': 'sub-1',
+              'endpoint': 'https://ntfy.example/topic',
+              'device_label': null,
+              'created_at': '2026-01-01T00:00:00Z',
+              'updated_at': '2026-01-01T00:00:00Z',
+            }),
+            200,
+          );
+        }),
+      );
+
+      final subscription = await api.registerPushSubscription(
+        endpoint: 'https://ntfy.example/topic',
+      );
+      expect(method, 'POST');
+      expect(path, '/notifications/subscriptions');
+      expect(sent, <String, Object?>{'endpoint': 'https://ntfy.example/topic'});
+      expect(subscription.id, 'sub-1');
+      expect(subscription.endpoint, 'https://ntfy.example/topic');
+      expect(subscription.deviceLabel, isNull);
+
+      await api.registerPushSubscription(
+        endpoint: 'https://ntfy.example/topic',
+        deviceLabel: 'Pixel',
+      );
+      expect(sent, <String, Object?>{
+        'endpoint': 'https://ntfy.example/topic',
+        'device_label': 'Pixel',
+      });
+    });
+
+    test('removePushSubscription accepts 204 and 404 and throws on 500', () async {
+      final calls = <String>[];
+      var status = 204;
+      final api = apiWith(
+        MockClient((request) async {
+          calls.add('${request.method} ${request.url.path}');
+          return http.Response('', status);
+        }),
+      );
+
+      await api.removePushSubscription('sub-1');
+      status = 404;
+      await api.removePushSubscription('sub-1');
+      expect(calls, <String>[
+        'DELETE /notifications/subscriptions/sub-1',
+        'DELETE /notifications/subscriptions/sub-1',
+      ]);
+
+      status = 500;
+      await expectLater(
+        api.removePushSubscription('sub-1'),
+        throwsA(isA<CortexApiException>().having((e) => e.statusCode, 'statusCode', 500)),
+      );
+    });
+
+    test('pendingConsent answers the frozen card, null on 404 and throws on other errors',
+        () async {
+      final calls = <String>[];
+      var status = 200;
+      final api = apiWith(
+        MockClient((request) async {
+          calls.add('${request.method} ${request.url.path}');
+          if (status == 200) {
+            return http.Response(
+              jsonEncode(<String, Object?>{
+                'session_id': 'session-1',
+                'tool_name': 'shell',
+                'tool_call_id': 'call-9',
+                'question': 'Approve shell to run rm -rf build/cache?',
+                'options': <String>['approve', 'approve for this session', 'deny'],
+              }),
+              200,
+            );
+          }
+          return http.Response(
+            jsonEncode(<String, Object?>{
+              'detail': <String, Object?>{'error': 'not_found', 'detail': 'No pending consent'},
+            }),
+            status,
+          );
+        }),
+      );
+
+      final consent = await api.pendingConsent('session-1');
+      expect(calls, <String>['GET /sessions/session-1/pending-consent']);
+      expect(consent, isNotNull);
+      expect(consent!.sessionId, 'session-1');
+      expect(consent.toolName, 'shell');
+      expect(consent.toolCallId, 'call-9');
+      expect(consent.question, 'Approve shell to run rm -rf build/cache?');
+      expect(consent.options, <String>['approve', 'approve for this session', 'deny']);
+
+      status = 404;
+      expect(await api.pendingConsent('session-1'), isNull);
+
+      status = 500;
+      await expectLater(
+        api.pendingConsent('session-1'),
+        throwsA(isA<CortexApiException>().having((e) => e.statusCode, 'statusCode', 500)),
+      );
+    });
+
+    test('PushSubscription and PendingConsent parse leniently when fields are missing', () {
+      final subscription = PushSubscription.fromJson(<String, dynamic>{});
+      expect(subscription.id, '');
+      expect(subscription.endpoint, '');
+      expect(subscription.deviceLabel, isNull);
+
+      final consent = PendingConsent.fromJson(<String, dynamic>{
+        'session_id': 's',
+        'options': <Object?>['approve', 42],
+      });
+      expect(consent.sessionId, 's');
+      expect(consent.toolName, '');
+      expect(consent.question, '');
+      expect(consent.options, <String>['approve']);
+      expect(PendingConsent.fromJson(<String, dynamic>{}).options, isEmpty);
+    });
+  });
+
   test('Goal model: a result shape carries the message and iterations', () {
     final goal = Goal.fromResultJson(<String, dynamic>{
       'goal_id': 'g1',

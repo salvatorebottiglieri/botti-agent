@@ -34,6 +34,9 @@ class EventTypes(StrEnum):
     GOAL_FAILED = "goal.failed"
     GOAL_RESUMED = "goal.resumed"
 
+    # ─── Consent ──────────────────────────────────────────────
+    CONSENT_REQUESTED = "consent.requested"
+
     # ─── Rules ────────────────────────────────────────────────
     RULE_PROMOTED = "rule.promoted"
 

@@ -4,6 +4,7 @@ library;
 
 import 'package:cortex_mobile/app.dart';
 import 'package:cortex_mobile/src/api/models.dart';
+import 'package:cortex_mobile/src/state/notification_center.dart';
 import 'package:cortex_mobile/src/state/providers.dart';
 import 'package:cortex_mobile/src/storage/pairing_store.dart';
 import 'package:cortex_mobile/src/ui/chat/chat_screen.dart';
@@ -26,6 +27,9 @@ Future<FakeCortexApi> pumpApp(WidgetTester tester, FakeCortexApi api) async {
     ProviderScope(
       overrides: <Override>[
         pairingStoreProvider.overrideWithValue(MemoryPairingStore(_pairing)),
+        pushSubscriptionStoreProvider.overrideWithValue(
+          MemoryPushSubscriptionStore(rationaleShown: true),
+        ),
         cortexApiProvider.overrideWithValue(api),
       ],
       child: const CortexApp(),

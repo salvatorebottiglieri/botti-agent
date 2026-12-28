@@ -98,7 +98,16 @@ EXPECTED_SHORTCUTS = {
     "goals": ("shortcut_goals", "Goals", "goals"),
     "status": ("shortcut_status", "Status", "status"),
 }
-EXPECTED_DEPS = {"http", "flutter_riverpod", "flutter_secure_storage", "shared_preferences", "url_launcher"}
+# Home widget added no dependency; mobile-notifications (#249) added the two push plugins.
+EXPECTED_DEPS = {
+    "http",
+    "flutter_riverpod",
+    "flutter_secure_storage",
+    "shared_preferences",
+    "url_launcher",
+    "flutter_local_notifications",
+    "unifiedpush",
+}
 POLL_BANNED = ("AlarmManager", "JobScheduler", "WorkManager", "postDelayed", "scheduleAtFixedRate")
 FORBIDDEN_FEATURE_TOKENS = ("MethodChannel(", "SystemLaunchSource(", "SystemWidgetBridge(")
 WIDGET_DART_FILES = (
@@ -307,7 +316,15 @@ def check_shortcuts(root: Path) -> None:
 def check_manifest(root: Path) -> None:
     manifest = ET.parse(android_main(root) / "AndroidManifest.xml").getroot()
     permissions = [node.get(f"{ANDROID}name") for node in manifest.findall("uses-permission")]
-    expect(permissions == ["android.permission.INTERNET"], f"permissions are {permissions!r}")
+    expect(
+        permissions
+        == [
+            "android.permission.INTERNET",
+            "android.permission.RECORD_AUDIO",
+            "android.permission.POST_NOTIFICATIONS",
+        ],
+        f"permissions are {permissions!r}",
+    )
     application = manifest.find("application")
     expect(application is not None, "manifest has no <application>")
     assert application is not None
