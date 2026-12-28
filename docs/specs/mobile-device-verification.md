@@ -284,3 +284,7 @@ The states are documented outcomes in the checklist's results table, not code en
 | Target | Approved | Digest | Signature |
 |---|---|---|---|
 | Design answers | 2026-12-28, owner in chat — "Sessione prepara, tu provi (Recommended)" | sha256:570c4d7e67b260208ffc330ff1001c686c4de3bb84d5f95c319b4f0c19dbf7e4 | sig:rmT7LEW6Uy4nl8IolUwbgIWYdmuwI4SwNEp3ILaO9nrHMgLhzNjiLeUQThizv6TCJTOAiRvHefS/SziZ1MeqDQ== |
+
+## Tickets
+
+- #268 — Mobile device verification: owner checklist, preflight and live-instance checks. Blocked by: none. One ticket because the review level is `low` with `Tickets: 1`: delivers the owner checklist in `docs/verification/mobile-device-verification.md` and `tests/app/demo/mobile-device-verification.sh` (`preflight`, `live`, `live --fixture`), runs the automated checks on the branch and records the paste-ready result block in the checklist; the physical-device pass and the `docs/specs/mobile-app.md` § *Not done* closing update stay with the owner.
