@@ -261,6 +261,174 @@ Premises 2–3).
 - `docs/models/mobile-offline-resume.md`: the as-built model, generated from this spec's design
   snapshot when the implementation lands.
 
+## System Architecture
+
+### Module map
+
+| Module | Bounded context (`CONTEXT.md`) | Published interface | Owns (stored data) | Depends on | Publishes events |
+|---|---|---|---|---|---|
+| `execution` (`cortex.execution`) | Agentic Loop · Turn buffer | `ExecutionModule` (adds `start_turn(session_id, message, *, max_iterations, stream, trace_enabled) -> TurnStream` and `resume_turn(session_id, turn_id, after) -> TurnStream`), `TurnBuffer` (design-time, via the module door) | the turn buffer (process memory, not persisted) | `agentic` (the loop), `trace` (unchanged capture), `sessions` (through the loop) | — |
+| `api` (`cortex.api`) | — (route layer) | `POST /chat/stream`, `GET /chat/stream/resume` | — | `execution` (through the door), `sessions` (unchanged), `interaction` | — |
+| `sessions` (`cortex.sessions`) | — | `SessionRepository` / `GET /sessions/{id}` (unchanged) | the conversation (`messages`, `sessions`) | — | — |
+| `trace` (`cortex.trace`) | Trace & Audit | unchanged (`TraceRecorder`, `PostgresTraceRepository`) | `loop_events` | — | — |
+| `mobile` (Flutter app, `mobile/`) | Mobile client | consumes the HTTP API only | the history cache on the device (`cortex.cache.*`, not a server store) | `api` (over HTTP) | — |
+| `loop_events` | see `trace` | — | — | — | — |
+
+```mermaid
+flowchart LR
+  mobile --> api
+  api --> execution
+  api --> sessions
+  execution --> trace
+```
+
+No new module and no new cross-module edge: `api --> execution` exists today through `ExecutionModule`,
+and the new entries (`start_turn`, `resume_turn`, the turn buffer) are published through the
+`cortex.execution` door. The only shape change to the fitness function is one `protected` contract
+(`execution internals are private to execution`: `cortex.execution.turns` and
+`cortex.execution.module` are importable only by `cortex.execution`, `cortex.main` and `cortex.cli` —
+today every `api`/`interaction` reference is type-only and excluded by
+`exclude_type_checking_imports`). `trace` is untouched: the turn buffer is not a trace store and
+no `loop_events` row is read or written by the resume path.
+
+### Model
+
+The flow, sequence and state diagrams live in the spec's `## Model` (below); this section owns the
+contracts they refer to and does not duplicate them.
+
+### Endpoint contracts
+
+```text
+POST /chat/stream
+  Request:  { message: string, session_id?: UUID, max_iterations?: int, stream?: bool }  (unchanged)
+  Response: text/event-stream; EVERY frame carries `id: <seq>` (integer, per turn, from 1)
+            seq 1: event: turn   data: { turn_id: UUID, session_id: UUID }
+            then the shipped frames, names and payload fields unchanged:
+              thinking | text | tool_start | tool_done | ask_user | consent_requested | done | error
+  Errors:   401 — unauthorized
+            404 { error: "not_found", detail: "Session not found" } — unknown session_id (before the stream)
+            422 — validation error
+  Behaviour: the turn runs detached from the connection (asyncio.Task in execution with a strong
+             reference); a client disconnect stops the reader, not the turn. Frames are appended to
+             the session's turn buffer as they are produced. Starting a turn supersedes the
+             session's previous buffer (the previous turn's attached clients keep their frames).
+
+GET /chat/stream/resume?session_id=<uuid>&turn_id=<uuid>&after=<integer>
+  Response: text/event-stream; replays buffered frames with seq > after, then, while the turn is
+            still running, continues live with the same frames (id: <seq>) until the terminal
+            frame (done | error), which ends the stream.
+  Errors:   401 — unauthorized
+            404 { error: "no_resumable_turn", detail: … } — BEFORE the stream starts when the
+                 session has no buffer, the buffer is expired or superseded, its turn_id differs
+                 from `turn_id`, or `after` is past the last buffered frame
+            404 { error: "not_found", detail: "Session not found" } — unknown session_id
+            422 — missing or malformed session_id / turn_id / after
+
+GET /sessions/{id}?limit=50   (existing, unchanged; the client's fallback truth)
+  Response: { session: Session, messages: Message[] } — the server's persisted conversation
+```
+
+### Data model
+
+**Database: no change.** No migration; `loop_events` (007) and `messages` keep their schema and
+their writers. The turn buffer is process memory, not a table.
+
+**Turn buffer (server, `cortex.execution`, in memory, per session):**
+
+```text
+TurnBuffer
+  session_id : UUID
+  turn_id    : UUID            generated per turn by the server; the buffer's identity
+  user_message : string        the turn's user message (for diagnostics, never re-sent)
+  frames     : ordered list of (seq: int from 1, event: string, data: object)
+  state      : Running | Complete | Expired
+  terminal_at : instant | null  when the terminal frame (done | error) was stored
+Bounds (constants pinned in phase 5, not in this phase):
+  MAX_FRAMES = <n>              a full buffer stops accepting frames (resumable up to the cap)
+  TTL         = <duration>      after terminal_at (or after the last frame for a stuck turn)
+  ONE buffer per session        a new turn supersedes the previous buffer
+  expiry is lazy: checked on access (resume / new turn), no background sweeper
+```
+
+**History cache (device, `mobile/`, `shared_preferences`, versioned JSON under `cortex.cache.*`):**
+
+```json
+{
+  "version": 1,
+  "baseUrl": "http://192.168.1.10:8000",
+  "cachedAt": "2026-12-28T14:02:11Z",
+  "sessions": [ { "id": "…", "state": "active", "lastActivityAt": "…", "traceEnabled": false } ],
+  "turns": {
+    "<sessionId>": {
+      "turnId": "turn-7",
+      "serverTurnId": "<uuid | null>",
+      "lastSeq": 4,
+      "status": "disconnected",
+      "reasoning": "…",
+      "note": "The connection dropped mid-turn. …",
+      "done": null,
+      "parts": [ { "kind": "text", "id": "…", "text": "…" },
+                 { "kind": "tool", "id": "…", "toolName": "file_read", "success": true },
+                 { "kind": "ask", "id": "…", "question": "…", "options": ["…"], "answer": null },
+                 { "kind": "consent", "id": "…", "toolName": "…", "answer": "approve" },
+                 { "kind": "error", "id": "…", "message": "…", "code": null } ]
+    }
+  }
+}
+```
+
+No token, no header and no credential field exists in the cache; the token stays in
+`flutter_secure_storage` (`cortex.token`). An entry whose `baseUrl` differs from the current pairing,
+whose `version` differs from the client's, or that fails to parse is discarded, never rendered and
+never fatal. Unpair removes every `cortex.cache.*` key together with the pairing.
+
+### System invariants
+
+| Invariant (law) | Negation → test | Verified in |
+|---|---|---|
+| It must always be true that every frame of a turn carries `id: <seq>`, that seq starts at 1 and rises by exactly 1 with no gap or duplicate, and that the turn's first frame is the `turn` frame carrying its `turn_id` and `session_id` | a frame without `id:`, a repeated or skipped seq, or a first frame that is not `turn` | `tests/unit/api/test_chat_stream_resume.py::test_frame_ids_are_monotonic_and_open_with_turn` |
+| It must always be true that a turn outlives its HTTP connection: after the client closes mid-turn the loop runs to its terminal frame and the buffer holds it | closing the response mid-turn leaves the buffer with no terminal frame (the turn cancelled with the reader) | `tests/unit/api/test_chat_stream_resume.py::test_disconnect_does_not_stop_the_turn` |
+| It must always be true that resume after `after=N` yields exactly the frames `seq > N`, then the live tail while the turn runs, with no gap and no duplicate across the join | a frame with `seq <= N` replayed, a missing frame between N and the buffer's end, or the same seq twice | `tests/unit/api/test_chat_stream_resume.py::test_resume_replays_after_cursor_then_live` |
+| It must always be true that `no_resumable_turn` is answered exactly when the session has no live or retained buffer for that `turn_id` (absent, expired, superseded, wrong `turn_id`, `after` past the last frame) | a 200 stream for an absent/expired/superseded/wrong turn or a cursor past the end, or a 404 for a live matching turn | `tests/unit/api/test_chat_stream_resume.py::test_no_resumable_turn_is_exact` |
+| It must always be true that a resume appends no user message to the session's history and re-issues no tool call: the turn's work runs once | a new `messages` row or a second tool invocation caused by a resume request | `tests/unit/api/test_chat_stream_resume.py::test_resume_does_not_restart_the_turn` |
+| It must always be true that a session has at most one buffer and a new turn supersedes the previous one: the superseded `turn_id` answers `no_resumable_turn` | two buffers for one session, or a superseded turn still resumable | `tests/unit/execution/test_turn_buffer.py::test_new_turn_supersedes_older_buffer` |
+| It must always be true that a buffer is bounded in frames and in time: no more than `MAX_FRAMES` stored, and never resumable after `TTL` from `terminal_at` (injected clock) | more stored frames than the cap, or a buffer still resumable past its TTL | `tests/unit/execution/test_turn_buffer.py::test_frame_cap_and_ttl_expire_lazily` |
+| It must always be true that the turn buffer and `loop_events` never mix: an untraced session is resumable, the buffer's frames are clear text, and no buffer write reaches the database | a `loop_events` row written because of a turn buffer or a resume, a resume failing on an untraced session, or a pseudonymized payload in the buffer | `tests/unit/api/test_chat_stream_resume.py::test_untraced_session_resumes_and_loop_events_stay_empty` |
+| It must always be true that the shipped wire contract is unchanged: every frame after `turn` keeps its event name and payload fields, and an older client that ignores the `turn` event and the `id:` field still reads the stream | any shipped frame whose name or payload keys differ from `test_chat_stream.py`'s contract | `tests/unit/api/test_chat_stream_resume.py::test_existing_frames_unchanged` |
+| It must always be true that `cortex.api` reaches the turn buffer only through the `cortex.execution` published door | an import of `cortex.execution.turns` or `cortex.execution.module` outside `cortex.execution`, `cortex.main` and `cortex.cli` | `pyproject.toml` contract *execution internals are private to execution*, run by `uv run lint-imports` in CI job `Boundaries` |
+| It must always be true that the history cache holds no credential: no token value and no auth header appears in the serialized cache | the paired token string or a header key present anywhere in the cache payload | `mobile/test/history_cache_test.dart::test_cache_never_contains_the_token` |
+| It must always be true that unpair removes the saved history with the pairing: no `cortex.cache.*` key remains afterwards | any cache key remaining after `PairingController.unpair` | `mobile/test/history_cache_test.dart::test_unpair_clears_the_cache` |
+| It must always be true that the cache is scoped to one pairing and one schema: an entry written under another `baseUrl` is never rendered, and a version mismatch or malformed payload is discarded without an error | cached turns from another `baseUrl` rendered, or a malformed/old-version entry throwing | `mobile/test/history_cache_test.dart::test_other_server_cache_is_ignored_and_corrupt_is_discarded` |
+| It must always be true that reconnect resumes and never resends: the disconnected action calls the resume route with the cached `turn_id` and `lastSeq`, never `streamChat`/`createSession`, and the resumed turn renders one user bubble and one answer | a `streamChat` or `createSession` call on reconnect, a second user message, or a duplicated text part | `mobile/test/chat_turn_test.dart::test_reconnect_resumes_and_never_resends` |
+| It must always be true that the client never invents an answer: on `no_resumable_turn` or any non-200 resume, the unconfirmed local tail is dropped and the open turns equal the server's persisted history | any text or tool part in the cut turn that is not present in `GET /sessions/{id}`'s messages | `mobile/test/chat_turn_test.dart::test_no_resumable_turn_reconciles_from_history` |
+| It must always be true that cached state is marked stale whenever it is rendered without a successful server answer, and that a successful server answer replaces it and removes the mark | cached turns rendered without the stale banner and `cachedAt`, or the banner remaining after reconciliation | `mobile/test/history_cache_test.dart::test_stale_state_is_marked_and_reconciled` |
+| It must always be true that an intermediate turn state is named: `resuming` while the resume stream is open before its first replayed frame, `streaming` from the first replayed frame, and a terminal state on a tail that ends immediately | a resumed turn never passing through `resuming`, or remaining `resuming` after a terminal frame | `mobile/test/chat_turn_test.dart::test_resuming_moves_on_the_first_replayed_frame` |
+
+### Architecture notes
+
+- **Why the buffer lives in `execution`.** The loop's events are produced inside
+  `ExecutionModule.stream_chat`; the buffer is the tail of that same stream, so the module that
+  owns the loop owns the buffer and publishes the two calls `api` needs (`start_turn`,
+  `resume_turn`). The route encodes frames; it never touches a buffer internal.
+- **Detached turn.** `start_turn` spawns an `asyncio.Task` with a strong reference (the
+  `_spawn_goal_task` pattern) that drains the loop, appends each encoded frame to the buffer and
+  marks the buffer complete on the terminal frame; the HTTP response is a reader. The trace
+  wiring (`trace_enabled and recorder is not None`) stays inside `stream_chat` and is unchanged.
+- **Rejected alternatives** live in ADR-0034 (using `loop_events` as the resume log, client-side
+  replay only, a Postgres `turn_events` table, reusing `POST /sessions/{id}/resume`).
+- **Single process.** One uvicorn process (measured: no `workers` anywhere), so a reconnect
+  request sees the same in-memory buffer; a server restart loses buffers and answers
+  `no_resumable_turn`, which the app reconciles from `GET /sessions/{id}`. Multi-worker is out of
+  scope.
+- **Constants deferred to phase 5:** `MAX_FRAMES`, `TTL`, the cache session cap, the request of
+  the resume stream (already fixed here: `session_id`, `turn_id`, `after`).
+- **Phase-6 test files this section names** (`tests/unit/api/test_chat_stream_resume.py`,
+  `tests/unit/execution/test_turn_buffer.py`, `mobile/test/history_cache_test.dart`, and the new
+  `test_reconnect_resumes_and_never_resends` / `test_no_resumable_turn_reconciles_from_history` /
+  `test_resuming_moves_on_the_first_replayed_frame` cases in `mobile/test/chat_turn_test.dart`)
+  are written in the implementation loop, before the code they pin; the `pyproject.toml` contract
+  in the module-law row is added there too, proven red by a control violation.
+
 ## Testing Decisions
 
 - **Good tests** assert external behaviour at a seam and must go red when the behaviour is
@@ -356,11 +524,15 @@ Premises 2–3).
 | `DevicePairingStore` | symbol | `DevicePairingStore` | `mobile/lib/src/storage/pairing_store.dart:58` |
 | `HomeShell` | symbol | `HomeShell` | `mobile/lib/src/ui/home_shell.dart:25` |
 | `POST /chat/stream` | route | `chat_stream` | `src/cortex/api/routes/chat.py:130` |
+| `GET /sessions/{id}` | route | `get_session` | `src/cortex/api/routes/sessions.py:89` |
+| `ExecutionModule` | symbol | `ExecutionModule` | `src/cortex/execution/module.py:27` |
 | `ExecutionModule.stream_chat` | symbol | `ExecutionModule.stream_chat` | `src/cortex/execution/module.py:110` |
+| `ExecutionModule.start_turn` | symbol | `ExecutionModule.start_turn` (design-time) | `src/cortex/execution/module.py` (not written yet) |
+| `ExecutionModule.resume_turn` | symbol | `ExecutionModule.resume_turn` (design-time) | `src/cortex/execution/module.py` (not written yet) |
 | `TraceRecorder` | symbol | `TraceRecorder` | `src/cortex/trace/recorder.py:77` |
 | `loop_events` | entity | `loop_events` | `migrations/007_traces.sql:11` |
 | `GET /chat/stream/resume` | route | `chat_stream_resume` (design-time) | `src/cortex/api/routes/chat.py` (not written yet) |
-| `TurnBuffer` | entity | `TurnBuffer` (design-time) | `src/cortex/execution/` (not written yet) |
+| `TurnBuffer` | entity | `TurnBuffer` (design-time) | `src/cortex/execution/turns.py` (not written yet) |
 | `HistoryCache` | entity | `HistoryCache` (design-time) | `mobile/lib/src/storage/` (not written yet) |
 
 ### Flow
@@ -369,15 +541,18 @@ Premises 2–3).
 
 ```mermaid
 flowchart LR
-  Phone -->|POST /chat/stream| API
-  API --> TurnTask[Turn task, detached]
+  Phone -->|POST /chat/stream| API[cortex.api]
+  API -->|start_turn| Exec[cortex.execution]
+  Exec --> TurnTask[Turn task, detached]
   TurnTask --> Loop[Agent loop]
-  Loop -->|frames, seq 1..N| Buffer[Turn buffer]
+  Exec -->|seq 1: turn frame| Buffer[Turn buffer]
+  Loop -->|wire frames seq 2..N| Buffer
   Buffer -->|SSE id: seq| Phone
   Phone -.->|connection drops| Buffer
   TurnTask -->|keeps filling| Buffer
-  Phone -->|Reconnect: GET /chat/stream/resume?after=N| API
-  API -->|turn_id matches| Buffer
+  Phone -->|Reconnect: GET /chat/stream/resume with turn_id + after=N| API
+  API -->|resume_turn| Exec
+  Exec -->|turn_id matches| Buffer
   Buffer -->|frames seq > N, then live| Phone
   Buffer -->|done / error| Phone
   Phone -->|GET /sessions/{id}| API
@@ -399,10 +574,72 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-  Reconnect -->|GET /chat/stream/resume| API
-  API -->|404 no_resumable_turn| Screen[Drops unconfirmed tail]
+  Reconnect -->|GET /chat/stream/resume with turn_id + after| API[cortex.api]
+  API -->|resume_turn| Exec[cortex.execution]
+  Exec -->|404 no_resumable_turn| Screen[Drops unconfirmed tail]
   Screen -->|GET /sessions/{id}| API
   API -->|persisted history| Screen2[Turn shown incomplete, server truth only]
+```
+
+### Sequence
+
+#### A cut turn is resumed
+
+```mermaid
+sequenceDiagram
+  participant Phone
+  participant API as cortex.api
+  participant Exec as cortex.execution
+  participant Buffer as Turn buffer
+  participant Loop as Agent loop
+
+  Phone->>API: POST /chat/stream {session_id, message}
+  API->>Exec: start_turn(session_id, message, stream, trace_enabled)
+  Exec->>Buffer: open(session_id, turn_id) — supersedes the session's previous turn
+  Exec->>Loop: stream_chat(...) in a detached asyncio.Task
+  Exec->>Buffer: append seq 1 (event: turn, turn_id)
+  Buffer-->>API: frame seq 1
+  API-->>Phone: id: 1 event: turn {turn_id, session_id}
+  Loop-->>Exec: LoopEvent (thinking, text, tool_start, tool_done, …)
+  Exec->>Buffer: append seq 2..k (wire frame, clear text)
+  Buffer-->>API: frames seq 2..k
+  API-->>Phone: id: 2..k event/name + data
+  Note over Phone,API: connection drops (lift, dead zone)
+  API->>Buffer: stop reading — the turn task keeps running
+  Loop-->>Exec: more LoopEvents
+  Exec->>Buffer: append seq k+1..N
+  Phone->>API: GET /chat/stream/resume?session_id=&turn_id=&after=k
+  API->>Exec: resume_turn(session_id, turn_id, after=k)
+  Exec->>Buffer: replay(turn_id, after=k)
+  Buffer-->>API: frames seq k+1..N, then live tail while running
+  API-->>Phone: id: k+1..N event/name + data
+  Loop-->>Exec: ResponseDoneEvent
+  Exec->>Buffer: append seq N (event: done), mark Complete
+  Buffer-->>API: frame seq N
+  API-->>Phone: id: N event: done
+  Phone->>API: GET /sessions/{id}?limit=50
+  API-->>Phone: persisted session + messages (server truth)
+```
+
+#### Resume answered 404 `no_resumable_turn`
+
+```mermaid
+sequenceDiagram
+  participant Phone
+  participant API as cortex.api
+  participant Exec as cortex.execution
+  participant History as sessions
+
+  Phone->>API: GET /chat/stream/resume?session_id=&turn_id=&after=k
+  API->>Exec: resume_turn(session_id, turn_id, after=k)
+  Exec-->>API: NoResumableTurn (absent, expired, superseded, turn_id mismatch, after past end)
+  API-->>Phone: 404 {"error": "no_resumable_turn"}
+  Phone->>Phone: drop the cut turn's unconfirmed tail
+  Phone->>API: GET /sessions/{id}?limit=50
+  API->>History: get_conversation(session_id, limit=50)
+  History-->>API: session + persisted messages
+  API-->>Phone: 200 session + messages
+  Phone->>Phone: replace open turns, mark the turn incomplete, rewrite cache
 ```
 
 ### State machines
@@ -438,7 +675,7 @@ stateDiagram-v2
   %% Turn buffer
   [*] --> Running : POST /chat/stream starts the turn
   Running --> Complete : terminal frame (done / error)
-  Running --> Expired : TTL or frame cap reached / superseded by a new turn
+  Running --> Expired : TTL reached / frame cap reached (no longer resumable) / superseded by a new turn
   Complete --> Expired : TTL expires / superseded by a new turn
   Expired --> [*]
 ```
