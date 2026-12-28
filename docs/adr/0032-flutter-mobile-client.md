@@ -97,3 +97,7 @@ client**, not a new layer of the server:
   then only as private as that network; `https` is the documented recommendation.
 - Nothing here changes the server. The wire contract, the loop and the routes are exactly what
   they were before this client existed.
+- The notification feature ([ADR-0034](0034-mobile-notifications-ntfy.md),
+  [`docs/specs/mobile-notifications.md`](../specs/mobile-notifications.md)) adds server
+  surfaces (push subscriptions, the publisher and the pending-consent read); the app still
+  consumes, owns no policy and no truth.

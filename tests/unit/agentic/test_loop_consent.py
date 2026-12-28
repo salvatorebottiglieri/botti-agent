@@ -83,6 +83,7 @@ def make_loop(
     reasoner: MagicMock | None = None,
     executor: MagicMock | None = None,
     repo: MagicMock | None = None,
+    event_bus: MagicMock | None = None,
 ) -> tuple[AgentLoop, MagicMock, MagicMock]:
     builder = MagicMock()
     builder.max_messages = 20
@@ -103,7 +104,7 @@ def make_loop(
         context_builder=builder,
         reasoner=reasoner,
         executor=executor,
-        event_bus=MagicMock(),
+        event_bus=event_bus if event_bus is not None else MagicMock(),
         session_repository=repo,
         consent_gate=gate,
     )
@@ -352,6 +353,103 @@ class TestConsentHalt:
         assert result.error == "access sidecar unreachable"
         assert isinstance(events[-1], ResponseDoneEvent)
         assert events[-1].message == "The sidecar is down."
+
+
+class TestConsentRequestedEvent:
+    """N-7: a consent halt publishes consent.requested once; nothing else does."""
+
+    @pytest.mark.asyncio
+    async def test_consent_halt_publishes_consent_requested_once(self) -> None:
+        session_id = uuid4()
+        call = ToolCall(id="call_1", name="shell", arguments={"command": "rm -rf /tmp/x"})
+        reasoner = MagicMock()
+        reasoner.reason = AsyncMock(return_value=Decision.execute_tools([call]))
+        executor = MagicMock()
+        executor.execute_single = AsyncMock(return_value=consent_result(call))
+        bus = MagicMock()
+        bus.publish = AsyncMock()
+        loop, _, _ = make_loop(
+            gate=FakeGate(),
+            reasoner=reasoner,
+            executor=executor,
+            repo=make_repo(),
+            event_bus=bus,
+        )
+
+        events = [e async for e in loop.stream_chat(session_id, "delete it")]
+
+        published = [call.args[0] for call in bus.publish.call_args_list]
+        consent = [event for event in published if event.type == "consent.requested"]
+        assert len(consent) == 1, [event.type for event in published]
+        assert consent[0].payload == {
+            "session_id": str(session_id),
+            "tool_name": "shell",
+            "tool_call_id": "call_1",
+            "question": QUESTION,
+        }
+        assert any(isinstance(event, ConsentRequestedEvent) for event in events)
+
+    @pytest.mark.asyncio
+    async def test_a_normal_turn_publishes_no_consent_requested(self) -> None:
+        session_id = uuid4()
+        reasoner = MagicMock()
+        reasoner.reason = AsyncMock(return_value=Decision.respond("Hello!"))
+        bus = MagicMock()
+        bus.publish = AsyncMock()
+        loop, _, _ = make_loop(reasoner=reasoner, event_bus=bus)
+
+        _ = [event async for event in loop.stream_chat(session_id, "hi")]
+
+        assert [call.args[0].type for call in bus.publish.call_args_list] == []
+
+    @pytest.mark.asyncio
+    async def test_run_goal_publishes_no_terminal_goal_or_consent_event(self) -> None:
+        """N-6/N-7: the loop leaves terminal goal events to ExecutionModule."""
+        reasoner = MagicMock()
+        reasoner.reason = AsyncMock(return_value=Decision.respond("Done"))
+        bus = MagicMock()
+        bus.publish = AsyncMock()
+        loop, _, _ = make_loop(reasoner=reasoner, event_bus=bus)
+
+        await loop.run_goal(uuid4(), "Task")
+
+        published = [call.args[0].type for call in bus.publish.call_args_list]
+        assert "goal.completed" not in published
+        assert "goal.failed" not in published
+        assert "goal.started" not in published
+        assert "consent.requested" not in published
+
+    @pytest.mark.asyncio
+    async def test_run_goal_keeps_emitting_goal_progress(self) -> None:
+        call = ToolCall(id="call_1", name="file_read", arguments={"path": "/x"})
+        reasoner = MagicMock()
+        reasoner.reason = AsyncMock(
+            side_effect=[
+                Decision.execute_tools([call]),
+                Decision.respond("Done"),
+            ]
+        )
+        executor = MagicMock()
+        executor.execute_tools = AsyncMock(
+            return_value=[
+                ToolResult(
+                    tool_call_id=call.id,
+                    tool_name=call.name,
+                    success=True,
+                    output="ok",
+                )
+            ]
+        )
+        bus = MagicMock()
+        bus.publish = AsyncMock()
+        loop, _, _ = make_loop(
+            reasoner=reasoner, executor=executor, event_bus=bus
+        )
+
+        await loop.run_goal(uuid4(), "Task")
+
+        published = [call.args[0].type for call in bus.publish.call_args_list]
+        assert published == ["goal.progress"], published
 
 
 class TestConsentResume:

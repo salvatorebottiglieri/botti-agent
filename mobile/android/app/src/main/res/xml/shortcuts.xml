@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="new_chat"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_new_chat"
+        android:shortcutLongLabel="@string/shortcut_new_chat">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="cortex://tab/chat"
+            android:targetPackage="com.cortex.cortex_mobile"
+            android:targetClass="com.cortex.cortex_mobile.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="goals"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_goals"
+        android:shortcutLongLabel="@string/shortcut_goals">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="cortex://tab/goals"
+            android:targetPackage="com.cortex.cortex_mobile"
+            android:targetClass="com.cortex.cortex_mobile.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="status"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_status"
+        android:shortcutLongLabel="@string/shortcut_status">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="cortex://tab/status"
+            android:targetPackage="com.cortex.cortex_mobile"
+            android:targetClass="com.cortex.cortex_mobile.MainActivity" />
+    </shortcut>
+</shortcuts>

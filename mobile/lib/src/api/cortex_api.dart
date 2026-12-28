@@ -67,6 +67,18 @@ abstract interface class CortexApi {
   /// `POST /goals`.
   Future<Goal> createGoal({required String description, String priority});
 
+  /// `POST /notifications/subscriptions`: upsert this device's UnifiedPush
+  /// endpoint; the same endpoint returns the same subscription and id.
+  Future<PushSubscription> registerPushSubscription({required String endpoint, String? deviceLabel});
+
+  /// `DELETE /notifications/subscriptions/{id}`: idempotent — an unknown id is
+  /// a 204 no-op.
+  Future<void> removePushSubscription(String subscriptionId);
+
+  /// `GET /sessions/{id}/pending-consent`: the answerable pending consent for
+  /// the session, or null when there is none / it expired (404).
+  Future<PendingConsent?> pendingConsent(String sessionId);
+
   /// `POST /chat/stream`: one turn, as frames decoded into [TurnEvent]s.
   ///
   /// A non-200 answer is thrown as [CortexApiException] before the first event;
@@ -199,6 +211,46 @@ class HttpCortexApi implements CortexApi {
   }
 
   @override
+  Future<PushSubscription> registerPushSubscription({
+    required String endpoint,
+    String? deviceLabel,
+  }) async {
+    final json = await _sendJson(
+      'POST',
+      'notifications/subscriptions',
+      body: <String, Object?>{
+        'endpoint': endpoint,
+        'device_label': ?deviceLabel,
+      },
+    );
+    return PushSubscription.fromJson(
+      json is Map<String, dynamic> ? json : const <String, dynamic>{},
+    );
+  }
+
+  @override
+  Future<void> removePushSubscription(String subscriptionId) async {
+    // 204 for both an existing and an unknown id: an Unpair retry converges.
+    await _request(
+      'DELETE',
+      'notifications/subscriptions/$subscriptionId',
+      acceptStatus: const <int>{404},
+    );
+  }
+
+  @override
+  Future<PendingConsent?> pendingConsent(String sessionId) async {
+    try {
+      final json = await _getJson('sessions/$sessionId/pending-consent');
+      if (json is! Map<String, dynamic>) return null;
+      return PendingConsent.fromJson(json);
+    } on CortexApiException catch (e) {
+      if (e.isNotFound) return null;
+      rethrow;
+    }
+  }
+
+  @override
   Stream<TurnEvent> streamChat({required String sessionId, required String message}) async* {
     final request = http.Request('POST', _uri('chat/stream'))
       ..headers.addAll(<String, String>{
@@ -254,6 +306,7 @@ class HttpCortexApi implements CortexApi {
     String path, {
     Map<String, String>? query,
     Map<String, Object?>? body,
+    Set<int> acceptStatus = const <int>{},
   }) async {
     final uri = _uri(path, query);
     final request = http.Request(method, uri)..headers.addAll(_headers);
@@ -272,7 +325,9 @@ class HttpCortexApi implements CortexApi {
       throw CortexApiException(message: e.message);
     }
 
-    if (response.statusCode < 200 || response.statusCode >= 300) {
+    final ok = (response.statusCode >= 200 && response.statusCode < 300) ||
+        acceptStatus.contains(response.statusCode);
+    if (!ok) {
       throw _errorFrom(response.statusCode, response.body);
     }
     if (response.body.isEmpty) return null;

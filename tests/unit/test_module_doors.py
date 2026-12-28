@@ -41,6 +41,20 @@ SURFACES = [
             "ToolPrecondition",
         },
     ),
+    (
+        "cortex.notifications",
+        "cortex.notifications.models",
+        {
+            "InMemoryPushSubscriptionRepository",
+            "Notification",
+            "NotificationKind",
+            "NotificationPublisher",
+            "PostgresPushSubscriptionRepository",
+            "PushSubscription",
+            "PushSubscriptionRepository",
+            "notification_for_event",
+        },
+    ),
 ]
 
 # door, published name, the module that implements it, the attribute there.
@@ -80,6 +94,42 @@ PUBLISHED = [
         "render_context",
         "cortex.memory.inference.render",
         "render_context",
+    ),
+    (
+        "cortex.notifications",
+        "Notification",
+        "cortex.notifications.models",
+        "Notification",
+    ),
+    (
+        "cortex.notifications",
+        "NotificationKind",
+        "cortex.notifications.models",
+        "NotificationKind",
+    ),
+    (
+        "cortex.notifications",
+        "NotificationPublisher",
+        "cortex.notifications.publisher",
+        "NotificationPublisher",
+    ),
+    (
+        "cortex.notifications",
+        "notification_for_event",
+        "cortex.notifications.publisher",
+        "notification_for_event",
+    ),
+    (
+        "cortex.notifications",
+        "InMemoryPushSubscriptionRepository",
+        "cortex.notifications.repository",
+        "InMemoryPushSubscriptionRepository",
+    ),
+    (
+        "cortex.notifications",
+        "PostgresPushSubscriptionRepository",
+        "cortex.notifications.repository",
+        "PostgresPushSubscriptionRepository",
     ),
 ]
 

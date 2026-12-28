@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark ramp mirrored from the app design constants. -->
+    <color name="cortex_widget_canvas">#12100F</color>
+    <color name="cortex_widget_surface">#1B1817</color>
+    <color name="cortex_widget_surface_raised">#241F1E</color>
+    <color name="cortex_widget_outline">#3A3230</color>
+    <color name="cortex_widget_text_primary">#F5EFEA</color>
+    <color name="cortex_widget_text_secondary">#C4B7B0</color>
+    <color name="cortex_widget_text_muted">#9A8E86</color>
+    <color name="cortex_widget_accent">#E0867B</color>
+    <color name="cortex_widget_success">#6DC79A</color>
+    <color name="cortex_widget_danger">#EC7A72</color>
+
+    <dimen name="cortex_widget_space_xxs">2dp</dimen>
+    <dimen name="cortex_widget_space_xs">4dp</dimen>
+    <dimen name="cortex_widget_space_sm">8dp</dimen>
+    <dimen name="cortex_widget_space_md">12dp</dimen>
+    <dimen name="cortex_widget_space_lg">16dp</dimen>
+    <dimen name="cortex_widget_radius_lg">16dp</dimen>
+    <dimen name="cortex_widget_hairline">1dp</dimen>
+    <dimen name="cortex_widget_mascot_size">40dp</dimen>
+    <dimen name="cortex_widget_touch_target">48dp</dimen>
+    <dimen name="cortex_widget_type_label">13sp</dimen>
+    <dimen name="cortex_widget_type_caption">12sp</dimen>
+</resources>

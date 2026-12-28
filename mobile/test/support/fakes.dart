@@ -9,9 +9,16 @@ import 'dart:io';
 import 'package:cortex_mobile/src/api/cortex_api.dart';
 import 'package:cortex_mobile/src/api/models.dart';
 import 'package:cortex_mobile/src/api/turn_event.dart';
+import 'package:cortex_mobile/src/platform/payload.dart';
 import 'package:cortex_mobile/src/platform/haptics.dart';
+import 'package:cortex_mobile/src/platform/notifications.dart';
+import 'package:cortex_mobile/src/platform/presence.dart';
+import 'package:cortex_mobile/src/platform/share_intent.dart';
+import 'package:cortex_mobile/src/platform/unified_push.dart';
 import 'package:cortex_mobile/src/storage/pairing_store.dart';
+import 'package:cortex_mobile/src/storage/push_subscription_store.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// An in-memory `PairingStore`.
@@ -65,6 +72,37 @@ class FakeCortexApi implements CortexApi {
   /// Set to fail the next session creation, to test the error path.
   CortexApiException? createSessionError;
 
+  /// How many times each session call was made.
+  int createSessionCalls = 0;
+  int endSessionCalls = 0;
+  int resumeSessionCalls = 0;
+
+  /// The push registrations seen, in order (upsert by endpoint keeps one row).
+  final Map<String, PushSubscription> subscriptionsByEndpoint = <String, PushSubscription>{};
+  final List<String> registeredEndpoints = <String>[];
+
+  /// The subscription ids removed, in order.
+  final List<String> removedSubscriptionIds = <String>[];
+
+  /// Set to fail the next subscription registration / removal.
+  CortexApiException? registerSubscriptionError;
+  CortexApiException? removeSubscriptionError;
+
+  /// What `pendingConsent` answers with; null is the 404 (none pending).
+  PendingConsent? pendingConsentResponse;
+
+  /// Set to fail the pending-consent read.
+  CortexApiException? pendingConsentError;
+
+  /// How many times `pendingConsent` was called.
+  int pendingConsentCalls = 0;
+
+  /// When set, `pendingConsent` waits on it, so a test can hold the read
+  /// in flight and see the loading card.
+  Completer<PendingConsent?>? pendingConsentGate;
+
+  int _subscriptionSequence = 0;
+
   StreamController<TurnEvent>? _stream;
 
   /// The live turn stream, for the test to emit frames into.
@@ -99,6 +137,7 @@ class FakeCortexApi implements CortexApi {
 
   @override
   Future<Session> createSession() async {
+    createSessionCalls++;
     final error = createSessionError;
     if (error != null) {
       createSessionError = null;
@@ -119,12 +158,16 @@ class FakeCortexApi implements CortexApi {
   }
 
   @override
-  Future<Session> endSession(String sessionId) async =>
-      session = Session(id: sessionId, state: 'ended');
+  Future<Session> endSession(String sessionId) async {
+    endSessionCalls++;
+    return session = Session(id: sessionId, state: 'ended');
+  }
 
   @override
-  Future<Session> resumeSession(String sessionId) async =>
-      session = Session(id: sessionId, state: 'active');
+  Future<Session> resumeSession(String sessionId) async {
+    resumeSessionCalls++;
+    return session = Session(id: sessionId, state: 'active');
+  }
 
   @override
   Future<List<Goal>> listGoals() async => goals;
@@ -145,6 +188,45 @@ class FakeCortexApi implements CortexApi {
   }
 
   @override
+  Future<PushSubscription> registerPushSubscription({
+    required String endpoint,
+    String? deviceLabel,
+  }) async {
+    final error = registerSubscriptionError;
+    if (error != null) throw error;
+    registeredEndpoints.add(endpoint);
+    final existing = subscriptionsByEndpoint[endpoint];
+    if (existing != null) return existing;
+    final subscription = PushSubscription(
+      id: 'subscription-${_subscriptionSequence++}',
+      endpoint: endpoint,
+      deviceLabel: deviceLabel,
+    );
+    subscriptionsByEndpoint[endpoint] = subscription;
+    return subscription;
+  }
+
+  @override
+  Future<void> removePushSubscription(String subscriptionId) async {
+    removedSubscriptionIds.add(subscriptionId);
+    final error = removeSubscriptionError;
+    if (error != null) throw error;
+    subscriptionsByEndpoint.removeWhere(
+      (_, subscription) => subscription.id == subscriptionId,
+    );
+  }
+
+  @override
+  Future<PendingConsent?> pendingConsent(String sessionId) async {
+    pendingConsentCalls++;
+    final gate = pendingConsentGate;
+    if (gate != null) return gate.future;
+    final error = pendingConsentError;
+    if (error != null) throw error;
+    return pendingConsentResponse;
+  }
+
+  @override
   Stream<TurnEvent> streamChat({required String sessionId, required String message}) {
     sentMessages.add(message);
     sentSessions.add(sessionId);
@@ -155,6 +237,183 @@ class FakeCortexApi implements CortexApi {
 
   @override
   void close() {}
+}
+
+/// A notification gateway that records what it was asked to show, and whose
+/// permission state and tap behaviour the test controls.
+class FakeNotificationGateway implements NotificationGateway {
+  FakeNotificationGateway({this.permissionState = NotificationPermissionState.granted});
+
+  /// What `permission()` answers with.
+  NotificationPermissionState permissionState;
+
+  /// What `requestPermission()` resolves to (and stores in [permissionState]).
+  NotificationPermissionState requestedPermission = NotificationPermissionState.granted;
+
+  int permissionCalls = 0;
+  int requestCalls = 0;
+  int openSettingsCalls = 0;
+
+  /// Every notification this gateway was asked to show, in order.
+  final List<AppNotification> shown = <AppNotification>[];
+
+  /// The Android ids the gateway would derive, one per `show`.
+  final List<int> shownNotificationIds = <int>[];
+
+  /// The launch target `launchTarget()` answers with once.
+  NotificationTarget? launchTargetValue;
+
+  int launchTargetCalls = 0;
+
+  @override
+  void Function(NotificationTarget target)? onTap;
+
+  @override
+  Future<NotificationPermissionState> permission() async {
+    permissionCalls++;
+    return permissionState;
+  }
+
+  @override
+  Future<NotificationPermissionState> requestPermission() async {
+    requestCalls++;
+    permissionState = requestedPermission;
+    return requestedPermission;
+  }
+
+  @override
+  Future<void> openSystemSettings() async {
+    openSettingsCalls++;
+  }
+
+  @override
+  Future<void> show(AppNotification notification) async {
+    shown.add(notification);
+    // Mirror the real gateway: the Android id is derived from the event key.
+    shownNotificationIds.add(notificationIdFor(notification.key));
+  }
+
+  @override
+  Future<NotificationTarget?> launchTarget() async {
+    launchTargetCalls++;
+    final target = launchTargetValue;
+    launchTargetValue = null;
+    return target;
+  }
+
+  /// The keys shown, in order.
+  List<String> get keys => shown.map((notification) => notification.key).toList(growable: false);
+
+  /// Deliver a tap on a notification, as the OS would.
+  void tap(NotificationTarget target) => onTap?.call(target);
+}
+
+/// A UnifiedPush endpoint seam the test drives: a settable endpoint and a
+/// stream it can rotate the endpoint through.
+class FakePushEndpointRegistrar implements PushEndpointRegistrar {
+  FakePushEndpointRegistrar({String? endpoint}) : _endpoint = endpoint;
+
+  String? _endpoint;
+  final StreamController<String> _endpoints = StreamController<String>.broadcast();
+  int startCalls = 0;
+  int stopCalls = 0;
+  void Function(String payload)? _onMessage;
+
+  @override
+  set onMessage(void Function(String payload)? handler) => _onMessage = handler;
+
+  /// Deliver a push payload, as the distributor would.
+  void deliver(String payload) => _onMessage?.call(payload);
+
+  @override
+  Stream<String> get endpoints => _endpoints.stream;
+
+  @override
+  Future<String?> currentEndpoint() async => _endpoint;
+
+  @override
+  Future<void> start() async {
+    startCalls++;
+  }
+
+  @override
+  Future<void> stop() async {
+    stopCalls++;
+  }
+
+  /// Change the endpoint without announcing it (the next `currentEndpoint`).
+  void setEndpoint(String? endpoint) => _endpoint = endpoint;
+
+  /// Announce a rotated endpoint, as the distributor would.
+  void rotate(String endpoint) {
+    _endpoint = endpoint;
+    _endpoints.add(endpoint);
+  }
+
+  Future<void> dispose() => _endpoints.close();
+}
+
+/// An in-memory `PushSubscriptionStore`.
+class MemoryPushSubscriptionStore implements PushSubscriptionStore {
+  MemoryPushSubscriptionStore({String? id, bool rationaleShown = false})
+      : _id = id,
+        _rationaleShown = rationaleShown;
+
+  String? _id;
+  bool _rationaleShown;
+  int saveIdCalls = 0;
+  int clearIdCalls = 0;
+  int saveRationaleShownCalls = 0;
+
+  String? get id => _id;
+
+  bool get rationaleShown => _rationaleShown;
+
+  @override
+  Future<String?> loadId() async => _id;
+
+  @override
+  Future<void> saveId(String id) async {
+    saveIdCalls++;
+    _id = id;
+  }
+
+  @override
+  Future<void> clearId() async {
+    clearIdCalls++;
+    _id = null;
+  }
+
+  @override
+  Future<bool> loadRationaleShown() async => _rationaleShown;
+
+  @override
+  Future<void> saveRationaleShown() async {
+    saveRationaleShownCalls++;
+    _rationaleShown = true;
+  }
+}
+
+/// An `AppPresence` the test drives between in front and in the background:
+/// only `AppLifecycleState.resumed` counts as resumed.
+AppPresence presenceOf({required bool resumed}) {
+  final presence = AppPresence();
+  presence.update(resumed ? AppLifecycleState.resumed : AppLifecycleState.paused);
+  return presence;
+}
+
+/// A share platform whose pending payload the test sets; one read clears it.
+class FakeSharePlatform implements SharePlatform {
+  FakeSharePlatform({this.payload});
+
+  Map<Object?, Object?>? payload;
+
+  @override
+  Future<Map<Object?, Object?>?> takeSharedContent() async {
+    final next = payload;
+    payload = null;
+    return next;
+  }
 }
 
 /// A haptics platform whose answer the test sets.

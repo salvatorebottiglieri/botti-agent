@@ -10,7 +10,10 @@ import '../../../design/theme.dart';
 import '../../../design/tokens.dart';
 import '../../state/chat_controller.dart';
 import '../../state/chat_state.dart';
+import '../../state/share.dart';
+import '../../state/tabs.dart';
 import '../presence_mascot.dart';
+import 'parts.dart';
 import 'turn_view.dart';
 
 /// The screen one turn of the loop plays on.
@@ -24,6 +27,7 @@ class ChatScreen extends ConsumerStatefulWidget {
 class _ChatScreenState extends ConsumerState<ChatScreen> {
   final TextEditingController _composer = TextEditingController();
   final ScrollController _scroll = ScrollController();
+  ProviderSubscription<String?>? _shareSubscription;
 
   /// Whether the list follows new text. Cleared when the user scrolls up, so a
   /// streamed delta never yanks the conversation out from under a reader.
@@ -33,14 +37,46 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
+    // A share that arrives while Chat is alive; an already-pending one is
+    // picked up by the post-frame consume below.
+    _shareSubscription = ref.listenManual<String?>(pendingShareProvider,
+        (_, next) {
+      if (next != null) _consumeShare();
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _consumeShare();
+    });
   }
 
   @override
   void dispose() {
+    _shareSubscription?.close();
     _scroll.removeListener(_onScroll);
     _scroll.dispose();
     _composer.dispose();
     super.dispose();
+  }
+
+  /// Take the pending share, if any: null leaves the composer untouched.
+  void _consumeShare() {
+    final text = ref.read(pendingShareProvider.notifier).take();
+    if (text == null) return;
+    _applySharedText(text);
+  }
+
+  /// Put the shared text in the composer, replacing any draft, without sending
+  /// or taking focus. An ended or idle conversation gives way to a fresh one.
+  void _applySharedText(String text) {
+    final chat = ref.read(chatProvider);
+    if (chat.ended || chat.sessionState == 'idle') {
+      ref.read(chatProvider.notifier).clear();
+    }
+    _composer.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    ref.read(tabProvider.notifier).select(HomeTab.chat);
   }
 
   void _onScroll() {
@@ -184,7 +220,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     if (chat.historyLoading) {
       return const Center(child: CircularProgressIndicator());
     }
-    if (chat.turns.isEmpty) {
+    if (chat.turns.isEmpty && !chat.checkingConsent) {
       return CortexEmptyState(
         mascotState: chat.sessionId == null
             ? MascotState.idle
@@ -208,8 +244,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         horizontal: CortexSpace.pageGutter,
         vertical: CortexSpace.sm,
       ),
-      itemCount: chat.turns.length,
+      itemCount: chat.turns.length + (chat.checkingConsent ? 1 : 0),
       itemBuilder: (context, index) {
+        if (index >= chat.turns.length) {
+          // The pending-consent read is in flight: the loading card sits after
+          // the turns, and no card with guessed options is drawn.
+          return const Padding(
+            padding: EdgeInsets.only(bottom: CortexSpace.partGap),
+            child: ConsentCheckingCard(),
+          );
+        }
         final turn = chat.turns[index];
         return TurnView(key: ValueKey<String>(turn.id), turn: turn);
       },

@@ -1,0 +1,678 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Product review — mobile-notifications (#249)</title>
+<style>
+  :root {
+    /* Page chrome (neutral paper, not the app) */
+    --paper: #f3efec;
+    --paper-card: #ffffff;
+    --ink: #221b18;
+    --ink-soft: #5b4c45;
+    --ink-muted: #726259;
+    --rule: #e0d2c9;
+    /* App dark ramp — mobile/lib/design/tokens.dart (CortexColors.dark) */
+    --canvas: #12100F;
+    --surface: #1B1817;
+    --raised: #241F1E;
+    --outline: #3A3230;
+    --text: #F5EFEA;
+    --text-2: #C4B7B0;
+    --text-3: #9A8E86;
+    --accent: #E0867B;
+    --accent-strong: #F0A197;
+    --accent-soft: #38221F;
+    --on-accent: #1A1010;
+    --success: #6DC79A;
+    --warning: #E7B75B;
+    --danger: #EC7A72;
+    --neutral: #9A8E86;
+    /* App spacing / radii — CortexSpace / CortexRadius */
+    --s-xs: 4px;
+    --s-sm: 8px;
+    --s-md: 12px;
+    --s-lg: 16px;
+    --s-xl: 24px;
+    --r-sm: 8px;
+    --r-md: 12px;
+    --r-lg: 16px;
+    --r-pill: 999px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  .page { max-width: 1120px; margin: 0 auto; padding: 32px 20px 80px; }
+  header.doc { border-bottom: 2px solid var(--ink); padding-bottom: 16px; margin-bottom: 28px; }
+  header.doc h1 { margin: 0 0 6px; font-size: 26px; letter-spacing: -0.01em; }
+  header.doc p { margin: 0; color: var(--ink-soft); font-size: 14px; }
+  h2 { font-size: 19px; margin: 34px 0 12px; }
+  h3 { font-size: 15px; margin: 0 0 4px; }
+  .card {
+    background: var(--paper-card);
+    border: 1px solid var(--rule);
+    border-radius: 14px;
+    padding: 20px 22px;
+    margin-bottom: 20px;
+  }
+  .card.problem { border-left: 6px solid var(--accent); }
+  .card.problem p { margin: 8px 0 0; max-width: 78ch; }
+  .caption { color: var(--ink-muted); font-size: 13px; margin: 2px 0 14px; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.92em; background: #f6efe9; padding: 1px 4px; border-radius: 4px; }
+  /* Success criteria */
+  .criteria-group { margin: 0 0 16px; }
+  .criteria-group h4 { margin: 0 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-muted); }
+  ul.checklist { list-style: none; margin: 0; padding: 0; }
+  ul.checklist li { display: flex; gap: 10px; align-items: flex-start; padding: 5px 0; max-width: 92ch; }
+  ul.checklist input { margin-top: 3px; accent-color: var(--ink); }
+  li.met { color: var(--ink-soft); }
+  li.met .tag { color: var(--ink-muted); font-size: 12px; }
+  .tag { display: inline-block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; border: 1px solid var(--rule); border-radius: var(--r-pill); padding: 1px 7px; margin-left: 6px; color: var(--ink-muted); vertical-align: 1px; }
+  /* Panel grid */
+  .panels { display: flex; flex-wrap: wrap; gap: 22px; align-items: flex-start; }
+  .panel { background: var(--paper-card); border: 1px solid var(--rule); border-radius: 14px; padding: 16px; }
+  .panel.wide { flex: 1 1 100%; }
+  .panel .note { color: var(--ink-muted); font-size: 12.5px; margin-top: 10px; max-width: 44ch; }
+  /* Phone frame — the app's dark ramp */
+  .phone { width: 340px; background: var(--canvas); border: 1px solid var(--outline); border-radius: 30px; padding: 8px; }
+  .phone.small { width: 300px; }
+  .screen { background: var(--canvas); color: var(--text); border-radius: 22px; overflow: hidden; display: flex; flex-direction: column; min-height: 560px; position: relative; }
+  .screen.dense { font-size: 19px; }
+  .statusbar { display: flex; justify-content: space-between; padding: 8px 16px 2px; font-size: 10.5px; color: var(--text-3); letter-spacing: 0.03em; }
+  .appbar { display: flex; align-items: center; gap: 10px; padding: 8px 14px 10px; }
+  .appbar .mascot { width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--accent); display: flex; align-items: center; justify-content: center; font-size: 11px; color: var(--accent-strong); flex: none; }
+  .appbar .title { font-weight: 600; font-size: 15px; }
+  .appbar .sub { font-size: 11px; color: var(--text-3); }
+  .appbar .spacer { flex: 1; }
+  .appbar .dots { color: var(--text-2); font-size: 18px; line-height: 1; }
+  .content { flex: 1; padding: 4px 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+  .bubble { border-radius: 14px; padding: 10px 12px; font-size: 13.5px; }
+  .bubble.user { align-self: flex-end; background: var(--accent-soft); color: #d9fbf3; border-bottom-right-radius: 4px; max-width: 82%; }
+  .app-surface { background: var(--surface); border: 1px solid var(--outline); border-radius: var(--r-lg); padding: 12px 14px; }
+  .label { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-3); margin-bottom: 6px; }
+  .row { display: flex; align-items: center; gap: 10px; }
+  .row + .row { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--outline); }
+  .row .grow { flex: 1; min-width: 0; }
+  .row .name { font-size: 13.5px; }
+  .row .meta { font-size: 11px; color: var(--text-3); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+  .dot.ok { background: var(--success); }
+  .dot.warn { background: var(--warning); }
+  .dot.bad { background: var(--danger); }
+  .dot.off { background: var(--neutral); }
+  .chip { display: inline-block; font-size: 12px; padding: 4px 10px; border-radius: var(--r-pill); border: 1px solid var(--outline); background: var(--raised); color: var(--text); }
+  .chip.accent { border-color: var(--accent); color: var(--accent-strong); }
+  .chip.warn { border-color: var(--warning); color: var(--warning); }
+  .chip.ok { border-color: var(--success); color: var(--success); }
+  .chip.bad { border-color: var(--danger); color: var(--danger); }
+  .btn { display: inline-block; font-size: 13px; padding: 9px 14px; border-radius: var(--r-pill); }
+  .btn.primary { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+  .btn.ghost { border: 1px solid var(--outline); color: var(--text-2); }
+  .btn.link { color: var(--accent-strong); padding-left: 0; }
+  .nav { display: flex; border-top: 1px solid var(--outline); background: var(--canvas); }
+  .nav div { flex: 1; text-align: center; font-size: 10.5px; color: var(--text-3); padding: 9px 0 10px; }
+  .nav div.on { color: var(--accent-strong); }
+  .nav .ic { display: block; width: 16px; height: 16px; border: 1.5px solid currentColor; border-radius: 4px; margin: 0 auto 3px; }
+  .composer { display: flex; gap: 8px; align-items: center; border-top: 1px solid var(--outline); padding: 10px 14px 12px; }
+  .composer .field { flex: 1; border: 1px solid var(--outline); border-radius: var(--r-md); padding: 9px 11px; font-size: 13px; color: var(--text-3); background: var(--canvas); }
+  .composer .send { width: 36px; height: 36px; border-radius: 50%; background: var(--accent); color: var(--on-accent); display: flex; align-items: center; justify-content: center; font-weight: 700; }
+  /* Consent frozen card — CortexCard raised, warning accent */
+  .consent { background: var(--raised); border: 1px solid var(--outline); border-left: 4px solid var(--warning); border-radius: var(--r-lg); padding: 12px 13px; }
+  .consent .head { display: flex; align-items: center; gap: 8px; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-3); }
+  .consent .head .ic { width: 20px; height: 20px; border: 2px solid var(--warning); border-radius: 50%; display: flex; align-items: center; justify-content: center; color: var(--warning); font-size: 11px; }
+  .consent .q { font-size: 14px; font-weight: 600; margin: 9px 0 3px; }
+  .consent .tool { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; color: var(--text-2); }
+  .consent .chips { display: flex; flex-wrap: wrap; gap: 7px; margin: 11px 0 8px; }
+  .consent .fine { font-size: 11px; color: var(--text-3); line-height: 1.45; }
+  .new { outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: 10px; position: relative; }
+  .new-tag { display: inline-block; font-size: 10px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--on-accent); background: var(--accent); border-radius: var(--r-pill); padding: 2px 8px; margin-bottom: 6px; }
+  /* Overlays: scrim, bottom sheet, OS dialog */
+  .screen .scrim { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.55); }
+  .sheet { position: absolute; left: 0; right: 0; bottom: 0; background: var(--surface); border-top: 1px solid var(--outline); border-radius: 20px 20px 0 0; padding: 16px 16px 18px; }
+  .sheet .grab { width: 34px; height: 4px; border-radius: 2px; background: var(--outline); margin: 0 auto 12px; }
+  .sheet h5 { margin: 0 0 6px; font-size: 15.5px; }
+  .sheet p { margin: 0 0 10px; font-size: 12.5px; color: var(--text-2); line-height: 1.45; }
+  .sheet ul { margin: 0 0 12px; padding-left: 18px; font-size: 12.5px; color: var(--text-2); }
+  .sheet li { margin-bottom: 4px; }
+  .sheet .actions { display: flex; gap: 8px; align-items: center; }
+  .os-dialog { position: absolute; left: 16px; right: 16px; top: 150px; background: #2a2523; border: 1px solid var(--outline); border-radius: 18px; padding: 16px; box-shadow: 0 12px 30px rgba(0,0,0,.5); }
+  .os-dialog h5 { margin: 0 0 6px; font-size: 14.5px; }
+  .os-dialog p { margin: 0 0 14px; font-size: 12px; color: var(--text-2); }
+  .os-dialog .actions { display: flex; justify-content: flex-end; gap: 14px; font-size: 13px; }
+  .os-dialog .allow { color: var(--accent-strong); font-weight: 600; }
+  .os-dialog .deny { color: var(--text-2); }
+  /* Android notification shade card */
+  .shade { width: 340px; background: #0c0a09; border: 1px solid var(--outline); border-radius: 26px; padding: 14px 12px 18px; }
+  .shade .clock { color: var(--text-3); font-size: 11px; text-align: center; margin-bottom: 12px; }
+  .notif { background: #1f1c1b; border: 1px solid #35302e; border-radius: 20px; padding: 12px 13px; color: var(--text); }
+  .notif + .notif { margin-top: 10px; }
+  .notif .top { display: flex; align-items: center; gap: 7px; font-size: 11px; color: var(--text-3); margin-bottom: 5px; }
+  .notif .badge { width: 16px; height: 16px; border-radius: 50%; background: var(--accent); color: var(--on-accent); font-size: 10px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+  .notif .title { font-size: 13.5px; font-weight: 600; margin-bottom: 2px; }
+  .notif .body { font-size: 12.5px; color: var(--text-2); line-height: 1.4; }
+  .notif .clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .notif .tapnote { margin-top: 7px; font-size: 10.5px; color: var(--text-3); border-top: 1px solid #35302e; padding-top: 6px; }
+  .notif .noaction { color: var(--warning); }
+  .shade .tap { margin-top: 10px; text-align: center; font-size: 11.5px; color: var(--text-3); }
+  .arrow { align-self: center; font-size: 26px; color: var(--ink-muted); padding: 0 4px; }
+  .flow { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start; }
+  .legend { display: flex; gap: 18px; flex-wrap: wrap; font-size: 12.5px; color: var(--ink-muted); margin: 6px 0 14px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .swatch { width: 12px; height: 12px; border-radius: 3px; display: inline-block; border: 1px solid var(--rule); }
+  .muted-box { background: #faf7f4; border: 1px dashed #c9b8ad; border-radius: 10px; padding: 10px 12px; font-size: 12.5px; color: var(--ink-soft); }
+  .table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .table th, .table td { text-align: left; border-bottom: 1px solid var(--rule); padding: 6px 8px; vertical-align: top; }
+  .table th { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-muted); }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header class="doc">
+    <h1>Product review — mobile-notifications</h1>
+    <p>Issue #249 · Android client (<code>mobile/</code>, ADR-0032) · spec <code>docs/specs/mobile-notifications.md</code> · ADR-0034 · 2026-12-28</p>
+    <p>Palette and geometry: <code>mobile/lib/design/tokens.dart</code> (dark ramp, default theme) and the app's spacing/radii. New pieces are outlined with a dashed accent border and a <strong>NEW</strong> tag. All copy is real copy proposed for the app; localised later if ever needed.</p>
+  </header>
+
+  <!-- ============================== PROBLEM ============================== -->
+  <div class="card problem">
+    <h2>Problem</h2>
+    <p>The Android client has no way to tell its owner that something happened while the phone is in a
+    pocket. A turn exists only while the app is in front and its stream is open; the goal detail screen
+    polls <code>GET /goals/{id}</code> only while that screen is alive; and the only call the app makes
+    without the user starting it is <code>GET /health</code>. So when a turn finishes or fails while the
+    app is backgrounded, when a polled goal reaches <code>completed</code> / <code>failed</code> behind
+    the lock screen, or when the loop halts on <code>consent_requested</code>, the phone stays silent.</p>
+    <p>The background half has nothing to reach the phone with: the server's event bus is in-memory only,
+    nothing in the tree or in compose knows ntfy, UnifiedPush or FCM, and the manifest asks for
+    <code>INTERNET</code> alone. The consent case is worst: the pending consent waits in memory for 900 s
+    with no route exposing it, reopening the session shows the stored question as plain text (never a
+    frozen card), and the production loop is not even wired to the consent gate that resolves the answer.</p>
+  </div>
+
+  <!-- ============================== CRITERIA ============================== -->
+  <div class="card criteria">
+    <h2>Success Criteria</h2>
+    <p class="caption">Derived from the 14 user stories and the testing decisions. Every criterion can fail. Only one holds today and must stay true.</p>
+
+    <div class="criteria-group">
+      <h4>Persona: owner (the person carrying the phone)</h4>
+      <ul class="checklist">
+        <li><input type="checkbox" disabled> <span>A turn that enters <code>complete</code> or <code>failed</code> while the app is backgrounded mid-stream raises exactly one local notification naming the session outcome.</span></li>
+        <li><input type="checkbox" disabled> <span>A turn that halts on <code>consent_requested</code> or <code>ask_user</code> while the app is backgrounded raises exactly one local notification and never offers an approve/deny action.</span></li>
+        <li><input type="checkbox" disabled> <span>A goal polled to <code>completed</code> or <code>failed</code> while its detail screen is alive and the app is not resumed raises one local notification; when the app is resumed on that screen, none fires.</span></li>
+        <li><input type="checkbox" disabled> <span>The same event reaching the app through the live stream and through push produces one notification (same notification id replaced in place, never two).</span></li>
+        <li><input type="checkbox" disabled> <span>A goal ending while the app is not running raises a push notification through the self-hosted ntfy server and tapping it opens that goal's detail screen by id.</span></li>
+        <li><input type="checkbox" disabled> <span>A consent request while the app is not running raises a push notification with no action buttons; tapping it opens Chat on that session and shows the frozen consent card with the server's three labels (<code>approve</code>, <code>approve for this session</code>, <code>deny</code>).</span></li>
+        <li><input type="checkbox" disabled> <span>On the reopened consent card, tapping a label sends that exact label as the next chat message and marks the card answered; nothing is sent from the notification shade.</span></li>
+        <li><input type="checkbox" disabled> <span>After pairing the app explains notifications in an in-app rationale before the Android system dialog; Status shows the permission state and a way to ask again or open system settings.</span></li>
+        <li><input type="checkbox" disabled> <span>Denying notification permission leaves pairing, chat, goals and health working, and the app says local notifications are off.</span></li>
+        <li><input type="checkbox" disabled> <span>Unpair removes this device's push subscription; a rotated UnifiedPush endpoint replaces the old registration (one row per endpoint).</span></li>
+        <li><input type="checkbox" disabled> <span>A missing ntfy server, a stale endpoint or a denied permission never breaks a turn, a goal or the app; failures are only logged or shown as a state, never raised.</span></li>
+      </ul>
+    </div>
+
+    <div class="criteria-group">
+      <h4>Persona: developer</h4>
+      <ul class="checklist">
+        <li><input type="checkbox" disabled> <span>Every notification path is testable with a fake gateway, fake presence and fake UnifiedPush registrar; <code>flutter test</code> runs with no device, no server and no ntfy.</span></li>
+        <li><input type="checkbox" disabled> <span>Payload kinds/fields and <code>CONSENT_OPTIONS</code> are pinned by a Dart test that reads the Python source, like <code>consent_options_test.dart</code>.</span></li>
+        <li><input type="checkbox" disabled> <span>The server publisher posts once per endpoint per event, dedupes by idempotency key, logs and swallows an unreachable endpoint, and makes no call with an empty registry; the new routes reject a missing or invalid Bearer token.</span></li>
+        <li class="met"><input type="checkbox" disabled checked> <span>No Google/FCM dependency or <code>google-services.json</code> enters the build. <span class="tag">holds today — must stay true</span></span></li>
+      </ul>
+    </div>
+
+    <div class="criteria-group">
+      <h4>Edge-case states</h4>
+      <ul class="checklist">
+        <li><input type="checkbox" disabled> <span><strong>Empty:</strong> before the permission is asked, or with no pending notification, the app shows no stale notification and Status says plainly that notifications are off / not set up.</span></li>
+        <li><input type="checkbox" disabled> <span><strong>Loading:</strong> while the pending-consent read is in flight, the session shows a loading card (“Checking for a pending consent…”) and never a card with guessed options.</span></li>
+        <li><input type="checkbox" disabled> <span><strong>Error:</strong> when the pending-consent read answers 404 (none or expired) or fails, the session shows the stored question as text with the composer active, no frozen card and no actions.</span></li>
+        <li><input type="checkbox" disabled> <span><strong>Long content:</strong> a 300+ character goal description or consent question is clamped to two lines in the notification and wraps in the card without overflow at 320 dp and text scale 2.0.</span></li>
+        <li><input type="checkbox" disabled> <span><strong>Small viewport:</strong> the rationale sheet, the Status Notifications section, the consent card and the notification shade render without overflow at 375 px and at 320 dp with text scale 2.0.</span></li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- ============================== WIREFRAMES ============================== -->
+  <h2>Wireframe</h2>
+  <div class="legend">
+    <span><strong>Rule:</strong> local when the app is alive, push when it is not — one gateway, one notification per event key.</span>
+    <span><strong>Consent:</strong> navigation only; the shade never answers.</span>
+  </div>
+
+  <div class="panels">
+
+    <!-- 1. Rationale sheet -->
+    <div class="panel">
+      <h3>1 · Notification rationale (first run after pairing)</h3>
+      <p class="caption">Bottom sheet over Chat, shown once. Primary opens the Android dialog; “Not now” leaves everything usable.</p>
+      <div class="phone">
+        <div class="screen">
+          <div class="statusbar"><span>9:41</span><span>Cortex</span></div>
+          <div class="appbar">
+            <div class="mascot">C</div>
+            <div><div class="title">Cortex</div><div class="sub">session active</div></div>
+            <div class="spacer"></div><div class="dots">&#8943;</div>
+          </div>
+          <div class="content">
+            <div class="bubble user">Summarise my open TODOs</div>
+            <div class="app-surface" style="opacity:.55;">
+              <div class="label">Cortex</div>
+              <div style="font-size:13px;color:var(--text-2);">Thinking about your files…</div>
+            </div>
+          </div>
+          <div class="composer" style="opacity:.45;"><div class="field">Message Cortex…</div><div class="send">&#8593;</div></div>
+          <div class="nav">
+            <div class="on"><span class="ic"></span>Chat</div><div><span class="ic"></span>Sessions</div><div><span class="ic"></span>Goals</div><div><span class="ic"></span>Status</div>
+          </div>
+          <div class="scrim"></div>
+          <div class="sheet new">
+            <div class="grab"></div>
+            <span class="new-tag">NEW</span>
+            <h5>Get told when Cortex needs you</h5>
+            <p>Cortex runs on your own machine, so the phone has to be told when something happens while it is in your pocket.</p>
+            <ul>
+              <li>When a goal you started finishes or fails.</li>
+              <li>When a host call is waiting for your consent.</li>
+              <li>When a turn ends while you are in another app.</li>
+            </ul>
+            <div class="actions">
+              <span class="btn primary">Turn on notifications</span>
+              <span class="btn ghost">Not now</span>
+            </div>
+            <p style="margin-top:10px;margin-bottom:0;font-size:11px;color:var(--text-3);">No analytics, no background polling. Push travels through your own ntfy server, not Google.</p>
+          </div>
+        </div>
+      </div>
+      <p class="note">Phase 2 owns this copy. The rationale is shown after pairing succeeds, never on first launch before a server is paired.</p>
+    </div>
+
+    <!-- 2. OS dialog -->
+    <div class="panel">
+      <h3>2 · Android permission dialog</h3>
+      <p class="caption">Only requested from “Turn on notifications”; the system dialog is the OS's, drawn here for the flow.</p>
+      <div class="phone">
+        <div class="screen">
+          <div class="statusbar"><span>9:41</span><span>Cortex</span></div>
+          <div class="appbar">
+            <div class="mascot">C</div>
+            <div><div class="title">Cortex</div><div class="sub">session active</div></div>
+            <div class="spacer"></div><div class="dots">&#8943;</div>
+          </div>
+          <div class="content">
+            <div class="bubble user">Summarise my open TODOs</div>
+            <div class="app-surface"><div class="label">Cortex</div><div style="font-size:13px;color:var(--text-2);">Thinking about your files…</div></div>
+          </div>
+          <div class="composer" style="opacity:.45;"><div class="field">Message Cortex…</div><div class="send">&#8593;</div></div>
+          <div class="nav">
+            <div class="on"><span class="ic"></span>Chat</div><div><span class="ic"></span>Sessions</div><div><span class="ic"></span>Goals</div><div><span class="ic"></span>Status</div>
+          </div>
+          <div class="scrim"></div>
+          <div class="os-dialog">
+            <h5>Allow Cortex to send notifications?</h5>
+            <p>For goals ending and consent requests while the app is closed.</p>
+            <div class="actions"><span class="deny">Don't allow</span><span class="allow">Allow</span></div>
+          </div>
+        </div>
+      </div>
+      <p class="note">Android 13+ (<code>POST_NOTIFICATIONS</code>). Denied is a supported state, shown next.</p>
+    </div>
+
+    <!-- 3. Permission denied -->
+    <div class="panel">
+      <h3>3 · Permission denied — Status</h3>
+      <p class="caption">The app keeps working; Status says notifications are off and offers a way back.</p>
+      <div class="phone">
+        <div class="screen">
+          <div class="statusbar"><span>9:41</span><span>Cortex</span></div>
+          <div class="appbar">
+            <div class="title">Status</div><div class="spacer"></div><div class="dots">&#8635;</div>
+          </div>
+          <div class="content">
+            <div class="app-surface">
+              <div class="label">Paired with</div>
+              <div style="font-family:monospace;font-size:12.5px;color:var(--text-2);">http://100.64.0.12:8000</div>
+            </div>
+            <div class="label" style="margin:4px 0 0;">Notifications</div>
+            <div class="app-surface new">
+              <div class="row">
+                <span class="dot bad"></span>
+                <div class="grow"><div class="name">Notifications off</div><div class="meta">Android blocked them for Cortex. Goals and consent requests will not alert you.</div></div>
+              </div>
+              <div class="row">
+                <div class="grow"><div class="name">Push subscription</div><div class="meta">Registered · this device</div></div>
+                <span class="chip ok">on</span>
+              </div>
+              <div style="margin-top:10px;"><span class="btn ghost" style="border-color:var(--accent);color:var(--accent-strong);">Open system settings</span></div>
+            </div>
+            <div class="label" style="margin:4px 0 0;">Components</div>
+            <div class="app-surface">
+              <div class="row"><span class="dot ok"></span><div class="grow"><div class="name">database</div><div class="meta">healthy · 3 ms</div></div></div>
+              <div class="row"><span class="dot ok"></span><div class="grow"><div class="name">mqtt</div><div class="meta">healthy · 8 ms</div></div></div>
+              <div class="row"><span class="dot ok"></span><div class="grow"><div class="name">llm</div><div class="meta">healthy · 120 ms</div></div></div>
+            </div>
+            <div style="font-size:11px;color:var(--text-3);">version 0.9.0 · answered in 12 ms</div>
+          </div>
+          <div class="nav">
+            <div><span class="ic"></span>Chat</div><div><span class="ic"></span>Sessions</div><div><span class="ic"></span>Goals</div><div class="on"><span class="ic"></span>Status</div>
+          </div>
+        </div>
+      </div>
+      <p class="note">Denied: local notifications cannot be shown; the push subscription is still registered server-side, so granting permission later needs no re-pairing.</p>
+    </div>
+
+    <!-- 4. Status granted -->
+    <div class="panel">
+      <h3>4 · Status — notifications on, push registered</h3>
+      <p class="caption">The new Notifications section sits between the pairing card and Components.</p>
+      <div class="phone">
+        <div class="screen">
+          <div class="statusbar"><span>9:41</span><span>Cortex</span></div>
+          <div class="appbar">
+            <div class="title">Status</div><div class="spacer"></div><div class="dots">&#8635;</div>
+          </div>
+          <div class="content">
+            <div class="app-surface">
+              <div class="label">Paired with</div>
+              <div style="font-family:monospace;font-size:12.5px;color:var(--text-2);">http://100.64.0.12:8000</div>
+            </div>
+            <div class="label" style="margin:4px 0 0;">Notifications</div>
+            <div class="app-surface new">
+              <div class="row">
+                <span class="dot ok"></span>
+                <div class="grow"><div class="name">Notifications on</div><div class="meta">Goals ending and consent requests alert you.</div></div>
+                <span class="chip ok">on</span>
+              </div>
+              <div class="row">
+                <span class="dot ok"></span>
+                <div class="grow"><div class="name">Push subscription</div><div class="meta">Registered · this device · ntfy</div></div>
+              </div>
+              <div class="row">
+                <div class="grow"><div class="name">Background traffic</div><div class="meta">None: the server pushes, the app polls nothing.</div></div>
+              </div>
+            </div>
+            <div class="label" style="margin:4px 0 0;">Components</div>
+            <div class="app-surface">
+              <div class="row"><span class="dot ok"></span><div class="grow"><div class="name">database</div><div class="meta">healthy · 3 ms</div></div></div>
+              <div class="row"><span class="dot ok"></span><div class="grow"><div class="name">mqtt</div><div class="meta">healthy · 8 ms</div></div></div>
+              <div class="row"><span class="dot ok"></span><div class="grow"><div class="name">llm</div><div class="meta">healthy · 120 ms</div></div></div>
+            </div>
+            <div style="font-size:11px;color:var(--text-3);">version 0.9.0 · answered in 12 ms</div>
+          </div>
+          <div class="nav">
+            <div><span class="ic"></span>Chat</div><div><span class="ic"></span>Sessions</div><div><span class="ic"></span>Goals</div><div class="on"><span class="ic"></span>Status</div>
+          </div>
+        </div>
+      </div>
+      <p class="note">The old footer sentence (“No analytics and no background traffic…”) is corrected: the app still polls nothing; push is inbound and woken by the distributor.</p>
+    </div>
+
+    <!-- 5. Local notifications -->
+    <div class="panel">
+      <h3>5 · Local notifications — app alive in the background</h3>
+      <p class="caption">Raised locally when the app is backgrounded: a turn finishes/fails, or a turn halts on consent/ask_user. No server, no ntfy.</p>
+      <div class="flow">
+        <div class="shade">
+          <div class="clock">9:41 · notification shade</div>
+          <div class="notif">
+            <div class="top"><span class="badge">C</span><span>Cortex</span><span>·</span><span>now</span></div>
+            <div class="title">Turn finished</div>
+            <div class="body clamp2">Session active — your TODOs: 3 open, 1 waiting on the build.</div>
+            <div class="tapnote">Tap to open the session</div>
+          </div>
+          <div class="notif">
+            <div class="top"><span class="badge">C</span><span>Cortex</span><span>·</span><span>now</span></div>
+            <div class="title">Consent needed</div>
+            <div class="body clamp2">shell wants to run <span style="font-family:monospace;">pytest -q</span> — waiting for you.</div>
+            <div class="tapnote noaction">Tap to open the session and the frozen card — no approve/deny here</div>
+          </div>
+          <div class="notif">
+            <div class="top"><span class="badge">C</span><span>Cortex</span><span>·</span><span>now</span></div>
+            <div class="title">Turn failed</div>
+            <div class="body clamp2">The turn failed (max_iterations). Open the session to retry.</div>
+            <div class="tapnote">Tap to open the session</div>
+          </div>
+        </div>
+        <div class="panel" style="flex:1;min-width:260px;">
+          <div class="label">Rules shown</div>
+          <div class="muted-box" style="margin-bottom:10px;">A notification fires only when the app is <strong>not resumed</strong> at the moment the turn ends or halts. Looking at the screen is the notification.</div>
+          <div class="muted-box" style="margin-bottom:10px;">Goal polling can only fire while its detail screen is alive and the app is backgrounded; a killed app is covered by push (panel 6).</div>
+          <div class="muted-box">Key = <code>turn:&lt;session&gt;:&lt;n&gt;</code> / <code>consent:&lt;session&gt;:&lt;call&gt;</code>. The Android notification id is derived from the key, so a duplicate replaces the card in place instead of posting a second one.</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 6. Push goal -->
+    <div class="panel">
+      <h3>6 · Push notification — goal ended while the app is not running</h3>
+      <p class="caption">Published by Cortex to the registered UnifiedPush endpoint → self-hosted ntfy → the ntfy app as distributor → Cortex app renders the card from the payload's facts.</p>
+      <div class="flow">
+        <div class="shade">
+          <div class="clock">9:41 · notification shade</div>
+          <div class="notif">
+            <div class="top"><span class="badge">C</span><span>Cortex</span><span>·</span><span>2 min</span></div>
+            <div class="title">Goal completed</div>
+            <div class="body clamp2">Find TODOs in the repo — 3 open, 1 waiting on the build.</div>
+            <div class="tapnote">Tap to open this goal</div>
+          </div>
+          <div class="notif">
+            <div class="top"><span class="badge">C</span><span>Cortex</span><span>·</span><span>2 min</span></div>
+            <div class="title">Goal failed</div>
+            <div class="body clamp2">Run the nightly backup — Max iterations exceeded.</div>
+            <div class="tapnote">Tap to open this goal</div>
+          </div>
+          <div class="shade" style="width:auto;border:none;background:none;padding:6px 0 0;">
+            <div class="tap">Payload facts, not rendered text: <code>kind</code>, goal id, success, description, error. The app composes title and body.</div>
+          </div>
+        </div>
+        <div class="panel" style="flex:1;min-width:260px;">
+          <div class="label">Contract notes</div>
+          <div class="muted-box" style="margin-bottom:10px;">A goal drops out of <code>GET /goals</code> once it ends, so the tap target opens <code>GoalDetailScreen(goal_id)</code> through <code>GET /goals/{id}</code>, which still answers the terminal result.</div>
+          <div class="muted-box">No Google services, no <code>google-services.json</code>. The ntfy server lives beside Cortex and is reached over the tailnet.</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 7. Push consent -->
+    <div class="panel">
+      <h3>7 · Push notification — consent pending (navigation only)</h3>
+      <p class="caption">The notification says what waits and where to tap; it carries no approve/deny buttons and never answers.</p>
+      <div class="flow">
+        <div class="shade">
+          <div class="clock">9:41 · notification shade</div>
+          <div class="notif" style="border-color:var(--warning);">
+            <div class="top"><span class="badge">C</span><span>Cortex</span><span>·</span><span>now</span></div>
+            <div class="title">Consent needed</div>
+            <div class="body clamp2">A tool call is waiting for your approval on a chat session.</div>
+            <div class="tapnote noaction">Tap to open the session and the frozen card. No action buttons in the shade — nothing can approve from here (ADR-0032).</div>
+          </div>
+          <div class="shade" style="width:auto;border:none;background:none;padding:6px 0 0;">
+            <div class="tap">Payload facts: <code>kind: consent_pending</code>, session id, tool name, call id, question. No options as actions.</div>
+          </div>
+        </div>
+        <div class="arrow">&#8594;</div>
+        <div class="phone">
+          <div class="screen">
+            <div class="statusbar"><span>9:41</span><span>Cortex</span></div>
+            <div class="appbar">
+              <div class="mascot" style="border-color:var(--warning);color:var(--warning);">!</div>
+              <div><div class="title">Cortex</div><div class="sub">session active</div></div>
+              <div class="spacer"></div><div class="dots">&#8943;</div>
+            </div>
+            <div class="content">
+              <div class="bubble user">Tidy the temp files in my project</div>
+              <div class="bubble" style="align-self:flex-start;background:var(--surface);border:1px solid var(--outline);color:var(--text-2);max-width:88%;">rm -rf build/cache needs your approval before it runs.</div>
+              <div class="consent new">
+                <div class="head"><span class="ic">!</span>Consent needed</div>
+                <div class="q">Approve <span style="font-family:monospace;">shell</span> to run <span style="font-family:monospace;">rm -rf build/cache</span>?</div>
+                <div class="tool">Pending call: shell</div>
+                <div class="chips">
+                  <span class="chip accent">approve</span>
+                  <span class="chip">approve for this session</span>
+                  <span class="chip">deny</span>
+                </div>
+                <div class="fine">Nothing runs until you answer. The call is re-issued verbatim if you approve.</div>
+              </div>
+            </div>
+            <div class="composer"><div class="field">Message Cortex…</div><div class="send">&#8593;</div></div>
+            <div class="nav">
+              <div class="on"><span class="ic"></span>Chat</div><div><span class="ic"></span>Sessions</div><div><span class="ic"></span>Goals</div><div><span class="ic"></span>Status</div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="note">Tap lands on Chat with the session opened. The frozen card is built from <code>GET /sessions/{id}/pending-consent</code> (server truth: question, tool, call id, <code>CONSENT_OPTIONS</code>, expiry); the answer is the next chat message, verbatim label, as today.</p>
+    </div>
+
+    <!-- 8. Loading + expired states -->
+    <div class="panel">
+      <h3>8 · Reopened session — loading and expired (404) states</h3>
+      <p class="caption">While the pending-consent read is in flight the app never guesses options; when none is pending or it expired, the stored question stays as text and the composer is active.</p>
+      <div class="flow">
+        <div>
+          <h4 style="margin:0 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--ink-muted);">Loading</h4>
+          <div class="phone small">
+            <div class="screen">
+              <div class="statusbar"><span>9:41</span><span>Cortex</span></div>
+              <div class="appbar"><div class="mascot">C</div><div><div class="title">Cortex</div><div class="sub">session active</div></div><div class="spacer"></div><div class="dots">&#8943;</div></div>
+              <div class="content">
+                <div class="bubble user">Tidy the temp files in my project</div>
+                <div class="app-surface new">
+                  <div class="label">Consent</div>
+                  <div style="display:flex;align-items:center;gap:9px;">
+                    <span style="width:14px;height:14px;border:2px solid var(--outline);border-top-color:var(--accent);border-radius:50%;display:inline-block;"></span>
+                    <span style="font-size:12.5px;color:var(--text-2);">Checking for a pending consent…</span>
+                  </div>
+                </div>
+              </div>
+              <div class="composer"><div class="field">Message Cortex…</div><div class="send">&#8593;</div></div>
+              <div class="nav"><div class="on"><span class="ic"></span>Chat</div><div><span class="ic"></span>Sessions</div><div><span class="ic"></span>Goals</div><div><span class="ic"></span>Status</div></div>
+            </div>
+          </div>
+        </div>
+        <div>
+          <h4 style="margin:0 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--ink-muted);">Expired / none (404 or error)</h4>
+          <div class="phone small">
+            <div class="screen">
+              <div class="statusbar"><span>9:41</span><span>Cortex</span></div>
+              <div class="appbar"><div class="mascot">C</div><div><div class="title">Cortex</div><div class="sub">session active</div></div><div class="spacer"></div><div class="dots">&#8943;</div></div>
+              <div class="content">
+                <div class="bubble user">Tidy the temp files in my project</div>
+                <div class="bubble" style="align-self:flex-start;background:var(--surface);border:1px solid var(--outline);color:var(--text-2);max-width:92%;">Approve shell to run rm -rf build/cache?</div>
+                <div style="font-size:11px;color:var(--text-3);">No pending consent on this session any more (expired after 15 minutes). Reply below or send a new message.</div>
+              </div>
+              <div class="composer"><div class="field">Message Cortex…</div><div class="send">&#8593;</div></div>
+              <div class="nav"><div class="on"><span class="ic"></span>Chat</div><div><span class="ic"></span>Sessions</div><div><span class="ic"></span>Goals</div><div><span class="ic"></span>Status</div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="note">Error never blocks the chat: a failed read is shown as no-card and the session stays usable.</p>
+    </div>
+
+    <!-- 9. Goal tap -->
+    <div class="panel">
+      <h3>9 · Tap on a goal notification — goal detail by id</h3>
+      <p class="caption">Opens <code>GoalDetailScreen(goal_id)</code> even though the finished goal is no longer in the active list.</p>
+      <div class="flow">
+        <div class="shade">
+          <div class="clock">9:41 · notification shade</div>
+          <div class="notif">
+            <div class="top"><span class="badge">C</span><span>Cortex</span><span>·</span><span>2 min</span></div>
+            <div class="title">Goal completed</div>
+            <div class="body clamp2">Find TODOs in the repo — 3 open, 1 waiting on the build.</div>
+            <div class="tapnote">Tap to open this goal</div>
+          </div>
+        </div>
+        <div class="arrow">&#8594;</div>
+        <div class="phone">
+          <div class="screen">
+            <div class="statusbar"><span>9:41</span><span>Cortex</span></div>
+            <div class="appbar">
+              <div class="title">Goal</div><div class="spacer"></div><div class="dots">&#8635;</div>
+            </div>
+            <div class="content">
+              <div class="row"><span class="chip ok">completed</span></div>
+              <div style="font-size:15px;font-weight:600;">Find TODOs in the repo</div>
+              <div style="font-size:12.5px;color:var(--text-2);">3 open TODOs, 1 in a file waiting on the build.</div>
+              <div class="label" style="margin-top:6px;">Steps</div>
+              <div class="app-surface">
+                <div class="row"><span class="dot ok"></span><div class="grow"><div class="name">1. grep -rn TODO</div><div class="meta">3 matches in 2 files</div></div></div>
+                <div class="row"><span class="dot ok"></span><div class="grow"><div class="name">2. read build notes</div><div class="meta">1 waiting on the build</div></div></div>
+              </div>
+            </div>
+            <div class="nav"><div><span class="ic"></span>Chat</div><div><span class="ic"></span>Sessions</div><div class="on"><span class="ic"></span>Goals</div><div><span class="ic"></span>Status</div></div>
+          </div>
+        </div>
+      </div>
+      <p class="note">No polling starts: the goal is already terminal, so the detail screen shows the result in one read.</p>
+    </div>
+
+    <!-- 10. Edge states -->
+    <div class="panel wide">
+      <h3>10 · Edge states — empty, long content, small viewport</h3>
+      <p class="caption">Empty: nothing pending and no permission yet. Long content: 300+ character description/question clamped in the shade, wrapped in the card. Small: 320 dp at text scale 2.0, no overflow.</p>
+      <div class="flow">
+        <div class="shade" style="width:300px;">
+          <div class="clock">empty · nothing pending</div>
+          <div class="notif" style="border-style:dashed;background:transparent;">
+            <div class="top"><span class="badge" style="background:var(--outline);color:var(--text-2);">C</span><span>Cortex</span><span>·</span><span>no notifications</span></div>
+            <div class="body">Nothing has happened yet. When a goal ends or a consent waits while the app is closed, the card will appear here.</div>
+          </div>
+          <div class="muted-box" style="border:none;background:#1f1c1b;color:var(--text-3);margin-top:10px;font-size:11px;">Empty state = no stale cards; the app never reposts an old event on launch.</div>
+        </div>
+        <div class="shade" style="width:320px;">
+          <div class="clock">long content · clamped to 2 lines</div>
+          <div class="notif">
+            <div class="top"><span class="badge">C</span><span>Cortex</span><span>·</span><span>now</span></div>
+            <div class="title">Goal failed</div>
+            <div class="body clamp2">Reorganise every document under ~/Documents into year and project folders, deduplicate drafts, keep the existing naming convention and report every file that could not be classified — Max iterations exceeded while waiting on the host access sidecar which did not answer within the configured timeout.</div>
+            <div class="tapnote">Tap to open this goal</div>
+          </div>
+          <div class="muted-box" style="border:none;background:#1f1c1b;color:var(--text-3);margin-top:10px;font-size:11px;">The card is two lines; the full description and error live on the goal detail screen.</div>
+        </div>
+        <div>
+          <div class="label" style="color:var(--ink-muted);margin-bottom:6px;">small viewport · 320 dp · text scale 2.0</div>
+          <div class="phone small" style="width:320px;">
+            <div class="screen dense">
+              <div class="statusbar"><span>9:41</span><span>Cortex</span></div>
+              <div class="appbar"><div class="mascot">C</div><div><div class="title">Cortex</div><div class="sub">session active</div></div><div class="spacer"></div><div class="dots">&#8943;</div></div>
+              <div class="content">
+                <div class="bubble user" style="font-size:15px;">Tidy my project</div>
+                <div class="consent new" style="padding:11px;">
+                  <div class="head" style="font-size:11px;"><span class="ic">!</span>Consent needed</div>
+                  <div class="q" style="font-size:15px;line-height:1.35;">Approve <span style="font-family:monospace;">shell</span> to run <span style="font-family:monospace;">rm -rf build/cache</span> and clean every generated artefact under the workspace?</div>
+                  <div class="tool" style="font-size:12px;">Pending call: shell</div>
+                  <div class="chips" style="gap:6px;">
+                    <span class="chip accent" style="font-size:13px;">approve</span>
+                    <span class="chip" style="font-size:13px;">approve for this session</span>
+                    <span class="chip" style="font-size:13px;">deny</span>
+                  </div>
+                  <div class="fine" style="font-size:12px;">Nothing runs until you answer. The call is re-issued verbatim if you approve.</div>
+                </div>
+              </div>
+              <div class="composer"><div class="field" style="font-size:13px;">Message Cortex…</div><div class="send">&#8593;</div></div>
+              <div class="nav" style="font-size:9px;"><div class="on"><span class="ic"></span>Chat</div><div><span class="ic"></span>Sessions</div><div><span class="ic"></span>Goals</div><div><span class="ic"></span>Status</div></div>
+            </div>
+          </div>
+          <p class="note" style="max-width:320px;">Chips wrap, text wraps, the card scrolls with the conversation. A 320 dp screen is the floor; the mockup's 375 px phone frame is the normal case.</p>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <h2>Open questions for the owner</h2>
+  <div class="card">
+    <p style="margin-top:0;">None. The transport is settled by the owner answer recorded in the spec (<em>ntfy self-hosted</em>, 2026-12-28); this review only fixes copy, placement and the notification card content inside that decision. If “Not now” is tapped, the Status screen shows the notifications-off state and the rationale is reachable again from there.</p>
+  </div>
+
+</div>
+</body>
+</html>

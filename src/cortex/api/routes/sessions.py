@@ -9,18 +9,21 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.params import Path
 
 from cortex.api.auth import get_api_key
-from cortex.api.dependencies import get_session_repository
+from cortex.api.dependencies import get_consent_gate, get_session_repository
 from cortex.api.schemas import (
     MessageCreate,
     MessageResponse,
+    PendingConsentResponse,
     SessionCreateRequest,
     SessionResponse,
     SessionWithMessages,
 )
 from cortex.sessions import policy
 from cortex.sessions.models import MessageRole, SessionState
+from cortex.shared.access import CONSENT_OPTIONS
 
 if TYPE_CHECKING:
+    from cortex.agentic.consent import ConsentGate
     from cortex.sessions.interfaces import SessionRepository
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
@@ -203,6 +206,36 @@ async def end_session(
         ended_at=session.ended_at,
         metadata=session.metadata or {},
         trace_enabled=session.trace_enabled,
+    )
+
+
+@router.get(
+    "/{session_id}/pending-consent",
+    response_model=PendingConsentResponse,
+    summary="Read the pending consent of a session",
+    description=(
+        "Returns the answerable pending consent for a session, or 404 when none, "
+        "expired or host access is disabled. Read-only."
+    ),
+)
+async def get_pending_consent(
+    session_id: Annotated[UUID, Path(description="Session ID")],
+    key: str = Depends(get_api_key),
+    gate: ConsentGate | None = Depends(get_consent_gate),
+) -> PendingConsentResponse:
+    """Read the gate's pending consent without creating or answering one."""
+    pending = gate.pending_consent(session_id) if gate is not None else None
+    if pending is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": "not_found", "detail": "No pending consent"},
+        )
+    return PendingConsentResponse(
+        session_id=pending.session_id,
+        tool_name=pending.call.name,
+        tool_call_id=pending.call.id,
+        question=pending.question,
+        options=list(CONSENT_OPTIONS),
     )
 
 

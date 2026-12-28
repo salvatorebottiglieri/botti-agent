@@ -35,7 +35,16 @@ DOOR_FILES = frozenset({"__init__.py", "interfaces.py", "models.py"})
 # contract. A module that loses its contract drops out of the coverage loop
 # silently, which is the vacuity this set prevents.
 DOOR_MODULES = frozenset(
-    {"memory", "rules", "tools", "goals", "trace", "hostaccess", "validation"}
+    {
+        "memory",
+        "rules",
+        "tools",
+        "goals",
+        "trace",
+        "hostaccess",
+        "validation",
+        "notifications",
+    }
 )
 
 
