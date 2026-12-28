@@ -762,6 +762,12 @@ minimum, mascot row (40 dp mascot + 48 dp refresh target) needs 8 dp horizontal 
 full width below the mascot row; `Checking…` is the transient loading label; status colours map
 healthy → success, unhealthy/offline → danger, Not paired / Not checked / Checking… → muted.
 
+## Delivery
+
+- #263 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/273 · Model: docs/models/mobile-home-widget.md · Mutation: n/a — waived at review level med
+- #264 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/273 · Model: docs/models/mobile-home-widget.md · Mutation: n/a — waived at review level med
+- #265 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/273 · Model: docs/models/mobile-home-widget.md · Mutation: n/a — waived at review level med
+
 ## Approvals
 
 | Target | Approved | Digest | Signature |
