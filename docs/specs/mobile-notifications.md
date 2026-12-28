@@ -265,6 +265,237 @@ was a real choice (L-007, L-010).
   consequence note: the notification feature adds server surfaces and the app still consumes,
   owns no policy and no truth. This spec and ADR-0034 record the decision now.
 
+## System Architecture
+
+Classification: a new server module (`cortex.notifications`), three new HTTP contracts, one new
+table (one migration) and one new compose service; on the phone, one notification gateway seam,
+one UnifiedPush endpoint seam and one pure payload decoder. Modular-monolith branch: **FEATURE**
+— the monolith already carries the modules and the fitness function (`pyproject.toml`
+import-linter `layers` + `acyclic_siblings` + one `protected` contract per module, pinned by
+`tests/unit/test_module_boundaries.py` and run by CI's `Boundaries` job). The contracts live
+here; the flow, sequence and state diagrams live in `## Model` below.
+
+### Module map
+
+#### Server (`cortex`, modular monolith)
+
+`cortex.notifications` joins the `modules` group (7) of the enforced order. It depends only on
+`events` and `db` (primitives, 8) and is imported only by `api` (2) and `main` (1).
+
+| Module | Bounded context (CONTEXT.md) | Published interface (door) | Owns (stored data) | Depends on | Publishes events |
+|---|---|---|---|---|---|
+| `notifications` (new, `src/cortex/notifications/`) | Notifications — Notification, Notification event, Push subscription | `cortex.notifications`: `PushSubscription`, `PushSubscriptionRepository`, `InMemoryPushSubscriptionRepository`, `PostgresPushSubscriptionRepository`, `Notification`, `NotificationKind`, `notification_for_event`, `NotificationPublisher`; `models.py` and `interfaces.py` stay open | `push_subscriptions` (new table; this module alone reads and writes it) | `events` (`BaseEvent`, `EventTypes` names), `db` (`DbSession`), third-party `httpx` | none — it reacts to in-process events and publishes outbound HTTP to registered endpoints |
+
+Edges added, all downward and declared (rest of the graph unchanged):
+
+| From → To | Layers | What crosses |
+|---|---|---|
+| `api` → `notifications` | 2 → 7 | the subscription routes call `PushSubscriptionRepository.upsert` and `.remove` |
+| `main` → `notifications` | 1 → 7 | builds `PostgresPushSubscriptionRepository` and `NotificationPublisher`; registers the bus subscriptions; puts both in the app-state dict |
+| `notifications` → `events` | 7 → 8 | `BaseEvent` typing and the `EventTypes` names the publisher reacts to |
+| `notifications` → `db` | 7 → 8 | `DbSession` for `push_subscriptions` |
+| `api` → `tools` | 2 → 8 (new import) | the pending-consent route imports `PendingConsent` through the `cortex.tools` door |
+| `agentic` → `events` | 4 → 8 (existing edge) | publishes the new `EventTypes.CONSENT_REQUESTED` event |
+
+Fitness-function deltas the implementation carries (all under CI's `uv run lint-imports`):
+
+- `pyproject.toml` `layers`: add `cortex.notifications` to the `modules` group string.
+- `pyproject.toml` new contract `notifications internals are private to notifications`
+  (`protected`: `cortex.notifications.repository`, `cortex.notifications.publisher`;
+  `allowed_importers = ["cortex.notifications", "cortex.main", "cortex.cli"]`).
+- `pyproject.toml` `shared kernel imports no module` (`forbidden`): add `cortex.notifications` to
+  `forbidden_modules` (the test derives the expected set from the filesystem);
+  `the container never imports the host access sidecar`: add `cortex.notifications` to
+  `source_modules`.
+- `tests/unit/test_module_boundaries.py` `DOOR_MODULES` gains `"notifications"`;
+  `tests/unit/test_module_doors.py` gains the `notifications` door rows (`SURFACES`,
+  `PUBLISHED`).
+- `docs/specs/architecture.md` and the generated `docs/models/README.md` follow
+  (`python3 guards/system_map.py --write`).
+
+#### Client (`mobile/`, Dart — no import-linter; the seams are Riverpod/constructor-injected)
+
+| Home (`mobile/lib/src/`) | Holds | Kind |
+|---|---|---|
+| `api/cortex_api.dart`, `api/models.dart` | `registerPushSubscription(endpoint, deviceLabel)`, `removePushSubscription(id)`, `pendingConsent(sessionId)` (404 → null); `PushSubscription` and `PendingConsent` parsed leniently | API client |
+| `notifications/payload.dart` | the `NotificationKind` constants, `decodeNotificationPayload(String)` (unknown kind or missing field → null, never throws), `notificationText(...)` composing title and clamped body | pure Dart |
+| `platform/notifications.dart` | `AppNotification`, `NotificationTarget`, `NotificationGateway` interface, `LocalNotificationGateway` (plugin behind the seam), permission read/request/open-system-settings | platform seam |
+| `platform/unified_push.dart` | `PushEndpointRegistrar` interface and `UnifiedPushRegistrar` (UnifiedPush SDK behind the seam) | platform seam |
+| `platform/presence.dart` | `AppPresence` — the `resumed` flag fed by `HomeShell.didChangeAppLifecycleState` | app state |
+| `state/notification_center.dart` | `NotificationCenter` (Riverpod notifier): the D3 keys and notification ids, suppression while resumed, tap navigation, device register/unregister, push receive | app state |
+| `state/providers.dart` | permission and push-subscription providers read by Status and pairing | app state |
+| `storage/pairing_store.dart` or a sibling store seam | the subscription id beside the pair (`cortex.push_subscription_id`) | storage |
+
+New runtime packages: `flutter_local_notifications` (local notifications, tap payload and launch
+details) and the UnifiedPush Flutter SDK; both sit behind the seams above, so widget tests never
+load a plugin. The manifest gains `POST_NOTIFICATIONS`; the plugins' Android components arrive
+through manifest merge; no foreground service and no polling are added.
+
+### Endpoint contracts
+
+```text
+POST /notifications/subscriptions
+  Auth: Bearer API token (get_api_key) → 401 missing/invalid
+  Request:
+    {"endpoint": string,            // absolute http/https URL, no whitespace, ≤ 2048 chars
+     "device_label"?: string|null}  // optional, ≤ 120 chars
+  Response 200 (upsert by endpoint; the same endpoint returns the same row and id —
+                L-012 idempotent, and an absent device_label keeps the stored one):
+    {"id": uuid, "endpoint": string, "device_label": string|null,
+     "created_at": ISO-8601, "updated_at": ISO-8601}
+  Errors: 401 unauthorized
+          422 validation (missing endpoint, non-http(s) scheme, empty host, over length)
+
+DELETE /notifications/subscriptions/{subscription_id}
+  Auth: Bearer API token → 401
+  Response 204 No Content, always — an unknown id is a no-op, so an Unpair retry converges
+  Errors: 401 unauthorized; 422 invalid uuid path parameter
+
+GET /sessions/{session_id}/pending-consent
+  Auth: Bearer API token → 401
+  Response 200 (an answerable, unexpired PendingConsent exists for the session):
+    {"session_id": uuid,
+     "tool_name": string,           // PendingConsent.call.name
+     "tool_call_id": string,        // PendingConsent.call.id
+     "question": string,
+     "options": string[]}           // list(CONSENT_OPTIONS), in order
+  Errors: 401 unauthorized
+          404 {"detail": {"error": "not_found", "detail": "No pending consent"}}
+              — none pending, expired, or host access disabled (no gate)
+          422 invalid uuid path parameter
+  Read-only: never creates, answers or extends a pending consent. No expiry field is returned:
+  PendingConsent.expires_at sits on the executor's monotonic clock, not wall time.
+```
+
+### Outbound push contract (server → UnifiedPush endpoint)
+
+```text
+POST <endpoint>                      // the registered UnifiedPush endpoint URL
+  Headers: Content-Type: application/json
+  Body:    {"kind": "goal_terminal", "goal_id": string,
+            "status": "completed"|"failed", "description": string,
+            "message": string|null, "error": string|null}
+        |  {"kind": "consent_pending", "session_id": string,
+            "tool_name": string, "tool_call_id": string, "question": string}
+  2xx: accepted; the body is not read and no retry is attempted
+  Non-2xx, timeout (5 s) or transport error: logged and dropped — no retry, no outbox (D13)
+```
+
+The payload is facts, never rendered text (title/body are composed by the app). A consent payload
+carries no answer, option or action field. The distributor treats the body as opaque and wakes
+the app, which decodes it; `kind` values and field names are pinned on both sides: a Python
+test pins the exact wire keys, and a Dart test reads the `KIND_*` constants from
+`src/cortex/notifications/models.py` the way `test/consent_options_test.dart` reads
+`CONSENT_OPTIONS`.
+
+### Event contracts (in-process, EventBus)
+
+| Event | Emitter | Payload | Subscriber semantics |
+|---|---|---|---|
+| `goal.completed` | `ExecutionModule.run_goal` (the only emitter after D7) | `{goal_id: str, description: str, message: str, iterations: int, timestamp: float}` — `description` is added to today's payload | reacts after the goal row is persisted; the bus awaits the handler, so the publisher only schedules delivery and returns |
+| `goal.failed` | `ExecutionModule.run_goal` (the only emitter after D7) | `{goal_id: str, description: str, error: str, timestamp: float}` — `description` is added | same |
+| `consent.requested` (new `EventTypes.CONSENT_REQUESTED = "consent.requested"`) | `AgentLoop.stream_chat`, when it yields `ConsentRequestedEvent` | `{session_id: str, tool_name: str, tool_call_id: str, question: str}` | after the halt; chat only — a goal run never halts (P9) and never emits it |
+
+No cross-module transaction and no outbox: every notification is a reaction after the emitting
+write has committed, and a lost notification loses nothing (D13).
+
+### Data model
+
+One new table, additive only, idempotent DDL (the pre-migration backup is the runner's, ADR-0021):
+
+```sql
+-- 013_push_subscriptions.sql
+-- The push destinations of issue #249. Additive only; idempotent guards make re-runs safe.
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    endpoint TEXT NOT NULL UNIQUE
+        CHECK (length(endpoint) <= 2048 AND endpoint ~* '^https?://'),
+    device_label TEXT CHECK (device_label IS NULL OR length(device_label) <= 120),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+```
+
+The repository upserts with `INSERT … ON CONFLICT (endpoint) DO UPDATE SET device_label =
+COALESCE(EXCLUDED.device_label, push_subscriptions.device_label), updated_at = NOW() RETURNING
+…`, so a repeat registration keeps the row id. No other table changes; no notification,
+outbox or delivery row exists (D13). `push_subscriptions` is owned by `cortex.notifications`:
+the repository is its only reader and writer.
+
+### System invariants
+
+| ID | Invariant (law) | Negation → test | Verified in | Scope |
+|---|---|---|---|---|
+| N-1 | A consent notification is navigation only: the `consent_pending` payload and the app's push path carry no answer, option or action, and no push message ever answers a pending consent | the payload has an answer/action/option key, or a push message alone marks a consent answered | `tests/unit/test_notifications.py::test_consent_payload_has_no_answer_fields`, `mobile/test/notifications_payload_test.dart::consent notification carries no actions` | local |
+| N-2 | The consent labels are the server's: the pending-consent route answers exactly `CONSENT_OPTIONS` in order, and the reopened card sends the exact label it shows as the next chat message | route options differ from `CONSENT_OPTIONS`; the card renders an option not from the response or sends a normalised answer | `tests/unit/api/test_notifications_routes.py::test_pending_consent_returns_consent_options`, `mobile/test/consent_options_test.dart`, `mobile/test/notifications_test.dart::reopened consent card sends the label verbatim` | local |
+| N-3 | Pending-consent read truth: `GET /sessions/{id}/pending-consent` answers 200 iff an answerable, unexpired pending exists for that session, 404 otherwise (none, expired, host access disabled), and never creates, answers or extends one | 200 with no pending or an expired one; 404 with a live pending; the route mutates the gate | `tests/unit/api/test_notifications_routes.py::test_pending_consent_route_truth` | local |
+| N-4 | One notification per event key: the publisher posts at most one request per endpoint per idempotency key (`goal:<goal_id>:<status>`, `consent:<session_id>:<tool_call_id>`), and the app maps a key to exactly one Android notification id, so a duplicate replaces in place | a repeated event produces two posts to an endpoint, or the app shows two notifications for one key | `tests/unit/test_notifications.py::test_publisher_dedupes_by_key`, `mobile/test/notifications_test.dart::same key replaces the same notification id` | local |
+| N-5 | A notification never blocks or breaks the loop or a goal: the bus handler returns before any network I/O, an unreachable or erroring endpoint is logged and dropped, and an empty registry makes no call | `handle_event` awaits the HTTP call; an endpoint error raises into the event bus or delays a goal's terminal event | `tests/unit/test_notifications.py::test_handler_schedules_and_returns`, `tests/unit/test_notifications.py::test_unreachable_endpoint_is_logged_and_not_raised` | local |
+| N-6 | Terminal goal events are published exactly once: `ExecutionModule` is the only emitter of `goal.completed` and `goal.failed`, and `AgentLoop.run_goal` emits no terminal goal event (the D7 subtraction from P8) | a completed goal yields two `goal.completed` events, or a terminal goal yields none | `tests/unit/execution/test_module.py::test_a_goal_publishes_one_terminal_event` | local |
+| N-7 | A consent halt publishes `consent.requested` exactly once with `{session_id, tool_name, tool_call_id, question}`; a normal chat turn and a goal run never publish it | no event on a consent halt; an event on a normal turn or a goal run | `tests/unit/agentic/test_loop_consent.py::test_consent_halt_publishes_consent_requested_once` | local |
+| N-8 | Subscription routes require a valid Bearer token, an endpoint is accepted only as an absolute http/https URL ≤ 2048 chars, and upsert by endpoint is idempotent (one row, same id) | a missing/bad token gets 2xx; a non-http(s) endpoint is stored; a repeat registration adds a row or changes the id | `tests/unit/api/test_notifications_routes.py::test_subscription_routes_require_bearer_token`, `tests/unit/api/test_notifications_routes.py::test_non_http_endpoint_is_rejected`, `tests/unit/api/test_notifications_routes.py::test_upsert_by_endpoint_is_idempotent` | local |
+| N-9 | Local notifications fire only while the app is not in front: a turn entering `complete`/`failed`/`awaitingAnswer` and a polled goal reaching terminal raise a notification iff `AppPresence` is not resumed | a notification while the app is resumed, or none while backgrounded | `mobile/test/notifications_test.dart::backgrounded only` | local |
+| N-10 | Notifications are hints, not records: the schema adds `push_subscriptions` and nothing else, and the publisher persists no notification row | a new table other than `push_subscriptions`, or a persisted notification / outbox row | `tests/unit/test_notifications.py::test_schema_adds_only_push_subscriptions` | local |
+| N-11 | The wire payload carries facts, not presentation: it has `kind`, target ids and fact fields — no title/body/rendered text — and the app ignores unknown kinds and missing fields without crashing | a title/body key in the payload; an unknown kind throws or shows a notification | `tests/unit/test_notifications.py::test_wire_payload_is_facts_not_rendered_text`, `mobile/test/notifications_payload_test.dart::unknown kind is ignored` | local |
+| N-12 | The consent gate is wired in production: with host access enabled `AgentLoop` receives the `SidecarToolExecutor` as `consent_gate` and the pending-consent route reads that same gate, so a label sent as the next chat message resolves the pending | `AgentLoop` built without a gate while access is enabled, the route reading a different gate, or a label that does not resolve | `tests/unit/test_main_wiring.py::test_agent_loop_gets_the_consent_gate_when_access_is_enabled` | local |
+| M-1 | One module, one bounded context: `cortex.notifications` is the single owner of push destinations and notification publishing | subscription SQL or endpoint publishing appears in another module | `tests/unit/test_notifications.py::test_push_subscriptions_is_owned_by_notifications_module` | module |
+| M-2 | Published interface only: other modules import `cortex.notifications` through its door, never `repository` or `publisher` | an import of `cortex.notifications.repository` or `cortex.notifications.publisher` from outside the allowed importers | `tests/unit/test_module_boundaries.py::test_every_module_contract_matches_its_package`, `uv run lint-imports` | module |
+| M-3 | Data ownership: `push_subscriptions` belongs to `cortex.notifications` alone; no other module reads or writes it | another module's source names `push_subscriptions` or queries it | `tests/unit/test_notifications.py::test_push_subscriptions_is_owned_by_notifications_module` | module |
+| M-4 | Acyclic dependencies: the module graph is a DAG and every edge is declared — `notifications` depends only on `events` and `db` and is imported only by `api` and `main` | an import upward from `notifications`, a cycle, or an edge missing from the map | `tests/unit/test_module_boundaries.py::test_whole_map_contracts_carry_no_exception_list`, `uv run lint-imports` | module |
+| M-5 | Call for an answer, event for a reaction: the API calls the published repository for register/remove and the gate for the pending read; the publisher only reacts to bus events, after the emitter's write, and no transaction spans modules | `notifications` imports `execution`, `agentic`, `goals` or `sessions` to call them; a transaction spans two modules; an outbox appears | `uv run lint-imports`, `tests/unit/test_notifications.py::test_schema_adds_only_push_subscriptions` | module |
+| M-6 | Thin shared kernel: no domain concept is added to `cortex.shared`; the event name lives in `cortex.events.types` and the consent vocabulary stays in its existing module | `cortex.shared` imports a module or gains a notification concept | `tests/unit/test_module_boundaries.py::test_the_shared_kernel_imports_no_module`, `tests/unit/test_module_boundaries.py::test_shared_imports_nothing_from_cortex` | module |
+| M-7 | Tested through the published interface: the notifications tests enter through its door and replace db/HTTP at their seams; other modules' tests replace notifications at its interface | a test imports `cortex.notifications.repository` or `publisher`, or patches its internals | `tests/unit/test_module_boundaries.py::test_every_module_contract_matches_its_package`, `tests/unit/test_module_doors.py::test_a_door_publishes_the_object_its_implementation_holds` | module |
+
+### Architecture notes
+
+- **Publisher delivery is scheduled, not awaited.** `EventBus.publish` awaits its handlers
+  (`asyncio.gather`), so an inline HTTP POST would make a goal completion — and a chat turn —
+  wait on an unreachable endpoint. `NotificationPublisher.handle_event` builds the
+  `Notification`, schedules one tracked background delivery task (strong references held, like
+  `ExecutionModule._goal_tasks`) and returns; the task resolves endpoints, dedupes, POSTs with a
+  5 s timeout and logs failures. `CortexApp.shutdown` cancels in-flight deliveries before the
+  pool closes.
+- **Wiring in `src/cortex/main.py`.** Build `PostgresPushSubscriptionRepository()` and
+  `NotificationPublisher(repository=subscriptions, transport=…)`; subscribe `publisher.handle_event`
+  to `EventTypes.GOAL_COMPLETED`, `EventTypes.GOAL_FAILED` and `EventTypes.CONSENT_REQUESTED` in
+  `_subscribe_services`; put `push_subscriptions` and `notification_publisher` in the app-state
+  dict. Set `consent_gate = base_executor if settings.access.enabled else None`, pass it to
+  `AgentLoop(consent_gate=…)` and store `state["consent_gate"] = consent_gate` for the
+  pending-consent route (D10). When host access is disabled there is no gate and the route
+  answers 404.
+- **Event payload additions.** `ExecutionModule.run_goal` adds `description` to the
+  `goal.completed` and `goal.failed` payloads (today's carry `message`/`error` and `timestamp`);
+  `AgentLoop.run_goal` loses its duplicate terminal `goal.started` / `goal.completed` /
+  `goal.failed` emissions (D7) and keeps `goal.progress`. `EventTypes.CONSENT_REQUESTED =
+  "consent.requested"` joins `src/cortex/events/types.py`.
+- **No `.env` or config slice.** Nothing new is configured: endpoints live in the table, and a
+  publish to zero endpoints is a no-op. The only compose knob is `NTFY_HOST_PORT`.
+- **ntfy service.** The default compose up gains an `ntfy` service (`binwiederhier/ntfy`, tag
+  pinned in phase 5, `serve` with `docker/ntfy/server.yml` mounted read-only, `base-url` set to
+  the tailnet address). Its HTTP port is published like Cortex's own (`${NTFY_HOST_PORT:-8090}:80`),
+  so the phone reaches `http://<tailnet-ip>:8090` while it reaches Cortex on `:8000`; the `cortex`
+  container publishes to the same URL through the host's tailnet route. No `depends_on` and no
+  health gate: notifications are hints and Cortex must start without ntfy. No ntfy auth/ACL in
+  v1 — the tailnet is the trust boundary (residual risk: any tailnet peer that knows a topic can
+  publish or subscribe; an ntfy ACL/token is a follow-up, not a requirement of #249).
+- **Frozen card on reopen.** `ChatController.openSession` keeps the stored history as it is and
+  then asks `GET /sessions/{id}/pending-consent`: while the call is in flight the screen shows the
+  loading card; 200 appends a frozen `ConsentPart` built from the response (`toolName`,
+  `toolCallId`, `question`, `options` from the server) and sets `awaitingAnswer`; 404 or an error
+  leaves the stored question as plain text with the composer active. The answer is the next
+  message, verbatim label, unchanged.
+- **Pairing and Unpair.** After a successful save the app starts the UnifiedPush registrar and
+  `POST`s the endpoint (best effort; the subscription is independent of the notification
+  permission). The endpoint is stored with the returned id in `cortex.push_subscription_id`; an
+  endpoint change re-registers (same row, same stored id); Unpair calls `DELETE` and clears the
+  stored id. A failed registration or removal is logged and never blocks pairing.
+- **Android permission and plugins.** `POST_NOTIFICATIONS` in the manifest; the rationale sheet
+  asks first and only its primary button triggers the system dialog; the broadcast receiver and
+  whatever the UnifiedPush SDK needs arrive through manifest merge. Cold-start delivery depends
+  on the distributor (the ntfy app) waking the app process — verified on a device in phase 6.
+- **Docs in the same PR.** `docs/specs/mobile-app.md` lines 307 and 346 (P15), the ADR-0032
+  consequence note, `docs/specs/architecture.md`, and `docs/models/README.md` (regenerated).
+
 ## Testing Decisions
 
 Good tests pin external behaviour through the seams that already exist or that this feature
@@ -322,25 +553,28 @@ introduces; no test needs a device, a server or an ntfy process.
 
 ### Elements
 
-Design-time rows are marked; the phase 3 architecture and the as-built model fill their code
-addresses.
+Design-time rows are marked; the phase 3 architecture named their code homes (the
+`## System Architecture` module map) and the as-built model fills the real line numbers.
 
 | ID | Kind | Code | Source |
 |---|---|---|---|
 | `ChatController` | entity | `mobile/lib/src/state/chat_controller.dart` | `chat_controller.dart:23` |
 | `GoalDetailController` | entity | `mobile/lib/src/state/providers.dart` | `providers.dart:181` |
 | `HomeShell` | module | `mobile/lib/src/ui/home_shell.dart` | `home_shell.dart:41` |
-| `AppPresence` | symbol | design-time — app lifecycle state notifier | — |
-| `NotificationGateway` | module | design-time — app notification seam | — |
-| `PushEndpointRegistrar` | module | design-time — UnifiedPush endpoint seam | — |
+| `AppPresence` | symbol | design-time — `AppPresence`, `mobile/lib/src/platform/presence.dart` | — |
+| `NotificationGateway` | module | design-time — `mobile/lib/src/platform/notifications.dart` | — |
+| `PushEndpointRegistrar` | module | design-time — `mobile/lib/src/platform/unified_push.dart` | — |
+| `NotificationCenter` | module | design-time — `mobile/lib/src/state/notification_center.dart` | — |
+| `NotificationPayload` | module | design-time — `mobile/lib/src/notifications/payload.dart` | — |
+| `Notifications` | module | design-time — `src/cortex/notifications/` (`repository`, `publisher`) | — |
 | `ExecutionModule` | module | `src/cortex/execution/module.py` | `module.py:310`, `:328`, `:349` |
 | `AgentLoop` | module | `src/cortex/agentic/loop.py` | `loop.py:414` |
 | `EventBus` | module | `src/cortex/events/bus.py` | `bus.py:1` |
 | `CONSENT_REQUESTED` | symbol | design-time — `EventTypes.CONSENT_REQUESTED` | `src/cortex/events/types.py` |
-| `NotificationPublisher` | module | design-time — bus subscriber publishing to endpoints | — |
-| `SubscriptionsRoute` | route | design-time — `POST /notifications/subscriptions`, `DELETE /notifications/subscriptions/{id}` | — |
-| `PendingConsentRoute` | route | design-time — `GET /sessions/{id}/pending-consent` | — |
-| `PushSubscription` | entity | design-time — table `push_subscriptions` | `migrations/013_push_subscriptions.sql` |
+| `NotificationPublisher` | module | design-time — `cortex.notifications.publisher.NotificationPublisher` | — |
+| `SubscriptionsRoute` | route | design-time — `cortex.api.routes.notifications` (`POST /notifications/subscriptions`, `DELETE /notifications/subscriptions/{id}`) | — |
+| `PendingConsentRoute` | route | design-time — `cortex.api.routes.sessions` (`GET /sessions/{id}/pending-consent`) | — |
+| `PushSubscription` | entity | design-time — table `push_subscriptions` and `cortex.notifications.models.PushSubscription` | `migrations/013_push_subscriptions.sql` |
 | `PendingConsent` | entity | `src.cortex.tools.access_client.PendingConsent` | `access_client.py:59` |
 | `ntfy` | external | design-time — self-hosted ntfy compose service | `docker-compose.yml` |
 | `UnifiedPush` | external | ntfy Android app as UnifiedPush distributor | — |
@@ -403,6 +637,102 @@ stateDiagram-v2
   [*] --> Registered: pairing registers UnifiedPush endpoint
   Registered --> Registered: endpoint rotated (upsert by endpoint)
   Registered --> [*]: Unpair removes the subscription
+```
+
+### Sequence — a goal ends while the app is not running
+
+```mermaid
+sequenceDiagram
+  participant EM as ExecutionModule
+  participant BUS as EventBus
+  participant NP as NotificationPublisher
+  participant DB as push_subscriptions
+  participant NT as ntfy (self-hosted)
+  participant DIST as ntfy app (UnifiedPush distributor)
+  participant APP as Cortex app
+  participant NC as NotificationCenter
+
+  EM->>EM: persist goal.status completed or failed
+  EM->>BUS: publish goal.completed {goal_id, description, message, iterations}
+  BUS->>NP: handle_event(event)
+  NP->>NP: notification_for_event → kind goal_terminal, key goal:<id>:<status>
+  NP-->>BUS: return (delivery scheduled, not awaited)
+  NP->>DB: list_all()
+  DB-->>NP: endpoints
+  loop each endpoint (deduped by key)
+    NP->>NT: POST <endpoint> JSON {kind, goal_id, status, description, message, error}
+    NT-->>NP: 2xx accepted, or logged and dropped
+  end
+  NT->>DIST: deliver the message
+  DIST->>APP: wake the app and hand over the payload
+  APP->>NC: onPushMessage(payload)
+  NC->>NC: decode, compose title/body, show id = hash(key)
+  Note over APP: tap -> GoalDetailScreen(goal_id) via GET /goals/{id}
+```
+
+### Sequence — a consent halt while the app is not running, and the reopened card
+
+```mermaid
+sequenceDiagram
+  participant L as AgentLoop
+  participant BUS as EventBus
+  participant NP as NotificationPublisher
+  participant NT as ntfy (self-hosted)
+  participant APP as Cortex app
+  participant API as Cortex API
+  participant GATE as ConsentGate (SidecarToolExecutor)
+
+  L->>BUS: publish consent.requested {session_id, tool_name, tool_call_id, question}
+  BUS->>NP: handle_event(event)
+  NP-->>BUS: return (delivery scheduled, not awaited)
+  NP->>NT: POST <endpoint> JSON {kind: consent_pending, ...}
+  NT->>APP: wake the app and hand over the payload
+  APP->>APP: show "Consent needed" — no approve/deny action
+  Note over APP: tap — navigation only
+  APP->>API: GET /sessions/{session_id}/pending-consent (Bearer)
+  API->>GATE: pending_consent(session_id)
+  GATE-->>API: PendingConsent | None
+  alt answerable and unexpired
+    API-->>APP: 200 {session_id, tool_name, tool_call_id, question, options}
+    APP->>APP: frozen ConsentPart with the server options
+  else none, expired, or gate disabled
+    API-->>APP: 404
+    APP->>APP: stored question as text, composer active
+  end
+  Note over APP: user taps a label chip
+  APP->>API: POST /chat/stream {session_id, message: "<label verbatim>"}
+  API->>L: stream_chat(...)
+  L->>GATE: resolve_consent(session_id, decision)
+```
+
+### Sequence — local notification while the app is alive in the background
+
+```mermaid
+sequenceDiagram
+  participant CC as ChatController
+  participant GD as GoalDetailController
+  participant AP as AppPresence
+  participant NC as NotificationCenter
+  participant GW as NotificationGateway
+  participant OS as Android
+
+  CC->>NC: turn ended (complete / failed / awaitingAnswer) while streaming
+  NC->>AP: resumed?
+  alt resumed
+    NC-->>CC: suppressed — the screen is the notification
+  else backgrounded
+    NC->>GW: show(key turn:<session>:<n>, target session)
+    GW->>OS: notify(id = hash(key))
+  end
+  GD->>NC: polled goal reached completed / failed
+  NC->>AP: resumed?
+  alt backgrounded
+    NC->>GW: show(key goal:<id>:<status>, target goal)
+  else resumed
+    NC-->>GD: suppressed
+  end
+  OS->>NC: onTap(payload)
+  NC->>NC: open Chat on the session, or GoalDetailScreen(goal_id)
 ```
 
 ## Design answers
