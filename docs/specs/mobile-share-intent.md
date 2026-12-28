@@ -495,6 +495,33 @@ The same four commands are the `mobile` job in `.github/workflows/ci.yml`, run o
 request (Flutter 3.44.2, JDK 21). A green run proves the Dart gate, the prefill behaviour, the
 channel contract and the manifest wiring; it does not prove the Kotlin side or the live share
 sheet (see *Testing decisions* and *Out of scope*).
+
+## Program Design
+
+The program design lives in `docs/design/mobile-share-intent.md` (prose plus the machine
+`json design` block: call stack, file tree, signatures, data flow, contracts with all four exits,
+and the external frontier's residual). It passes `python3 guards/check_design.py
+ docs/design/mobile-share-intent.md .` in full mode (exit 0) before this section was appended.
+
+Its shape, in one screen:
+
+- **Dart**: `SystemSharePlatform.takeSharedContent()` over `cortex/share`; the pure `sharedTextOf`
+  gate; `PendingShareController` (`drain()`, `take()`) behind `pendingShareProvider`; the
+  `ShareIntake` widget draining at start and resume; `_ChatScreenState._consumeShare()` /
+  `_applySharedText(text)` on the composer; `_PairingScreenState._waitingNotice()` on pairing.
+- **Kotlin**: `MainActivity.pendingShare` set from the launch intent and replaced in
+  `onNewIntent` via `shareFrom(intent)`; `registerShareChannel` answering `takeSharedContent` and
+  clearing it.
+- **Manifest**: one `ACTION_SEND` + `CATEGORY_DEFAULT` + `text/plain` filter on `MainActivity`.
+- **New files**: `mobile/lib/src/platform/share_intent.dart`, `mobile/lib/src/state/share.dart`,
+  `mobile/lib/src/ui/share_intake.dart`, and the three test files; everything else is a change
+  inside an existing file.
+- **Load-bearing choice** (external contract of the app): the decision section *the share entry is
+  an `ACTION_SEND` `text/plain` filter plus a pull-only `cortex/share` channel inside `mobile/`*,
+  with its rejected alternatives, consequences and the owner's sign-off.
+- **Frontier**: everything the design calls outside the repo is the Android platform channel; its
+  non-enumerated exits are declared as residuals, and the Kotlin half is named as device-only.
+
 ## Approvals
 
 | Target | Approved | Digest | Signature |
