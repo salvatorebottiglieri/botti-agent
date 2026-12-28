@@ -293,6 +293,18 @@ Haptics: a mascot state change is one `lightImpact`. `Haptics` asks Android's
 setting is off or the channel is missing (tests, desktop). `test/mascot_test.dart` pins both
 answers with a recording sink.
 
+## Launcher shortcuts and home widget
+
+Two Android home-screen surfaces expose the app's presence without adding a server endpoint
+(#250, spec [`mobile-home-widget.md`](mobile-home-widget.md)).
+
+| Surface | Contract |
+|---|---|
+| Launcher shortcuts | Three static shortcuts (`New chat`, `Goals`, `Status`) encode `cortex://tab/<chat\|goals\|status>` and open the existing `singleTop` `MainActivity` on the matching tab through the `cortex/launch` channel (`initialTab` once on cold start, `openTab` on `onNewIntent`). `tabs.dart` owns the id mapping; `LaunchController` holds a pending tab across an unpaired start and applies it once after pairing. `New chat` selects Chat only — it never creates a session or clears the conversation. |
+| Presence widget | A native Kotlin `AppWidgetProvider`/`RemoteViews` renders from the app-internal `cortex_widget` SharedPreferences filled by Dart over the `cortex/widget` channel (`setPairing`, `setMascotState`, `setHealth`) and read by the widget. States: `Not paired`, `Not checked`, `Checking…`, `healthy` (success), `unhealthy`/`offline` (danger), with the mascot pose/ring from `MascotState`; tapping the body opens the app with the plain launcher intent, the 48 dp refresh control refreshes in place. `updatePeriodMillis = 0`: no timed poll; a refresh is one unauthenticated `GET <baseUrl>/health` (10 s timeout, single-flight, no retry, no `Authorization` header). Two disjoint health records (`app_health_*` from Dart, `widget_health_*` from the widget refresh) are rendered as the newer whole record by `checked_at`; unpair clears `base_url` and both records in one commit. |
+| Token boundary | The widget path never reads `FlutterSecureStorage` or `FlutterSharedPreferences` and sends no token; the pairing token stays in the keystore under `cortex.token`. |
+| Resources and tokens | The widget XML mirrors `CortexColors.dark` / `CortexSpace` / `CortexRadius` / `CortexType` and ships two 256 px copies of the mascot PNGs; shortcut labels live in string resources. |
+
 ## Errors, offline, and what the app does not do
 
 - A transport failure mid-stream keeps everything already rendered, marks the turn
@@ -304,8 +316,9 @@ answers with a recording sink.
 - A stream that ends without `done` is `incomplete`: the parts stay, and the note says the
   closing metadata is what is missing.
 - `/health` is the only call the app makes without the user starting it: on the pairing test,
-  when the Status screen is built, and on app resume. No analytics, no push, no background
-  polling, no local cache of history.
+  when the Status screen is built, and on app resume. The home widget makes one unauthenticated
+  `GET /health` on its explicit refresh tap or system update, never on a timer. No analytics, no
+  push, no background polling, no local cache of history.
 - Android's back gesture and the app bar both pop; predictive back is enabled in the manifest.
 
 ## Verification
@@ -314,7 +327,7 @@ answers with a recording sink.
 cd mobile
 flutter pub get
 flutter analyze          # no issues
-flutter test             # 122 tests
+flutter test             # 165 tests
 flutter build apk --release
 ```
 
@@ -340,6 +353,11 @@ What the tests pin, by file:
 | `sessions_goals_test.dart` | session list with last activity, open into chat, end and resume in place, goal list, creation, and polling that stops at a terminal status |
 | `think_split_test.dart` | tags cut across deltas, a partial tag that never leaks into the answer, a block that never closes, `flush`, and the stream agreeing with the complete-text split |
 | `chat_reasoning_test.dart` | the tag never reaches the answer, a `done` frame with an inline block, and a reopened session splitting its stored messages |
+| `architecture_boundaries_test.dart` | the declared module map and allowed area edges, acyclic imports, the thin design kernel, `MethodChannel` only under `platform/`, feature tests inject seams, and the scanner can fail |
+| `widget_controller_test.dart` | shortcut ids map to tabs cold/warm, unknown ids ignored, unpaired pending tab applied once after pairing, New chat never creates a session or clears a conversation, the presence publisher pushes pairing/mascot/health values (loading keeps the previous value, error is offline) and unpair clears server state without a token |
+| `widget_boundary_test.dart` | no token in snapshots/payloads/Kotlin/resources, `cortex_widget` owned by the native widget, Dart never touches its prefs, disjoint `app_health_*`/`widget_health_*` records, newest whole record wins, one bounded single-flight unauthenticated refresh, and the health route has no auth |
+| `widget_resources_test.dart` | three shortcuts with labels and explicit intents, manifest meta-data and widget receiver/info (`updatePeriodMillis = 0`, 110 dp minimums), every widget state has a label and token colour, widget XML equals the Dart dark tokens, mascot pose/ring mapping, 48 dp refresh target, and two 256 px PNG copies |
+| `widget_demo_test.dart` | the lib-surface demo of the shortcuts and presence widget on public seams (AC-1, AC-2, AC-3, AC-7, AC-9, AC-13 of `mobile-home-widget.md`) |
 
 ## Not done (deferred, not hidden)
 
@@ -349,7 +367,10 @@ What the tests pin, by file:
   and not implied by the markdown subset above.
 - The release APK has been built but not run on a physical device or emulator: this environment
   has no Android device attached, so the 16 ms frame budget during a 10-turn streaming demo
-  (`flutter run --profile`) is **unverified**, as is appearance on a real screen.
+  (`flutter run --profile`) is **unverified**, as is appearance on a real screen. The launcher
+  long-press delivery, the App Widget rendering/refresh path on a home screen and the real
+  `HttpURLConnection` call are likewise covered by source/resource guards and the APK compile,
+  not by a device test.
 - The app has not been driven against a live Cortex instance (no token or server was available);
   every API interaction above is verified against the route code, the shipped shapes and a fake,
   not against a running server.
