@@ -49,8 +49,8 @@ kept on the device as a read model for offline viewing.
   No code generation, no third-party UI kit.
 - Four surfaces behind one navigation bar: Chat, Sessions, Goals, Status.
 - Dark is the default theme; light is composed from the same token roles and is reachable
-  from the Status screen. The choice lives for the process — it is not persisted (deferred,
-  see *Not done*).
+  from the Status screen. The choice is persisted on the phone (`cortex.theme_mode`) and
+  restored before the first frame (see *Status, appearance and health history*).
 - Edge-to-edge (`SystemUiMode.edgeToEdge`, every screen inside a `SafeArea`), predictive back
   (`android:enableOnBackInvokedCallback="true"`), and the only permissions are `INTERNET`,
   `RECORD_AUDIO` (microphone permission, requested only on a mic tap; see *Voice input and
@@ -70,7 +70,7 @@ First launch shows one screen: base URL and token.
 | Token validation | Non-empty. The app does not inspect the `ctx_` prefix. |
 | Test connection | `GET /health` with the entered values through a throwaway client; each component is listed with its status and latency, plus the server version. A failed test shows the error and pairs nothing. |
 | Save | The URL goes to shared preferences (`cortex.base_url`), the token to `flutter_secure_storage` (`cortex.token`, keystore-backed by the plugin on Android). |
-| Unpair | Status → Unpair (confirmed) removes both keys and clears the open conversation. |
+| Unpair | Status → Unpair (confirmed) removes both keys and every `cortex.cache.*` key (the `cortex.theme_mode` preference is kept), clears the open conversation and the component health history. |
 
 The health route takes no token; the client sends it anyway, so one header rule covers every
 call. Testing a candidate pairing never mutates the paired one.
@@ -249,6 +249,7 @@ Riverpod providers, one owner per concern:
 | Provider | Owns |
 |---|---|
 | `pairingStoreProvider` | the storage seam (`DevicePairingStore` in the app, a map in tests) |
+| `themeStoreProvider` | the theme preference seam (`DeviceThemeStore` over `cortex.theme_mode` in the app, `MemoryThemeStore` in tests and when storage is unavailable) |
 | `historyCacheProvider` | the device history-cache seam (`SharedPreferencesHistoryCache` in the app, a map in tests) |
 | `pairingProvider` | load/save/unpair; the app's paired-or-not decision |
 | `launchSourceProvider` | the `cortex/launch` seam (`LaunchSource`; `SystemLaunchSource` in the app, a fake in tests) |
@@ -256,6 +257,7 @@ Riverpod providers, one owner per concern:
 | `cortexApiProvider` | the client, built from the pairing; overridden by a fake in widget tests |
 | `connectionTesterProvider` | the pairing test's throwaway `/health` call |
 | `healthProvider` | the last `/health` answer |
+| `healthHistoryProvider` | the in-memory last-12 per-component `/health` sample history: recorded on successful answers, cleared on pairing save/unpair |
 | `sessionsProvider` | the session list and the end/resume mutations |
 | `goalsProvider` | the goal list and creation |
 | `goalDetailProvider` | one goal, polled while its screen is open |
@@ -271,7 +273,7 @@ Riverpod providers, one owner per concern:
 | `tabProvider` | the selected tab |
 | `launchControllerProvider` | consumes the launch intent once, routes shortcut/openTab ids to `tabProvider`, holds the pending tab while unpaired |
 | `widgetPresenceControllerProvider` | publishes pairing base URL, `presenceState(chatProvider)` and `healthProvider` results to the widget bridge |
-| `themeModeProvider` | dark (default) or light |
+| `themeModeProvider` | dark (default) or light, restored at bootstrap from `cortex.theme_mode` and written back on change |
 
 `ChatController` owns the one stream subscription for the open turn; a new turn cancels the
 previous one. It never uses `ref` inside `dispose` (a screen-captured notifier does the
@@ -282,6 +284,22 @@ the only consumer (`take()`), the pairing screen only watches it.
 Goal progress: `GoalDetailScreen` polls `GET /goals/{id}` every 2 s while the goal is open and
 still running, and stops on the first terminal status or when the screen closes. There is no
 websocket.
+
+## Status, appearance and health history
+
+Status shows the last `/health` answer per component and keeps a bounded history of the checks
+the phone already saw (#255, spec [`mobile-theme-health.md`](mobile-theme-health.md)).
+
+| Concern | Behaviour |
+|---|---|
+| Theme choice | The Appearance switch sets dark or light and writes `cortex.theme_mode` (`dark` / `light`) through the same `SharedPreferences` instance as `cortex.base_url`. `main.dart` reads it synchronously at bootstrap before `runApp`, so the first frame is already in the chosen theme; a missing key, unknown value or unavailable storage resolves dark, and a failed write keeps the in-memory choice. Unpairing removes only `cortex.base_url` and `cortex.token`, so the chosen theme survives. |
+| System overlay | Status-bar and navigation-bar icon brightness follows the active theme (dark icons on light, light icons on dark) from launch in `main.dart`, through `AppBarTheme.systemOverlayStyle`, and at runtime through the `AnnotatedRegion` wrapping `MaterialApp` in `CortexApp`. |
+| Health history | Every successful `/health` answer (first build, pull-to-refresh, app resume) appends one sample per component (status, latency, observation time) to an in-memory history capped at the last 12 samples per component (`CortexHealthHistory.capacity`); nothing is persisted across cold starts. A failed answer records nothing and keeps the samples already held while the existing error card shows. Pairing save and unpair clear the history so two servers never mix. |
+| Caption | From the second sample onwards, `ComponentRow` adds one muted `labelSmall` caption from `trendCaption`: `stable <status> for N checks` or `last change: <from> → <to>, N checks ago`, plus ` · <duration> faster` / `slower` / `unchanged` (omitted when either sample has no server latency; a movement below `CortexHealthHistory.minLatencyDeltaMs = 0.5 ms` is `unchanged`). Spacing, colour and type come from design tokens only, and a long component name and caption wrap at 320 dp with 2.0× text scale without overflow. |
+
+The static contract for the `cortex.theme_mode` key, the single-`SharedPreferences` bootstrap, dark
+fallbacks, the 12-sample history bound and the caption tokens is
+`tests/unit/test_mobile_theme_health_contract.py`, which also pins the Dart test names above.
 
 ## Design system
 
@@ -401,15 +419,16 @@ device.
   not wired to the Reconnect banner.
 - A stream that ends without `done` is `incomplete`: the parts stay, and the note says the
   closing metadata is what is missing.
-- Unpair removes the pairing and every `cortex.cache.*` key with it. There is no background
-  polling and no websocket: the calls the app makes without the user starting them are `/health`
-  (on the pairing test, when the Status screen is built, on app resume, and one unauthenticated
-  `GET /health` from the home widget on its explicit refresh tap or system update — never on a
-  timer) and the push-subscription registration after pairing and on launch. No analytics.
-  Notifications exist per [`mobile-notifications.md`](mobile-notifications.md): push is
-  inbound — the server pushes through a self-hosted ntfy server (UnifiedPush) and the app polls
-  nothing — and local notifications fire only when a turn or a watched goal ends while the app
-  is not resumed.
+- Unpair removes the pairing and every `cortex.cache.*` key with it (the `cortex.theme_mode`
+  preference is kept). There is no background polling and no websocket, and no local cache of
+  history (the per-component `/health` history is held in memory only, for the life of the
+  process): the calls the app makes without the user starting them are `/health` (on the pairing
+  test, when the Status screen is built, on app resume, and one unauthenticated `GET /health`
+  from the home widget on its explicit refresh tap or system update — never on a timer) and the
+  push-subscription registration after pairing and on launch. No analytics. Notifications exist
+  per [`mobile-notifications.md`](mobile-notifications.md): push is inbound — the server pushes
+  through a self-hosted ntfy server (UnifiedPush) and the app polls nothing — and local
+  notifications fire only when a turn or a watched goal ends while the app is not resumed.
 - Android's back gesture and the app bar both pop; predictive back is enabled in the manifest.
 
 ## Verification
@@ -418,7 +437,7 @@ device.
 cd mobile
 flutter pub get
 flutter analyze          # no issues
-flutter test             # 326 tests
+flutter test             # 403 tests
 flutter build apk --release
 ```
 
@@ -456,6 +475,9 @@ What the tests pin, by file:
 | `share_intent_test.dart` | the `text/plain` gate (accepted verbatim, other types and blank rejected), and the real `cortex/share` → `takeSharedContent` channel contract with the `mimeType`/`text` keys, a missing handler and a `PlatformException` |
 | `share_prefill_test.dart` | a share fills the composer, sets the cursor at the end, sends nothing and creates no session, selects the Chat tab, leaves a non-text share untouched, fills the field with Send disabled during a streaming turn, clears an ended or idle conversation, replaces a draft, and waits as an info-tone notice on the pairing screen until pairing |
 | `share_demo_test.dart` | the demo of the share entry driven from the Android side only (a mock `cortex/share` handler): AC-2..AC-9 of `mobile-share-intent.md`, including that the app asks `takeSharedContent` |
+| `theme_persistence_test.dart` | the theme store mapping (`cortex.theme_mode` light/dark, missing/unknown dark, write failure swallowed), first-frame restore, toggle writes, in-memory fallback, unpair survival, and overlay icon brightness in both themes |
+| `health_history_test.dart` | per-component sampling (status, latency, time), the 12-sample cap, last-change and latency-trend derivation, exact caption strings, Status captions (none under two samples, after refresh, preserved across a failed refresh, 320 dp / 2.0× wrap) and provider recording plus pairing clear |
+| `theme_health_demo_test.dart` | the lib-surface demo of the persisted theme choice and health history on the public seams: AC-1..AC-12 of `mobile-theme-health.md` |
 | `notifications_test.dart` | the notification center keys/ids, resumed suppression, tap navigation, permission read/request/settings, registration/rotation/unpair, rationale and consent card |
 | `notifications_payload_test.dart` | the payload decoder, `notificationText`, FNV-1a id, forward compatibility, no consent answer fields, and the wire contract pinned against the Python source |
 | `notifications_background_test.dart` | the `--unifiedpush-bg` flag, `appNotificationFromPayload`, and the headless registrar→gateway wiring |
@@ -490,8 +512,6 @@ What the tests pin, by file:
 - The app has not been driven against a live Cortex instance (no token or server was available);
   every API interaction above is verified against the route code, the shipped shapes and a fake,
   not against a running server.
-- The theme choice is not persisted, and there is no per-component health history — both are
-  small, and both are deferred rather than implied.
 
 ## Delivery
 

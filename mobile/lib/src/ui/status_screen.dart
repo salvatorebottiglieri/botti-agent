@@ -12,6 +12,7 @@ import '../../design/mascot.dart';
 import '../../design/theme.dart';
 import '../../design/tokens.dart';
 import '../state/chat_controller.dart';
+import '../state/health_history.dart';
 import '../state/providers.dart';
 import '../state/tabs.dart';
 import 'format.dart';
@@ -25,6 +26,7 @@ class StatusScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final health = ref.watch(healthProvider);
+    final history = ref.watch(healthHistoryProvider);
     final pairing = ref.watch(pairingProvider).value;
     final mode = ref.watch(themeModeProvider);
 
@@ -56,7 +58,7 @@ class StatusScreen extends ConsumerWidget {
               const SizedBox(height: CortexSpace.lg),
               const CortexSectionLabel('Components'),
               const SizedBox(height: CortexSpace.sm),
-              _health(context, ref, health),
+              _health(context, ref, health, history),
               const SizedBox(height: CortexSpace.lg),
               const CortexSectionLabel('Minions'),
               const SizedBox(height: CortexSpace.sm),
@@ -92,7 +94,12 @@ class StatusScreen extends ConsumerWidget {
     );
   }
 
-  Widget _health(BuildContext context, WidgetRef ref, AsyncValue<Health> health) {
+  Widget _health(
+    BuildContext context,
+    WidgetRef ref,
+    AsyncValue<Health> health,
+    HealthHistory history,
+  ) {
     if (health.isLoading && !health.hasValue) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: CortexSpace.xl),
@@ -107,7 +114,9 @@ class StatusScreen extends ConsumerWidget {
         ),
       );
     }
-    if (health.hasError && !health.hasValue) {
+    // Riverpod 3 keeps the previous value on an AsyncError, so a failed refresh
+    // must still surface the error card even when older data is present.
+    if (health.hasError) {
       final error = health.error;
       final message = error is CortexApiException ? error.message : '$error';
       return CortexCard(
@@ -142,7 +151,11 @@ class StatusScreen extends ConsumerWidget {
         for (final component in value.components.values)
           Padding(
             padding: const EdgeInsets.only(bottom: CortexSpace.sm),
-            child: ComponentRow(component: component, roundTrip: value.roundTrip),
+            child: ComponentRow(
+              component: component,
+              roundTrip: value.roundTrip,
+              trend: history.trendFor(component.name),
+            ),
           ),
         if (value.components.isEmpty)
           Text('This server reports no components.', style: context.cortexText.bodySmall),
@@ -238,7 +251,7 @@ class _PairingCard extends StatelessWidget {
             children: [
               const Mascot(state: MascotState.idle, size: MascotSize.inline),
               const SizedBox(width: CortexSpace.md),
-              const CortexSectionLabel('Paired with'),
+              const Expanded(child: CortexSectionLabel('Paired with')),
             ],
           ),
           const SizedBox(height: CortexSpace.sm),
@@ -265,7 +278,7 @@ class _PairingCard extends StatelessWidget {
 
 /// One health component: status dot, name, latency, error.
 class ComponentRow extends StatelessWidget {
-  const ComponentRow({required this.component, this.roundTrip, super.key});
+  const ComponentRow({required this.component, this.roundTrip, this.trend, super.key});
 
   final HealthComponent component;
 
@@ -273,9 +286,13 @@ class ComponentRow extends StatelessWidget {
   /// latency for this row.
   final Duration? roundTrip;
 
+  /// The derived history caption, when at least two checks were buffered.
+  final ComponentTrend? trend;
+
   @override
   Widget build(BuildContext context) {
     final colors = context.cortex;
+    final trend = this.trend;
     final color = switch (component.status) {
       'healthy' => colors.success,
       'unhealthy' => colors.danger,
@@ -289,11 +306,23 @@ class ComponentRow extends StatelessWidget {
         horizontal: CortexSpace.lg,
         vertical: CortexSpace.md,
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(child: StatusDot(color: color, label: component.name)),
-          if (latency.isNotEmpty)
-            Text(latency, style: context.cortexText.labelSmall),
+          Row(
+            children: [
+              Expanded(child: StatusDot(color: color, label: component.name)),
+              if (latency.isNotEmpty)
+                Text(latency, style: context.cortexText.labelSmall),
+            ],
+          ),
+          if (trend != null) ...[
+            const SizedBox(height: CortexSpace.xs),
+            Text(
+              trendCaption(trend),
+              style: context.cortexText.labelSmall?.copyWith(color: colors.textMuted),
+            ),
+          ],
         ],
       ),
     );

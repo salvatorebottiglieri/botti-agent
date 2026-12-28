@@ -3,6 +3,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'tokens.dart';
 
@@ -15,6 +16,18 @@ extension CortexThemeAccess on BuildContext {
 
 /// The application themes.
 abstract final class CortexTheme {
+  /// Transparent system bars with icons that stay legible on [brightness]:
+  /// dark icons on the light theme, light icons on the dark theme.
+  static SystemUiOverlayStyle overlayStyle(Brightness brightness) {
+    final iconBrightness = brightness == Brightness.light ? Brightness.dark : Brightness.light;
+    return SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      systemNavigationBarColor: Colors.transparent,
+      statusBarIconBrightness: iconBrightness,
+      systemNavigationBarIconBrightness: iconBrightness,
+    );
+  }
+
   /// Dark is the default: the mascot and the stream are what is watched, and a
   /// dark canvas keeps the salmon the only warm thing on screen.
   static ThemeData dark() => _build(CortexColors.dark, Brightness.dark);
@@ -69,6 +82,7 @@ abstract final class CortexTheme {
         scrolledUnderElevation: 0,
         centerTitle: false,
         titleTextStyle: textTheme.titleMedium,
+        systemOverlayStyle: overlayStyle(brightness),
       ),
       dividerTheme: DividerThemeData(color: colors.outline, thickness: CortexSize.hairline),
       iconTheme: IconThemeData(color: colors.textSecondary, size: CortexSpace.xl),

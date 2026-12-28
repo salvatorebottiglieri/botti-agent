@@ -56,7 +56,7 @@ AREA_ROOTS = {
     "ui": "lib/src/ui",
 }
 ALLOWED_EDGES = {
-    "main": {"app", "state", "storage"},
+    "main": {"app", "design", "state", "storage"},
     "app": {"design", "state", "ui"},
     "ui": {"design", "api", "platform", "state", "storage"},
     "state": {"api", "platform", "storage", "design"},
@@ -304,6 +304,7 @@ def _dart_store_offenders(sources: dict[str, str]) -> list[str]:
         storage_owners = (
             "lib/src/storage/pairing_store.dart",
             "lib/src/storage/push_subscription_store.dart",
+            "lib/src/storage/theme_store.dart",
             "lib/src/state/history_cache.dart",
             "lib/main.dart",
         )
