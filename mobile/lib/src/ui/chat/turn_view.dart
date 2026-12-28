@@ -117,7 +117,7 @@ class TurnView extends ConsumerWidget {
                 ),
               ),
             ),
-          if (turn.note != null)
+          if (turn.note != null && turn.status != TurnStatus.disconnected)
             Padding(
               padding: const EdgeInsets.only(bottom: CortexSpace.partGap),
               child: Text(turn.note!, style: context.cortexText.bodySmall),

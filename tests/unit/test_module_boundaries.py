@@ -43,6 +43,7 @@ DOOR_MODULES = frozenset(
         "trace",
         "hostaccess",
         "validation",
+        "execution",
         "notifications",
     }
 )
@@ -233,3 +234,62 @@ def test_shared_imports_nothing_from_cortex():
     assert {"cortex.memory.models", "cortex.rules.models"} <= {
         entry.split()[-1] for entry in type_only
     }, f"Fact/Rule annotations must stay type-only imports, got {type_only}"
+
+
+def _module_name(path: Path) -> str:
+    """The dotted `cortex` module name of a source file."""
+    parts = path.relative_to(ROOT / "src").with_suffix("").parts
+    if parts[-1] == "__init__":
+        parts = parts[:-1]
+    return ".".join(parts)
+
+
+def test_execution_internals_are_private_to_execution():
+    """`cortex.api` reaches the turn buffer only through the execution door (N-10)."""
+    name = "execution internals are private to execution"
+    contract = _contract(name)
+
+    assert contract["type"] == "protected", f"{name} is not a protected contract"
+    assert set(contract["protected_modules"]) == {
+        "cortex.execution.turns",
+        "cortex.execution.module",
+    }, contract["protected_modules"]
+    assert contract["allowed_importers"] == [
+        "cortex.execution",
+        "cortex.main",
+        "cortex.cli",
+    ], contract["allowed_importers"]
+    assert "ignore_imports" not in contract, (
+        f"{name} carries an exception list: {contract['ignore_imports']}"
+    )
+
+    allowed = contract["allowed_importers"]
+    protected = contract["protected_modules"]
+    violations: list[str] = []
+    for path in sorted((ROOT / "src" / "cortex").rglob("*.py")):
+        importer = _module_name(path)
+        if any(
+            importer == allowed_module or importer.startswith(f"{allowed_module}.")
+            for allowed_module in allowed
+        ):
+            continue
+        tree = ast.parse(path.read_text())
+        parents = {
+            child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)
+        }
+        for node, module in _cortex_imports(tree):
+            if _type_only(node, parents):
+                continue
+            targets = [module]
+            if isinstance(node, ast.ImportFrom):
+                targets.extend(f"{module}.{alias.name}" for alias in node.names)
+            for target in targets:
+                if any(
+                    target == protected_module or target.startswith(f"{protected_module}.")
+                    for protected_module in protected
+                ):
+                    violations.append(
+                        f"{path.relative_to(ROOT)}:{node.lineno} {importer} imports {target}"
+                    )
+
+    assert violations == [], f"runtime imports of execution internals: {violations}"

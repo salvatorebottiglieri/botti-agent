@@ -358,7 +358,7 @@ def test_live_fixture_end_to_end_matrix_and_markdown_block():
     assert "**Verdict:** PASS" in output, "missing PASS verdict"
 
     # Witnesses: the exact frames/fields/outcomes are observable, not just exit 0.
-    assert "frames=thinking,text,text,done" in output
+    assert "frames=turn,thinking,text,text,done" in output
     assert "done_fields=final_message,tool_calls,iterations" in output
     assert "tool=fixture_tool; call_id=call-fixture-tool-1; paired=True" in output
     assert (

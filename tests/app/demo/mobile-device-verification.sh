@@ -267,6 +267,7 @@ from uuid import UUID
 import httpx
 
 VALID_EVENTS = (
+    "turn",
     "thinking",
     "text",
     "tool_start",
@@ -568,6 +569,7 @@ def start_fixture_server() -> tuple[str, str, list[str], Any, threading.Thread, 
     from cortex.api.dependencies import set_app_state
     from cortex.api.main import create_api_app
     from cortex.config.loader import get_settings
+    from cortex.execution import ExecutionModule
     from cortex.goals.models import Goal, GoalStatus
     from cortex.interaction.service import InteractionService
     from cortex.sessions.models import Message, MessageRole, Session, SessionState
@@ -700,13 +702,16 @@ def start_fixture_server() -> tuple[str, str, list[str], Any, threading.Thread, 
             active.sort(key=lambda session: session.last_activity_at, reverse=True)
             return active[:limit]
 
-    class ScriptedExecutionModule:
+    class ScriptedExecutionModule(ExecutionModule):
         def __init__(self, repo: InMemorySessionRepository) -> None:
             self.repo = repo
             self.pending_consent: dict[UUID, str] = {}
             self.consent_counter = 0
             self.goals: dict[UUID, Goal] = {}
             self.polls: dict[UUID, int] = {}
+            # Inherit start_turn/resume_turn and the TurnBuffer (ADR-0035);
+            # this class supplies the scripted stream_chat and goal methods.
+            super().__init__(self, None)
 
         async def _store(self, session_id: UUID, role: Any, content: str) -> None:
             if session_id in self.repo.sessions:

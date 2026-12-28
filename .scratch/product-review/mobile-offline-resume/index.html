@@ -1,0 +1,795 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Product review — mobile-offline-resume (#251)</title>
+<style>
+  :root {
+    --canvas: #12100F;
+    --surface: #1B1817;
+    --surface-raised: #241F1E;
+    --outline: #3A3230;
+    --text: #F5EFEA;
+    --text-2: #C4B7B0;
+    --text-3: #9A8E86;
+    --accent: #E0867B;
+    --accent-strong: #F0A197;
+    --accent-soft: #38221F;
+    --on-accent: #1A1010;
+    --success: #6DC79A;
+    --warning: #E7B75B;
+    --danger: #EC7A72;
+    --neutral: #9A8E86;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 32px 16px 64px;
+    background: #1A1514;
+    color: var(--text);
+    font: 15px/1.55 "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  .page { max-width: 1180px; margin: 0 auto; }
+  h1 { font-size: 26px; line-height: 1.25; margin: 0 0 6px; letter-spacing: -0.01em; }
+  .sub { color: var(--text-3); margin: 0 0 28px; font-size: 13px; }
+  h2 { font-size: 18px; margin: 0 0 12px; }
+  h3 { font-size: 15px; margin: 0 0 8px; }
+  h4 { font-size: 13px; margin: 18px 0 6px; color: var(--accent-strong); text-transform: uppercase; letter-spacing: .06em; }
+  p { margin: 0 0 10px; }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--outline);
+    border-radius: 14px;
+    padding: 20px 22px;
+    margin-bottom: 22px;
+  }
+  .card.problem { border-left: 4px solid var(--danger); }
+  .card.criteria { border-left: 4px solid var(--accent); }
+  .card.mockups { border-left: 4px solid var(--success); }
+  ul.checklist { list-style: none; padding: 0; margin: 0; }
+  ul.checklist li {
+    display: flex; gap: 10px; align-items: flex-start;
+    padding: 5px 0; border-bottom: 1px solid rgba(58,50,48,.55);
+    color: var(--text-2); font-size: 14px;
+  }
+  ul.checklist li:last-child { border-bottom: 0; }
+  ul.checklist input { margin-top: 4px; accent-color: var(--accent); }
+  .tag {
+    display: inline-block; font-size: 11px; letter-spacing: .04em;
+    border: 1px solid var(--outline); border-radius: 999px;
+    padding: 1px 8px; color: var(--text-3); margin-left: 6px; white-space: nowrap;
+  }
+  .tag.new { color: var(--accent-strong); border-color: #6b4039; background: var(--accent-soft); }
+  .tag.met { color: var(--success); border-color: #33584a; }
+  .panels { display: flex; flex-wrap: wrap; gap: 28px 26px; align-items: flex-start; }
+  .panel { width: 375px; }
+  .panel.small { width: 320px; }
+  .panel .label { font-size: 12px; color: var(--text-3); margin-bottom: 8px; text-transform: uppercase; letter-spacing: .06em; }
+  .panel .label b { color: var(--text); font-weight: 600; letter-spacing: 0; text-transform: none; font-size: 13px; }
+  .phone {
+    border: 2px dashed #999;
+    border-radius: 22px;
+    background: var(--canvas);
+    overflow: hidden;
+    color: var(--text);
+  }
+  .phone .bar {
+    display: flex; align-items: center; gap: 10px;
+    padding: 12px 14px; border-bottom: 1px solid var(--outline);
+    background: var(--surface);
+  }
+  .mascot {
+    width: 28px; height: 28px; border-radius: 50%;
+    border: 2px solid var(--accent); background: var(--accent-soft);
+    flex: none;
+  }
+  .mascot.idle { border-color: var(--outline); background: var(--surface-raised); }
+  .mascot.error { border-color: var(--danger); }
+  .bar .name { font-weight: 600; font-size: 14px; }
+  .bar .state { font-size: 11px; color: var(--text-3); }
+  .bar .spacer { flex: 1; }
+  .dots { color: var(--text-3); letter-spacing: 1px; }
+  .banner {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 14px; font-size: 12px; line-height: 1.4;
+    border-bottom: 1px solid var(--outline);
+  }
+  .banner.warn { background: #2a2013; color: var(--warning); }
+  .banner.danger { background: #2b1817; color: var(--danger); }
+  .banner.info { background: #1c2420; color: var(--success); }
+  .banner .grow { flex: 1; }
+  .banner .b { font-weight: 600; }
+  .btn {
+    display: inline-block; font-size: 12px; font-weight: 600;
+    border-radius: 8px; padding: 7px 12px; border: 0;
+    background: var(--accent); color: var(--on-accent); white-space: nowrap;
+  }
+  .btn.ghost { background: transparent; color: var(--text-2); border: 1px solid var(--outline); }
+  .btn.outline { background: transparent; color: var(--accent-strong); border: 1px solid #6b4039; }
+  .btn.danger { background: var(--danger); color: #1a1010; }
+  .body { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+  .bubble.user {
+    align-self: flex-end; max-width: 82%;
+    background: var(--accent-soft); border: 1px solid #6b4039;
+    border-radius: 12px 12px 4px 12px; padding: 8px 10px; font-size: 13px;
+  }
+  .bubble.bot {
+    background: var(--surface); border: 1px solid var(--outline);
+    border-radius: 4px 12px 12px 12px; padding: 9px 11px; font-size: 13px;
+  }
+  .bubble.bot p { margin: 0 0 6px; }
+  .bubble.bot p:last-child { margin: 0; }
+  .reason {
+    border-left: 2px solid var(--outline); padding: 2px 8px;
+    color: var(--text-3); font-size: 11px; margin-bottom: 6px;
+  }
+  .tool {
+    border: 1px dashed var(--outline); border-radius: 10px;
+    padding: 7px 10px; font-size: 12px; background: var(--surface-raised);
+  }
+  .tool .tname { font-weight: 600; }
+  .tool .tmeta { color: var(--text-3); font-size: 11px; }
+  .tool.done { border-color: #33584a; }
+  .tool.done .tmeta { color: var(--success); }
+  .tool.open .tmeta { color: var(--warning); }
+  .cardfrozen {
+    border: 1px solid var(--accent); background: var(--surface-raised);
+    border-radius: 12px; padding: 10px 11px; font-size: 12px;
+  }
+  .cardfrozen .q { font-weight: 600; margin-bottom: 6px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .chip {
+    border: 1px solid var(--outline); border-radius: 999px;
+    padding: 3px 9px; font-size: 11px; color: var(--text-2);
+  }
+  .chip.sent { border-color: #33584a; color: var(--success); }
+  .note { font-size: 11px; color: var(--text-3); }
+  .note.warn { color: var(--warning); }
+  .note.danger { color: var(--danger); }
+  .loading-line {
+    height: 3px; background: linear-gradient(90deg, var(--accent) 0 35%, var(--outline) 35% 100%);
+  }
+  .spinner {
+    width: 16px; height: 16px; border-radius: 50%;
+    border: 2px solid var(--outline); border-top-color: var(--accent); flex: none;
+  }
+  .composer {
+    display: flex; gap: 8px; align-items: center;
+    padding: 10px 12px; border-top: 1px solid var(--outline); background: var(--surface);
+  }
+  .composer .field {
+    flex: 1; border: 1px solid var(--outline); border-radius: 10px;
+    padding: 8px 10px; font-size: 12px; color: var(--text-3);
+    background: var(--canvas);
+  }
+  .composer .field.off { opacity: .55; }
+  .composer .send {
+    width: 32px; height: 32px; border-radius: 10px; flex: none;
+    background: var(--accent); color: var(--on-accent);
+    display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 700;
+  }
+  .composer .send.off { opacity: .35; }
+  .tabs {
+    display: flex; border-top: 1px solid var(--outline); background: var(--surface);
+  }
+  .tabs div {
+    flex: 1; text-align: center; font-size: 11px; padding: 9px 0 8px;
+    color: var(--text-3); border-top: 2px solid transparent;
+  }
+  .tabs div.on { color: var(--accent-strong); border-top-color: var(--accent); }
+  .list { padding: 8px 12px; display: flex; flex-direction: column; gap: 8px; }
+  .row {
+    border: 1px solid var(--outline); border-radius: 12px; padding: 10px 11px;
+    background: var(--surface); font-size: 13px;
+  }
+  .row .r1 { display: flex; gap: 8px; align-items: center; }
+  .row .title { font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .when { font-size: 11px; color: var(--text-3); white-space: nowrap; }
+  .row .desc { font-size: 12px; color: var(--text-2); margin-top: 3px; }
+  .row .st { font-size: 11px; color: var(--text-3); margin-top: 4px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .dot.active { background: var(--accent); }
+  .dot.idle { background: var(--neutral); }
+  .dot.ended { background: var(--outline); }
+  .empty { padding: 34px 20px; text-align: center; }
+  .empty .ring {
+    width: 64px; height: 64px; border-radius: 50%; margin: 0 auto 14px;
+    border: 2px solid var(--outline); background: var(--surface-raised);
+  }
+  .empty .et { font-weight: 600; margin-bottom: 6px; }
+  .empty .eb { font-size: 12px; color: var(--text-3); line-height: 1.5; }
+  .empty .btn { margin-top: 12px; }
+  .seq { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; }
+  .seq .panel { width: 375px; }
+  .arrow {
+    align-self: center; color: var(--text-3); font-size: 26px; line-height: 1;
+    padding-top: 20px;
+  }
+  .dialog-wrap {
+    background: rgba(0,0,0,.55); padding: 18px 14px;
+    display: flex; align-items: center; justify-content: center; min-height: 330px;
+  }
+  .dialog {
+    width: 100%; background: var(--surface-raised);
+    border: 1px solid var(--outline); border-radius: 16px; padding: 16px;
+    max-width: 300px;
+  }
+  .dialog h3 { margin: 0 0 6px; font-size: 15px; }
+  .dialog p { font-size: 12px; color: var(--text-2); margin: 0 0 14px; }
+  .dialog .acts { display: flex; justify-content: flex-end; gap: 8px; }
+  code, .mono { font-family: "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace; font-size: 11.5px; }
+  .pre {
+    background: var(--surface-raised); border: 1px solid var(--outline);
+    border-radius: 8px; padding: 8px 10px; overflow-x: auto; white-space: pre;
+  }
+  .big { font-size: 19px; line-height: 1.45; } /* simulates text scale 2.0 */
+  .ann {
+    margin-top: 10px; font-size: 12px; color: var(--text-2);
+    border-left: 2px solid var(--accent); padding: 2px 10px;
+  }
+  .ann b { color: var(--accent-strong); }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--text-3); margin-top: 14px; }
+  .legend span b { color: var(--text-2); font-weight: 600; }
+  .flow-title { font-size: 13px; color: var(--text-3); margin: 8px 0 12px; }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <h1>Mobile offline cache &amp; stream resume — product review</h1>
+  <p class="sub">Issue #251 · feature <code>mobile-offline-resume</code> · Android client (Flutter, dark default) · palette from <code>mobile/lib/design/tokens.dart</code></p>
+
+  <!-- SECTION A -->
+  <div class="card problem">
+    <h2>Problem</h2>
+    <p>A phone's network comes and goes — a lift, a dead zone, a tailnet reconnect — and the Cortex
+    app handles neither consequence honestly today.</p>
+    <p><b>Nothing survives without a connection.</b> Close the app in a dead zone and reopen it:
+    the Sessions list fails, the open conversation is gone, and the half-answer that was on screen
+    is gone with it. History lives only in memory.</p>
+    <p><b>A cut turn has only one way back, and it is the wrong one.</b> When the stream drops
+    mid-answer the app keeps what it rendered and offers <i>Reconnect</i> — which resends the last
+    user message as a new turn. The server persists user messages as they arrive, so the resend
+    leaves a duplicate user message, runs the model a second time and can re-issue tool calls that
+    already had side effects on the user's machines. What the user reads and what the server's
+    history says no longer match.</p>
+  </div>
+
+  <!-- SECTION B -->
+  <div class="card criteria">
+    <h2>Success Criteria</h2>
+
+    <h4>Phone user — opening the app offline</h4>
+    <ul class="checklist">
+      <li><input type="checkbox" disabled> Reopening the app with no connection shows the sessions list last seen, not an empty screen <span class="tag new">new</span></li>
+      <li><input type="checkbox" disabled> Reopening the session that was open shows its turns and the turn that was in progress, including its rendered parts <span class="tag new">new</span></li>
+      <li><input type="checkbox" disabled> Saved state is marked as saved/offline and carries its last-synced time; it is never shown as live truth <span class="tag new">new</span></li>
+      <li><input type="checkbox" disabled> While a session is being checked with the server, the cached turns stay on screen with a loading indication instead of a blank page <span class="tag new">new</span></li>
+      <li><input type="checkbox" disabled> When the server answers, the server's state replaces the cached one and the saved banner disappears <span class="tag new">new</span></li>
+    </ul>
+
+    <h4>Phone user — reconnecting a cut turn</h4>
+    <ul class="checklist">
+      <li><input type="checkbox" disabled> A turn cut by a dropped connection shows a Reconnect banner; tapping it resumes the turn from the last word shown <span class="tag new">new</span></li>
+      <li><input type="checkbox" disabled> Reconnect does not resend the user message: the conversation shows one user bubble and one answer, with no duplicated part <span class="tag new">new</span></li>
+      <li><input type="checkbox" disabled> While the resume is in flight the turn shows a resuming state and the composer is disabled <span class="tag new">new</span></li>
+      <li><input type="checkbox" disabled> A turn that finished while the phone was offline arrives complete (including its closing metadata) on reconnect <span class="tag new">new</span></li>
+      <li><input type="checkbox" disabled> The resume is also attempted when the user returns to the app or reopens a session with an unfinished turn; offline it leaves the banner <span class="tag new">new</span></li>
+      <li><input type="checkbox" disabled> An <code>ask_user</code> or consent card shown before the cut survives the resume with its answered chips, so the answer is not asked twice <span class="tag new">new</span></li>
+      <li><input type="checkbox" disabled> A <code>failed</code> / <code>incomplete</code> turn still offers Retry as a new turn (today's behaviour), and only <code>disconnected</code> offers Reconnect <span class="tag met">kept</span></li>
+    </ul>
+
+    <h4>Phone user — the turn can no longer be resumed (404 <code>no_resumable_turn</code>)</h4>
+    <ul class="checklist">
+      <li><input type="checkbox" disabled> The app tells the user the server no longer holds the interrupted turn and shows only what the server persisted <span class="tag new">new</span></li>
+      <li><input type="checkbox" disabled> The unconfirmed local tail of the cut turn is dropped; no text the user did not receive from the server is kept or invented <span class="tag new">new</span></li>
+      <li><input type="checkbox" disabled> The user message already sent stays visible and the composer is usable, so the user can decide to send it again as an explicit new turn <span class="tag new">new</span></li>
+      <li><input type="checkbox" disabled> The reconciled state is written back to the cache <span class="tag new">new</span></li>
+    </ul>
+
+    <h4>Owner of the machines Cortex acts on</h4>
+    <ul class="checklist">
+      <li><input type="checkbox" disabled> A reconnect never re-issues a tool call that already ran: after a resume the conversation has one tool card per call and one user message per turn <span class="tag new">new</span></li>
+      <li><input type="checkbox" disabled> A second turn started on the session still works as today, and resume refers to the session's latest turn <span class="tag met">kept</span></li>
+    </ul>
+
+    <h4>Security-conscious user</h4>
+    <ul class="checklist">
+      <li><input type="checkbox" disabled> Unpairing asks for confirmation, then removes the address, the token and every saved session and message on the device <span class="tag new">new</span></li>
+      <li><input type="checkbox" disabled> The saved cache holds no token and no auth header; the token stays in the keystore <span class="tag new">new</span></li>
+      <li><input type="checkbox" disabled> A 401 does not silently wipe the saved history; it surfaces as the pairing problem it is <span class="tag new">new</span></li>
+    </ul>
+
+    <h4>User pairing a different Cortex server</h4>
+    <ul class="checklist">
+      <li><input type="checkbox" disabled> History saved under one server address is never shown against another pairing; it is ignored and overwritten <span class="tag new">new</span></li>
+    </ul>
+
+    <h4>Server operator</h4>
+    <ul class="checklist">
+      <li><input type="checkbox" disabled> The turn buffer is bounded in frames and in time, so an idle server does not accumulate old turns in memory <span class="tag new">new</span></li>
+      <li><input type="checkbox" disabled> A server restart answers <code>no_resumable_turn</code> cleanly; the app reconciles from persisted history and never shows a crash or a wrong replay <span class="tag new">new</span></li>
+    </ul>
+
+    <h4>Developer</h4>
+    <ul class="checklist">
+      <li><input type="checkbox" disabled> Resumed frames have the same names and payload fields as the original stream; the only addition is <code>id: &lt;seq&gt;</code> on every frame and one opening <code>turn</code> frame <span class="tag new">new</span></li>
+      <li><input type="checkbox" disabled> An older app that does not know the resume route still works, ignoring the <code>turn</code> frame and the <code>id:</code> field <span class="tag new">new</span></li>
+    </ul>
+
+    <h4>Edge-case states (every one rendered below)</h4>
+    <ul class="checklist">
+      <li><input type="checkbox" disabled> <b>Empty:</b> paired, no saved sessions yet, offline — an honest empty state, not a spinner forever <span class="tag new">new</span></li>
+      <li><input type="checkbox" disabled> <b>Loading:</b> cold open from cache while the server answers, and the resuming turn state <span class="tag new">new</span></li>
+      <li><input type="checkbox" disabled> <b>Error:</b> a transport failure on open, a 401 pairing failure, and a 500 on resume — each with its own text and action <span class="tag new">new</span></li>
+      <li><input type="checkbox" disabled> <b>Long content:</b> a long session title, a long markdown answer with a code block, and a long user message clamp/wrap without overflow <span class="tag new">new</span></li>
+      <li><input type="checkbox" disabled> <b>Small viewport:</b> 320 dp at text scale 2.0 — banner wraps to two lines, nothing clips, buttons stay reachable <span class="tag new">new</span></li>
+    </ul>
+  </div>
+
+  <!-- SECTION C -->
+  <div class="card mockups">
+    <h2>Wireframe</h2>
+    <p class="sub" style="margin-bottom:18px">New surfaces in the app's dark palette; dashed outlines mark wireframe containers. Existing screens are shown as they are today.</p>
+
+    <h3>Offline open from the cache</h3>
+    <div class="panels">
+
+      <div class="panel">
+        <div class="label"><b>1 · Sessions</b> — offline, cached list + saved banner</div>
+        <div class="phone">
+          <div class="bar">
+            <div class="mascot idle"></div>
+            <div>
+              <div class="name">Cortex</div>
+              <div class="state">not connected</div>
+            </div>
+            <div class="spacer"></div>
+            <div class="dots">⋯</div>
+          </div>
+          <div class="banner warn">
+            <div class="grow"><span class="b">Saved state.</span> Last synced 14:02 · Cortex is unreachable.</div>
+            <button class="btn ghost">Retry</button>
+          </div>
+          <div class="list">
+            <div class="row">
+              <div class="r1"><span class="dot active"></span><span class="title">Refactor the backup journal</span><span class="when">14:01</span></div>
+              <div class="desc">The turn was cut mid-answer — tap to reopen</div>
+              <div class="st">active · saved 14:02</div>
+            </div>
+            <div class="row">
+              <div class="r1"><span class="dot idle"></span><span class="title">Weekly goal review</span><span class="when">Mon</span></div>
+              <div class="desc">Goals for this week are in the board</div>
+              <div class="st">idle · saved 14:02</div>
+            </div>
+            <div class="row">
+              <div class="r1"><span class="dot ended"></span><span class="title">Notes on the minion protocol</span><span class="when">Sun</span></div>
+              <div class="st">ended · saved 14:02</div>
+            </div>
+          </div>
+          <div class="tabs"><div>Chat</div><div class="on">Sessions</div><div>Goals</div><div>Status</div></div>
+        </div>
+        <div class="ann"><b>New:</b> the sessions list is read from the cache when the server cannot be reached; the banner says it is saved state with its time.</div>
+      </div>
+
+      <div class="panel">
+        <div class="label"><b>2 · Chat</b> — the open turn restored from cache</div>
+        <div class="phone">
+          <div class="bar">
+            <div class="mascot"></div>
+            <div>
+              <div class="name">Cortex</div>
+              <div class="state">session active · saved</div>
+            </div>
+            <div class="spacer"></div>
+            <div class="dots">⋯</div>
+          </div>
+          <div class="banner warn">
+            <div class="grow"><span class="b">Saved state</span> · last synced 14:02. Live answers may be newer.</div>
+          </div>
+          <div class="body">
+            <div class="bubble user">Show me the last two journal entries and summarise them.</div>
+            <div class="bubble bot">
+              <div class="reason">Reasoning · closed</div>
+              <p>Here are the last two entries:</p>
+              <div class="tool done">
+                <div class="tname">file_read</div>
+                <div class="tmeta">done · 12 ms · journal.jsonl (tail)</div>
+              </div>
+            </div>
+            <div class="bubble user">Now the one from yesterday that touched the safety store.</div>
+            <div class="bubble bot">
+              <div class="reason">Reasoning · closed</div>
+              <p>That entry records a <code>file_write</code> to the safety store… the answer stops here</p>
+              <div class="note warn">Saved mid-turn · the rest arrived after the connection dropped</div>
+            </div>
+          </div>
+          <div class="composer">
+            <div class="field off">Message</div>
+            <div class="send off">↑</div>
+          </div>
+        </div>
+        <div class="ann"><b>New:</b> the half-answer is cached with the turn's parts; the last line says where it stops — nothing is invented to finish it.</div>
+      </div>
+
+    </div>
+
+    <h3 style="margin-top:26px">Reconnect and resume</h3>
+    <p class="flow-title">The user taps Reconnect; the app asks the server to resume the same turn from the last frame it saw.</p>
+    <div class="seq">
+
+      <div class="panel">
+        <div class="label"><b>3 · Disconnected</b> — live, the stream dropped</div>
+        <div class="phone">
+          <div class="bar">
+            <div class="mascot error"></div>
+            <div>
+              <div class="name">Cortex</div>
+              <div class="state">session active</div>
+            </div>
+            <div class="spacer"></div>
+            <div class="dots">⋯</div>
+          </div>
+          <div class="banner danger">
+            <div class="grow"><span class="b">The connection dropped mid-turn.</span> The turn is kept; reconnect to continue where it stopped.</div>
+            <button class="btn">Reconnect</button>
+          </div>
+          <div class="body">
+            <div class="bubble user">Now the one from yesterday that touched the safety store.</div>
+            <div class="bubble bot">
+              <p>That entry records a <code>file_write</code> to the safety store… the answer stops here</p>
+            </div>
+          </div>
+          <div class="composer">
+            <div class="field">Message</div>
+            <div class="send">↑</div>
+          </div>
+        </div>
+        <div class="ann"><b>Changed:</b> the banner's action is Reconnect-to-resume. Its text no longer says "resend it".</div>
+      </div>
+
+      <div class="arrow">→</div>
+
+      <div class="panel">
+        <div class="label"><b>4 · Resuming</b> — loading state, composer disabled</div>
+        <div class="phone">
+          <div class="bar">
+            <div class="mascot"></div>
+            <div>
+              <div class="name">Cortex</div>
+              <div class="state">session active</div>
+            </div>
+            <div class="spacer"></div>
+            <div class="dots">⋯</div>
+          </div>
+          <div class="banner info">
+            <div class="spinner"></div>
+            <div class="grow"><span class="b">Resuming the turn</span> — picking up where it stopped…</div>
+          </div>
+          <div class="body">
+            <div class="bubble user">Now the one from yesterday that touched the safety store.</div>
+            <div class="bubble bot">
+              <p>That entry records a <code>file_write</code> to the safety store… the answer stops here</p>
+              <div class="note">waiting for the next part…</div>
+            </div>
+          </div>
+          <div class="composer">
+            <div class="field off">Resuming…</div>
+            <div class="send off">↑</div>
+          </div>
+        </div>
+        <div class="ann"><b>New:</b> <code>TurnStatus.resuming</code>. The composer is disabled so nothing can fork the turn meanwhile.</div>
+      </div>
+
+      <div class="arrow">→</div>
+
+      <div class="panel">
+        <div class="label"><b>5 · Resumed complete</b> — the rest of the same turn</div>
+        <div class="phone">
+          <div class="bar">
+            <div class="mascot"></div>
+            <div>
+              <div class="name">Cortex</div>
+              <div class="state">session active</div>
+            </div>
+            <div class="spacer"></div>
+            <div class="dots">⋯</div>
+          </div>
+          <div class="body">
+            <div class="bubble user">Now the one from yesterday that touched the safety store.</div>
+            <div class="bubble bot">
+              <div class="reason">Reasoning · closed</div>
+              <p>That entry records a <code>file_write</code> to the safety store, taken before the overwrite. The original is under <code>snapshots/&lt;journal-id&gt;/original</code>.</p>
+              <div class="tool done">
+                <div class="tname">file_read</div>
+                <div class="tmeta">done · 18 ms · journal.jsonl</div>
+              </div>
+              <div class="note">Complete · 2 iterations · 1 tool</div>
+            </div>
+          </div>
+          <div class="composer">
+            <div class="field">Message</div>
+            <div class="send">↑</div>
+          </div>
+        </div>
+        <div class="ann"><b>New:</b> the replay continues at the next frame and ends with the original <code>done</code> metadata. One user bubble, one answer, one tool card.</div>
+      </div>
+
+    </div>
+
+    <h3 style="margin-top:26px">404 <code>no_resumable_turn</code> — reconcile and drop</h3>
+    <div class="panels">
+
+      <div class="panel">
+        <div class="label"><b>6 · Resume refused</b> — the server no longer holds the turn</div>
+        <div class="phone">
+          <div class="bar">
+            <div class="mascot"></div>
+            <div>
+              <div class="name">Cortex</div>
+              <div class="state">session active</div>
+            </div>
+            <div class="spacer"></div>
+            <div class="dots">⋯</div>
+          </div>
+          <div class="banner warn">
+            <div class="grow"><span class="b">The interrupted turn is no longer available.</span> Showing what Cortex has saved.</div>
+          </div>
+          <div class="body">
+            <div class="bubble user">Now the one from yesterday that touched the safety store.</div>
+            <div class="bubble bot">
+              <div class="note danger">Interrupted — the server no longer holds this turn. Anything after the last saved line was not confirmed and was removed.</div>
+            </div>
+          </div>
+          <div class="composer">
+            <div class="field">Message</div>
+            <div class="send">↑</div>
+          </div>
+        </div>
+        <div class="ann"><b>New:</b> the unconfirmed tail is gone. The user message stays; the composer is usable so the user may send it again as a new turn.</div>
+      </div>
+
+      <div class="panel">
+        <div class="label"><b>7 · Reconciled</b> — server truth replaces the open turns</div>
+        <div class="phone">
+          <div class="bar">
+            <div class="mascot"></div>
+            <div>
+              <div class="name">Cortex</div>
+              <div class="state">session active</div>
+            </div>
+            <div class="spacer"></div>
+            <div class="dots">⋯</div>
+          </div>
+          <div class="body">
+            <div class="bubble user">Show me the last two journal entries and summarise them.</div>
+            <div class="bubble bot"><p>Here are the last two entries: a <code>file_write</code> at 13:58 and a <code>shell</code> at 14:00.</p></div>
+            <div class="bubble user">Now the one from yesterday that touched the safety store.</div>
+            <div class="bubble bot">
+              <div class="note">The server persisted no answer for this turn.</div>
+            </div>
+          </div>
+          <div class="composer">
+            <div class="field">Message</div>
+            <div class="send">↑</div>
+          </div>
+        </div>
+        <div class="ann"><b>New:</b> <code>GET /sessions/{id}</code> is the truth; the turn is marked incomplete, the cache is rewritten with this state.</div>
+      </div>
+
+      <div class="panel">
+        <div class="label"><b>8 · Resume error</b> — 500 or transport failure on resume</div>
+        <div class="phone">
+          <div class="bar">
+            <div class="mascot error"></div>
+            <div>
+              <div class="name">Cortex</div>
+              <div class="state">session active</div>
+            </div>
+            <div class="spacer"></div>
+            <div class="dots">⋯</div>
+          </div>
+          <div class="banner danger">
+            <div class="grow"><span class="b">Cortex could not resume the turn (HTTP 500).</span> The saved turn is kept.</div>
+            <button class="btn">Try again</button>
+          </div>
+          <div class="body">
+            <div class="bubble user">Now the one from yesterday that touched the safety store.</div>
+            <div class="bubble bot">
+              <p>That entry records a <code>file_write</code> to the safety store… the answer stops here</p>
+              <div class="note warn">Saved mid-turn · last synced 14:02</div>
+            </div>
+          </div>
+          <div class="composer">
+            <div class="field">Message</div>
+            <div class="send">↑</div>
+          </div>
+        </div>
+        <div class="ann"><b>New:</b> a non-404 failure keeps the saved turn and offers retry; it does not drop anything.</div>
+      </div>
+
+    </div>
+
+    <h3 style="margin-top:26px">Loading, empty, error, unpair</h3>
+    <div class="panels">
+
+      <div class="panel">
+        <div class="label"><b>9 · Cold open, cache visible</b> — checking with the server</div>
+        <div class="phone">
+          <div class="loading-line"></div>
+          <div class="bar">
+            <div class="mascot"></div>
+            <div>
+              <div class="name">Cortex</div>
+              <div class="state">checking with Cortex…</div>
+            </div>
+            <div class="spacer"></div>
+            <div class="dots">⋯</div>
+          </div>
+          <div class="banner warn">
+            <div class="grow"><span class="b">Saved state</span> · last synced 14:02 · refreshing…</div>
+          </div>
+          <div class="body">
+            <div class="bubble user">Now the one from yesterday that touched the safety store.</div>
+            <div class="bubble bot">
+              <p>That entry records a <code>file_write</code> to the safety store… the answer stops here</p>
+            </div>
+          </div>
+          <div class="composer">
+            <div class="field">Message</div>
+            <div class="send">↑</div>
+          </div>
+        </div>
+        <div class="ann"><b>New:</b> loading never blanks cached content — the progress line and the state label carry it.</div>
+      </div>
+
+      <div class="panel">
+        <div class="label"><b>10 · Empty</b> — paired, nothing saved yet, offline</div>
+        <div class="phone">
+          <div class="bar">
+            <div class="mascot idle"></div>
+            <div>
+              <div class="name">Cortex</div>
+              <div class="state">not connected</div>
+            </div>
+            <div class="spacer"></div>
+            <div class="dots">⋯</div>
+          </div>
+          <div class="banner warn">
+            <div class="grow"><span class="b">Offline.</span> Nothing has been saved on this device yet.</div>
+            <button class="btn ghost">Retry</button>
+          </div>
+          <div class="empty">
+            <div class="ring"></div>
+            <div class="et">No saved sessions yet</div>
+            <div class="eb">Once you chat on this device, your sessions open here even without a connection.</div>
+          </div>
+          <div class="tabs"><div>Chat</div><div class="on">Sessions</div><div>Goals</div><div>Status</div></div>
+        </div>
+        <div class="ann"><b>New:</b> the empty state distinguishes "nothing saved yet" from "loading".</div>
+      </div>
+
+      <div class="panel">
+        <div class="label"><b>11 · Error</b> — 401 pairing problem, saved history kept</div>
+        <div class="phone">
+          <div class="bar">
+            <div class="mascot error"></div>
+            <div>
+              <div class="name">Cortex</div>
+              <div class="state">session active</div>
+            </div>
+            <div class="spacer"></div>
+            <div class="dots">⋯</div>
+          </div>
+          <div class="banner danger">
+            <div class="grow"><span class="b">Cortex rejected the token (HTTP 401).</span> Pair again from Status. Saved history was kept.</div>
+            <button class="btn ghost">Status</button>
+          </div>
+          <div class="body">
+            <div class="bubble user">Show me the last two journal entries and summarise them.</div>
+            <div class="bubble bot"><p>Here are the last two entries: a <code>file_write</code> at 13:58 and a <code>shell</code> at 14:00.</p></div>
+          </div>
+          <div class="composer">
+            <div class="field off">Message</div>
+            <div class="send off">↑</div>
+          </div>
+        </div>
+        <div class="ann"><b>New:</b> a 401 is named as a pairing problem; it does not silently wipe the cache — only Unpair does.</div>
+      </div>
+
+      <div class="panel">
+        <div class="label"><b>12 · Unpair</b> — confirmation clears cache + pairing</div>
+        <div class="phone">
+          <div class="dialog-wrap">
+            <div class="dialog">
+              <h3>Unpair this device?</h3>
+              <p>Unpairing removes the server address, the token and every saved session and message on this device.</p>
+              <div class="acts">
+                <button class="btn ghost">Cancel</button>
+                <button class="btn danger">Unpair</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="ann"><b>Changed:</b> the existing confirmation now names the saved history it removes; Unpair is the only action that clears the cache.</div>
+      </div>
+
+    </div>
+
+    <h3 style="margin-top:26px">Long content &amp; small viewport</h3>
+    <div class="panels">
+
+      <div class="panel">
+        <div class="label"><b>13 · Long content</b> — long title, long answer, code block</div>
+        <div class="phone">
+          <div class="bar">
+            <div class="mascot"></div>
+            <div style="min-width:0">
+              <div class="name" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Investigate every failed backup run…</div>
+              <div class="state">session active</div>
+            </div>
+            <div class="spacer"></div>
+            <div class="dots">⋯</div>
+          </div>
+          <div class="body">
+            <div class="bubble user" style="max-width:92%;overflow-wrap:anywhere">Compare the two journal runs from last week and tell me which one wrote to /var/lib/cortex-safety/snapshots before the overwrite happened.</div>
+            <div class="bubble bot">
+              <div class="reason">Reasoning · closed</div>
+              <p>The second run is the one that took a snapshot first. Its entry reads:</p>
+              <div class="pre mono">{"action":"file_write","journal_id":"a3f9…","snapshot":"snapshots/a3f9/original"}</div>
+              <p>In both runs the overwrite followed the snapshot, so nothing was lost in either.</p>
+              <div class="note">Complete · 3 iterations · 2 tools</div>
+            </div>
+          </div>
+          <div class="composer">
+            <div class="field">Message</div>
+            <div class="send">↑</div>
+          </div>
+        </div>
+        <div class="ann"><b>Rule:</b> titles clamp to one line, user bubbles wrap inside the bubble, code blocks scroll horizontally, long words wrap.</div>
+      </div>
+
+      <div class="panel small">
+        <div class="label"><b>14 · Small viewport</b> — 320 dp, text scale 2.0</div>
+        <div class="phone">
+          <div class="bar">
+            <div class="mascot error"></div>
+            <div style="min-width:0">
+              <div class="name big">Cortex</div>
+              <div class="state big">active</div>
+            </div>
+            <div class="spacer"></div>
+            <div class="dots big">⋯</div>
+          </div>
+          <div class="banner danger" style="flex-wrap:wrap;gap:8px">
+            <div class="grow big"><span class="b">Connection dropped.</span> The turn is kept; tap Reconnect to continue where it stopped.</div>
+            <button class="btn">Reconnect</button>
+          </div>
+          <div class="body">
+            <div class="bubble user big">Now the one from yesterday that touched the safety store.</div>
+            <div class="bubble bot big">
+              <p>That entry records a <code>file_write</code> to the safety store…</p>
+              <div class="note big">Saved mid-turn</div>
+            </div>
+          </div>
+          <div class="composer">
+            <div class="field big">Message</div>
+            <div class="send">↑</div>
+          </div>
+        </div>
+        <div class="ann"><b>Rule:</b> at 320 dp and 2.0 scale the banner wraps, its button stays on its own line and full-width reachable, the bubble wraps inside the frame, nothing clips.</div>
+      </div>
+
+    </div>
+
+    <div class="legend">
+      <span><b>New</b> — not in the app today</span>
+      <span><b>Changed</b> — existing surface, new behaviour or copy</span>
+      <span><b>Kept</b> — existing behaviour that must not regress</span>
+      <span><b>Dashed outline</b> — wireframe container</span>
+    </div>
+  </div>
+
+</div>
+</body>
+</html>

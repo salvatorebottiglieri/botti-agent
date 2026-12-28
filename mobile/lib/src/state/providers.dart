@@ -12,12 +12,19 @@ import '../platform/launch_source.dart';
 import '../platform/voice.dart';
 import '../platform/widget_bridge.dart';
 import '../storage/pairing_store.dart';
+import 'history_cache.dart';
 import 'notification_center.dart';
 
 /// Overridden at bootstrap with a [DevicePairingStore] when device storage is
 /// available, and with an in-memory store in tests.
 final Provider<PairingStore> pairingStoreProvider = Provider<PairingStore>(
   (ref) => DevicePairingStore(),
+);
+
+/// The device-side history cache. Overridden at bootstrap with the
+/// device-backed cache and in tests with an in-memory fake.
+final Provider<HistoryCache> historyCacheProvider = Provider<HistoryCache>(
+  (ref) => deviceHistoryCache(),
 );
 
 /// The paired server and token, or null when unpaired.
@@ -95,6 +102,7 @@ class PairingController extends AsyncNotifier<Pairing?> {
     await _store.save(pairing);
     state = AsyncData<Pairing?>(pairing);
     ref.invalidate(cortexApiProvider);
+    ref.invalidate(sessionsProvider);
     try {
       await ref.read(notificationCenterProvider.notifier).registerDevice();
     } catch (_) {
@@ -103,7 +111,7 @@ class PairingController extends AsyncNotifier<Pairing?> {
   }
 
   /// Forget both halves, removing this device's push subscription first
-  /// (best effort).
+  /// (best effort) and every saved session and message on the device.
   Future<void> unpair() async {
     try {
       await ref.read(notificationCenterProvider.notifier).unregisterDevice();
@@ -111,8 +119,10 @@ class PairingController extends AsyncNotifier<Pairing?> {
       // A failed removal never blocks an Unpair.
     }
     await _store.clear();
+    await ref.read(historyCacheProvider).clear();
     state = const AsyncData<Pairing?>(null);
     ref.invalidate(cortexApiProvider);
+    ref.invalidate(sessionsProvider);
   }
 
   /// Re-read storage (on resume).
@@ -136,18 +146,74 @@ class HealthController extends AsyncNotifier<Health> {
   }
 }
 
-/// `GET /sessions`, newest first.
-final AsyncNotifierProvider<SessionsController, List<Session>> sessionsProvider =
-    AsyncNotifierProvider<SessionsController, List<Session>>(SessionsController.new);
+/// The sessions list as the screen reads it: server truth or saved state.
+class SessionsView {
+  const SessionsView({required this.sessions, this.stale = false, this.cachedAt});
 
-/// Lists sessions and mutates their lifecycle.
-class SessionsController extends AsyncNotifier<List<Session>> {
+  final List<Session> sessions;
+  final bool stale;
+  final DateTime? cachedAt;
+
+  SessionsView copyWith({List<Session>? sessions, bool? stale, DateTime? cachedAt}) {
+    return SessionsView(
+      sessions: sessions ?? this.sessions,
+      stale: stale ?? this.stale,
+      cachedAt: cachedAt ?? this.cachedAt,
+    );
+  }
+}
+
+/// `GET /sessions`, newest first.
+final AsyncNotifierProvider<SessionsController, SessionsView> sessionsProvider =
+    AsyncNotifierProvider<SessionsController, SessionsView>(SessionsController.new);
+
+/// The current pairing, or null while none is known.
+Future<Pairing?> currentPairing(Ref ref) async {
+  final value = ref.read(pairingProvider);
+  if (value.hasValue) return value.value;
+  try {
+    return await ref.read(pairingProvider.future);
+  } catch (_) {
+    return null;
+  }
+}
+
+/// The stored cache entry for [pairing], or null when absent, unreadable or
+/// written for another pairing's baseUrl.
+Future<CachedHistory?> loadCacheForPairing(Ref ref, Pairing pairing) async {
+  try {
+    final cached = await ref.read(historyCacheProvider).load();
+    if (cached == null || cached.baseUrl != pairing.baseUrl) return null;
+    return cached;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// The stored cache entry for the current pairing, or null.
+Future<CachedHistory?> loadCachedHistory(Ref ref) async {
+  final pairing = await currentPairing(ref);
+  if (pairing == null) return null;
+  return loadCacheForPairing(ref, pairing);
+}
+
+/// Save [history] best effort: unavailable storage never breaks the caller.
+Future<void> saveCachedHistory(Ref ref, CachedHistory history) async {
+  try {
+    await ref.read(historyCacheProvider).save(history);
+  } catch (_) {
+    // Cache writes are best-effort: storage unavailable leaves no cache.
+  }
+}
+
+/// Lists sessions and mutates their lifecycle, falling back to saved state.
+class SessionsController extends AsyncNotifier<SessionsView> {
   @override
-  Future<List<Session>> build() => ref.read(cortexApiProvider).listSessions();
+  Future<SessionsView> build() => _load();
 
   Future<void> refresh() async {
-    state = const AsyncValue<List<Session>>.loading();
-    state = await AsyncValue.guard(() => ref.read(cortexApiProvider).listSessions());
+    state = const AsyncValue<SessionsView>.loading();
+    state = await AsyncValue.guard(_load);
   }
 
   Future<void> end(String sessionId) async {
@@ -160,12 +226,48 @@ class SessionsController extends AsyncNotifier<List<Session>> {
     _replace(resumed);
   }
 
+  Future<SessionsView> _load() async {
+    try {
+      final sessions = await ref.read(cortexApiProvider).listSessions();
+      await _writeSessions(sessions);
+      return SessionsView(sessions: sessions);
+    } catch (error, stackTrace) {
+      final cached = await loadCachedHistory(ref);
+      if (cached != null) {
+        return SessionsView(
+          sessions: cached.sessions,
+          stale: true,
+          cachedAt: cached.cachedAt,
+        );
+      }
+      Error.throwWithStackTrace(error, stackTrace);
+    }
+  }
+
+  Future<void> _writeSessions(List<Session> sessions) async {
+    final pairing = await currentPairing(ref);
+    if (pairing == null) return;
+    final existing = await loadCacheForPairing(ref, pairing);
+    await saveCachedHistory(
+      ref,
+      CachedHistory(
+        version: CortexCache.schemaVersion,
+        baseUrl: pairing.baseUrl,
+        cachedAt: DateTime.now().toUtc(),
+        sessions: sessions,
+        turns: existing?.turns ?? const <String, List<CachedTurn>>{},
+      ),
+    );
+  }
+
   void _replace(Session updated) {
     final current = state.value;
     if (current == null) return;
-    state = AsyncData<List<Session>>(<Session>[
-      for (final session in current) session.id == updated.id ? updated : session,
-    ]);
+    final sessions = <Session>[
+      for (final session in current.sessions) session.id == updated.id ? updated : session,
+    ];
+    state = AsyncData<SessionsView>(current.copyWith(sessions: sessions));
+    unawaited(_writeSessions(sessions));
   }
 }
 
