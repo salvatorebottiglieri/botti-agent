@@ -8,7 +8,6 @@ import 'dart:convert';
 
 import 'package:cortex_mobile/app.dart';
 import 'package:cortex_mobile/design/components.dart';
-import 'package:cortex_mobile/src/api/consent.dart';
 import 'package:cortex_mobile/src/api/cortex_api.dart';
 import 'package:cortex_mobile/src/api/models.dart';
 import 'package:cortex_mobile/src/api/turn_event.dart';
@@ -130,7 +129,6 @@ class StateHarness {
   ChatController get chat => container.read(chatProvider.notifier);
   ChatState get chatState => container.read(chatProvider);
   GoalDetailController get goals => container.read(goalDetailProvider.notifier);
-  PushRegistrationState get pushState => container.read(pushSubscriptionProvider);
 }
 
 /// Widget-level harness: the whole app with fake seams.
@@ -357,11 +355,26 @@ void main() {
 
       expect(h.gateway.shown, hasLength(1));
       final shown = h.gateway.shown.single;
-      expect(shown.key, 'turn:session-1:0');
+      expect(shown.key, 'consent:session-1:call-9');
       expect(shown.title, 'Consent needed');
       expect(shown.body, 'Run git push?');
       // Navigation only: no approve/deny labels leak into the notification.
       expect(shown.body, isNot(contains('approve')));
+    });
+
+    test('a backgrounded ask_user halt keeps the turn key', () async {
+      final h = StateHarness();
+      await h.chat.send('which branch?');
+      await pumpEventQueue();
+      h.api.emit(
+        const AskUserEvent(question: 'Which branch?', options: <String>['main', 'feat']),
+      );
+      await pumpEventQueue();
+
+      expect(h.gateway.shown, hasLength(1));
+      final shown = h.gateway.shown.single;
+      expect(shown.key, 'turn:session-1:0');
+      expect(shown.body, 'Which branch?');
     });
 
     test('resumed suppresses local notifications: the screen is the notification', () async {
@@ -444,7 +457,7 @@ void main() {
       final shown = harness.gateway.shown.single;
       expect(shown.key, 'goal:goal-1:completed');
       expect(shown.title, 'Goal completed');
-      expect(shown.body, 'Tidy the notes — All tidy');
+      expect(shown.body, 'Tidy the notes');
       expect(shown.target, isA<GoalTarget>());
       expect((shown.target as GoalTarget).goalId, 'goal-1');
     });
@@ -523,6 +536,11 @@ void main() {
       final h = StateHarness();
       h.center.onGoalTerminal(_completedGoal);
       h.center.onPushMessage(_goalPayload(goalId: 'goal-1', status: 'completed'));
+      h.center.onConsentHalted(
+        sessionId: 'session-1',
+        toolCallId: 'call-9',
+        question: 'Approve shell to run rm -rf build/cache?',
+      );
       h.center.onPushMessage(_consentPayload());
       h.center.onTurnEnded(
         sessionId: 'session-1',
@@ -536,6 +554,29 @@ void main() {
         'turn:session-1:0',
       ]);
       expect(h.gateway.shown, hasLength(3));
+    });
+
+    test('a push delivered through the registrar seam reaches the one show path', () async {
+      final registrar = FakePushEndpointRegistrar(endpoint: 'https://ntfy.example/topic-a');
+      final h = StateHarness(registrar: registrar);
+      await h.center.registerDevice();
+      await pumpEventQueue();
+
+      registrar.deliver(_goalPayload(goalId: 'goal-9'));
+      await pumpEventQueue();
+      expect(h.gateway.keys, <String>['goal:goal-9:completed']);
+      expect(h.gateway.shown, hasLength(1));
+
+      // The same key delivered again replaces in place: still one notification.
+      registrar.deliver(_goalPayload(goalId: 'goal-9'));
+      await pumpEventQueue();
+      expect(h.gateway.shown, hasLength(1));
+
+      // A push while the app is resumed is suppressed.
+      h.presence.update(AppLifecycleState.resumed);
+      registrar.deliver(_consentPayload(sessionId: 'session-1', toolCallId: 'call-9'));
+      await pumpEventQueue();
+      expect(h.gateway.shown, hasLength(1));
     });
 
     test('a push message is rendered from facts, never from server text', () {
@@ -593,8 +634,6 @@ void main() {
       expect(h.centerState.registered, isTrue);
       expect(h.centerState.subscriptionId, isNotNull);
       expect(h.store.id, h.centerState.subscriptionId);
-      expect(h.pushState.registered, isTrue);
-      expect(h.pushState.subscriptionId, h.centerState.subscriptionId);
 
       // A second registerDevice for the same endpoint is a no-op.
       await h.center.registerDevice();
@@ -643,6 +682,29 @@ void main() {
       registrar.rotate('https://ntfy.example/topic-b');
       await pumpEventQueue();
 
+      expect(h.api.registeredEndpoints, <String>[
+        'https://ntfy.example/topic-a',
+        'https://ntfy.example/topic-b',
+      ]);
+      expect(h.api.removedSubscriptionIds, <String>[firstId]);
+      expect(h.api.subscriptionsByEndpoint.keys, <String>['https://ntfy.example/topic-b']);
+      expect(h.store.id, isNot(firstId));
+      expect(h.centerState.subscriptionId, h.store.id);
+      expect(h.centerState.registered, isTrue);
+    });
+
+    test('a failed removal of the old endpoint still registers and stores the new id', () async {
+      final registrar = FakePushEndpointRegistrar(endpoint: 'https://ntfy.example/topic-a');
+      final h = StateHarness(registrar: registrar);
+      await h.center.registerDevice();
+      await pumpEventQueue();
+      final firstId = h.store.id!;
+      h.api.removeSubscriptionError = const CortexApiException(message: 'server down');
+
+      registrar.rotate('https://ntfy.example/topic-b');
+      await pumpEventQueue();
+
+      expect(h.api.removedSubscriptionIds, <String>[firstId]);
       expect(h.api.registeredEndpoints, <String>[
         'https://ntfy.example/topic-a',
         'https://ntfy.example/topic-b',
@@ -879,9 +941,9 @@ void main() {
       await pumpFrames(tester, frames: 10);
 
       expect(harness.api.subscriptionsByEndpoint.keys, <String>[
-        'https://ntfy.example/topic-a',
         'https://ntfy.example/topic-b',
       ]);
+      expect(harness.api.removedSubscriptionIds, <String>[firstId]);
       expect(store.id, isNot(firstId));
       expect(store.id, harness.api.subscriptionsByEndpoint['https://ntfy.example/topic-b']!.id);
     });
@@ -1005,12 +1067,13 @@ void main() {
       );
       final gate = Completer<PendingConsent?>();
       api.pendingConsentGate = gate;
+      const serverOptions = <String>['deny', 'approve', 'approve for this session'];
       api.pendingConsentResponse = const PendingConsent(
         sessionId: 'session-1',
         toolName: 'shell',
         toolCallId: 'call-9',
         question: 'Approve shell to run rm -rf build/cache?',
-        options: consentOptions,
+        options: serverOptions,
       );
       final harness = await AppHarness.pump(tester, api: api);
 
@@ -1048,7 +1111,7 @@ void main() {
           )
           .map((chip) => chip.label)
           .toList(growable: false);
-      expect(labels, consentOptions);
+      expect(labels, serverOptions);
 
       await tester.tap(find.text('approve for this session'));
       await pumpFrames(tester, frames: 8);

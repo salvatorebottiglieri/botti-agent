@@ -223,9 +223,7 @@ class GoalDetailController extends Notifier<GoalDetailState> {
     try {
       final goal = await ref.read(cortexApiProvider).getGoal(goalId);
       if (!ref.mounted) return;
-      final previous = state.goal;
-      final wasRunning = previous != null && !previous.isTerminal;
-      final reachedTerminal = goal.isTerminal && (wasRunning || _sawRunning);
+      final reachedTerminal = goal.isTerminal && _sawRunning;
       state = GoalDetailState(goal: goal, loading: false);
       if (!goal.isTerminal) {
         _sawRunning = true;

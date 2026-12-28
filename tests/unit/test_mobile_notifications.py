@@ -9,6 +9,7 @@ No Flutter import is involved.
 
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 
@@ -223,3 +224,41 @@ def test_mobile_suite_pins_consent_notification_and_card_witnesses() -> None:
             "answer/option/action fields sent along are ignored, never rendered",
         ),
     )
+
+
+def test_notifications_tests_enter_through_the_published_interface() -> None:
+    """N-19: notification tests use the door, never private modules or internals."""
+    tests_dir = ROOT / "tests"
+    violations: list[str] = []
+    for path in sorted(tests_dir.rglob("*.py")):
+        relative = path.relative_to(ROOT).as_posix()
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        imports_notifications = False
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    name = alias.name
+                    if name.startswith("cortex.notifications"):
+                        imports_notifications = True
+                    if name.startswith(
+                        ("cortex.notifications.repository", "cortex.notifications.publisher")
+                    ):
+                        violations.append(f"{relative} imports {name}")
+            elif isinstance(node, ast.ImportFrom):
+                module = node.module or ""
+                if module.startswith("cortex.notifications"):
+                    imports_notifications = True
+                if module.startswith(
+                    ("cortex.notifications.repository", "cortex.notifications.publisher")
+                ):
+                    violations.append(f"{relative} imports from {module}")
+                elif module == "cortex.notifications":
+                    for alias in node.names:
+                        if alias.name in {"repository", "publisher"}:
+                            violations.append(f"{relative} imports {alias.name} from the door")
+        if imports_notifications:
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Attribute) and node.attr in {"_client", "_repository"}:
+                    violations.append(f"{relative} accesses .{node.attr} on a notification object")
+
+    assert violations == []

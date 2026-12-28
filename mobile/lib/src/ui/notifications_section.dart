@@ -22,7 +22,11 @@ class NotificationsSection extends ConsumerWidget {
     final colors = context.cortex;
     final permission = ref.watch(notificationPermissionProvider).value ??
         NotificationPermissionState.notRequested;
-    final push = ref.watch(pushSubscriptionProvider);
+    final push = ref.watch(
+      notificationCenterProvider.select(
+        (NotificationCenterState state) => (state.registered, state.subscriptionId),
+      ),
+    );
 
     final Widget? permissionAction = switch (permission) {
       NotificationPermissionState.granted => null,
@@ -58,9 +62,9 @@ class NotificationsSection extends ConsumerWidget {
           ),
           const SizedBox(height: CortexSpace.md),
           _NotificationRow(
-            color: push.registered ? colors.success : colors.neutral,
+            color: push.$1 ? colors.success : colors.neutral,
             name: 'Push subscription',
-            meta: push.registered ? 'Registered · this device' : 'Not registered',
+            meta: push.$1 ? 'Registered · this device' : 'Not registered',
           ),
           const SizedBox(height: CortexSpace.md),
           _NotificationRow(

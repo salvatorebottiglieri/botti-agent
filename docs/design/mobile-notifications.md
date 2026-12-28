@@ -606,6 +606,8 @@ final class ConsentPendingNotification extends IncomingNotification {
   @override String get key => 'consent:$sessionId:$toolCallId';
 }
 IncomingNotification? decodeNotificationPayload(String raw);       // unknown kind / missing field -> null
+({String title, String body}) goalText({required String status, required String description,
+    String? message, String? error});                            // one goal copy rule for local + push
 ({String title, String body}) notificationText(IncomingNotification notification);
 int notificationIdFor(String key);                                // stable FNV-1a 31-bit hash of key
 
@@ -624,41 +626,56 @@ abstract interface class NotificationGateway {
   Future<void> openSystemSettings();
   Future<void> show(AppNotification notification);
   void Function(NotificationTarget target)? onTap;
+  Future<NotificationTarget?> launchTarget();    // consumes the notification that launched the app
 }
 class LocalNotificationGateway implements NotificationGateway { ... } // flutter_local_notifications behind the seam
 
 // mobile/lib/src/platform/presence.dart
-class AppPresence { bool get resumed; void set(AppLifecycleState state); }
+class AppPresence { bool get resumed; void update(AppLifecycleState state); }
 
 // mobile/lib/src/platform/unified_push.dart
 abstract interface class PushEndpointRegistrar {
   Future<void> start(); Future<void> stop();
   Future<String?> currentEndpoint();
   Stream<String> get endpoints;                                   // rotated endpoints
+  set onMessage(void Function(String payload)? handler);          // delivered push payloads
 }
 class UnifiedPushRegistrar implements PushEndpointRegistrar { ... } // UnifiedPush SDK behind the seam
 
 // mobile/lib/src/storage/push_subscription_store.dart
 abstract interface class PushSubscriptionStore {
   Future<String?> loadId(); Future<void> saveId(String id); Future<void> clearId();
+  Future<bool> loadRationaleShown(); Future<void> saveRationaleShown();
 }
 class DevicePushSubscriptionStore implements PushSubscriptionStore { ... } // shared prefs 'cortex.push_subscription_id'
 
 // mobile/lib/src/state/notification_center.dart — Riverpod Notifier + providers
 class NotificationCenter extends Notifier<NotificationCenterState> {
-  Future<void> registerDevice();                 // endpoint -> POST -> store id; best effort, idempotent
+  Future<void> registerDevice();                 // endpoint -> POST -> store id (rotation removes the old id)
   Future<void> unregisterDevice();               // DELETE stored id -> clear; best effort
   void onTurnEnded({required String sessionId, required int turnOrdinal,
-      required TurnStatus status, String? body});
+      required TurnStatus status, String? body}); // complete/failed and ask_user awaitingAnswer
+  void onConsentHalted({required String sessionId, required String toolCallId,
+      required String question});               // consent:<session>:<tool_call_id>, same key as push
   void onGoalTerminal(Goal goal);
   void onPushMessage(String payload);            // decode -> gateway; unknown kind ignored
-  void handleTap(NotificationTarget target);     // sets pendingNavigation; HomeShell consumes it
+  void handleTap(NotificationTarget target);     // sets pendingGoalId / opens the session
+  Future<void> consumeLaunchTarget();           // routes the cold-start launch target once
+  void clearPendingGoal();                       // HomeShell consumed the goal navigation intent
 }
 final NotifierProvider<NotificationCenter, NotificationCenterState> notificationCenterProvider;
 final FutureProvider<NotificationPermissionState> notificationPermissionProvider;
-final AsyncNotifierProvider<PushRegistrationController, PushRegistrationState> pushSubscriptionProvider;
+// Status watches notificationCenterProvider.select((s) => (s.registered, s.subscriptionId));
+// (no separate PushRegistrationState mirror)
+
+// mobile/lib/src/notifications/background.dart — UnifiedPush background entrypoint
+bool isUnifiedPushBackground(List<String> args);  // args.contains('--unifiedpush-bg')
+AppNotification? backgroundNotificationFromPayload(String payload);
+Future<void> runUnifiedPushBackground({PushEndpointRegistrar? registrar, NotificationGateway? gateway});
 
 // Modified signatures
+// mobile/lib/main.dart
+Future<void> main(List<String> args);            // background flag -> runUnifiedPushBackground, else the app
 // mobile/lib/src/state/chat_state.dart — ChatState gains `final bool checkingConsent;`
 // mobile/lib/src/state/chat_controller.dart
 Future<void> openSession(String sessionId);      // asks pendingConsent after history; loading -> card or text

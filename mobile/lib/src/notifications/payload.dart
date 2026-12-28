@@ -77,11 +77,6 @@ String _required(Map<String, dynamic> data, String key) {
   return value is String ? value.trim() : '';
 }
 
-String _optional(Map<String, dynamic> data, String key) {
-  final value = data[key];
-  return value is String ? value : '';
-}
-
 String? _optionalOrNull(Map<String, dynamic> data, String key) {
   final value = data[key];
   if (value is! String) return null;
@@ -111,7 +106,7 @@ IncomingNotification? decodeNotificationPayload(String raw) {
       return GoalTerminalNotification(
         goalId: goalId,
         status: status,
-        description: _optional(decoded, 'description'),
+        description: _optionalOrNull(decoded, 'description') ?? '',
         message: _optionalOrNull(decoded, 'message'),
         error: _optionalOrNull(decoded, 'error'),
       );
@@ -145,20 +140,35 @@ String? joinFacts(List<String?> facts) {
   return kept.isEmpty ? null : kept.join(' — ');
 }
 
+/// The one goal title/body rule local and push notifications share.
+({String title, String body}) goalText({
+  required String status,
+  required String description,
+  String? message,
+  String? error,
+}) {
+  if (status == goalCompleted) {
+    final trimmedDescription = description.trim();
+    final trimmedMessage = message?.trim() ?? '';
+    final body = trimmedDescription.isNotEmpty
+        ? trimmedDescription
+        : (trimmedMessage.isNotEmpty ? trimmedMessage : 'A goal finished.');
+    return (title: 'Goal completed', body: body);
+  }
+  final body = joinFacts(<String?>[description, error]);
+  return (title: 'Goal failed', body: body ?? 'A goal failed.');
+}
+
 /// The title and body the app composes from the facts.
 ({String title, String body}) notificationText(IncomingNotification notification) {
   switch (notification) {
     case GoalTerminalNotification(:final status, :final description, :final message, :final error):
-      if (status == goalCompleted) {
-        final trimmedDescription = description.trim();
-        final trimmedMessage = message?.trim() ?? '';
-        final body = trimmedDescription.isNotEmpty
-            ? trimmedDescription
-            : (trimmedMessage.isNotEmpty ? trimmedMessage : 'A goal finished.');
-        return (title: 'Goal completed', body: body);
-      }
-      final body = joinFacts(<String?>[description, error]);
-      return (title: 'Goal failed', body: body ?? 'A goal failed.');
+      return goalText(
+        status: status,
+        description: description,
+        message: message,
+        error: error,
+      );
 
     case ConsentPendingNotification(:final question):
       final body = question.trim();

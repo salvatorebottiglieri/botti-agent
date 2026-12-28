@@ -329,7 +329,9 @@ class ConsentCheckingCard extends StatelessWidget {
 
 /// A pending host call: a frozen card in the conversation, not a modal.
 ///
-/// The options are [consentOptions], in order, and the label is what gets sent.
+/// The options are the server's [ConsentPart.options], in the order it gave
+/// them; [consentOptions] is only the fallback when the response carried none.
+/// The label is what gets sent.
 class ConsentCardView extends StatelessWidget {
   const ConsentCardView({
     required this.part,
@@ -374,7 +376,7 @@ class ConsentCardView extends StatelessWidget {
             spacing: CortexSpace.sm,
             runSpacing: CortexSpace.sm,
             children: [
-              for (final option in consentOptions)
+              for (final option in part.options.isEmpty ? consentOptions : part.options)
                 CortexChip(
                   label: option,
                   onPressed: part.answered

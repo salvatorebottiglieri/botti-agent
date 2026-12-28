@@ -99,8 +99,8 @@ abstract interface class NotificationGateway {
   /// Called when the user taps a posted notification.
   void Function(NotificationTarget target)? onTap;
 
-  /// The notification that launched the app, if any; [clear] consumes it.
-  Future<NotificationTarget?> launchTarget({bool clear = true});
+  /// The notification that launched the app, if any; reading it consumes it.
+  Future<NotificationTarget?> launchTarget();
 }
 
 /// The real gateway: `flutter_local_notifications` behind the seam.
@@ -223,10 +223,10 @@ class LocalNotificationGateway implements NotificationGateway {
   }
 
   @override
-  Future<NotificationTarget?> launchTarget({bool clear = true}) async {
+  Future<NotificationTarget?> launchTarget() async {
     await _ensureInitialized();
     final target = _launchTarget;
-    if (clear) _launchTarget = null;
+    _launchTarget = null;
     return target;
   }
 }

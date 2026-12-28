@@ -81,44 +81,6 @@ final FutureProvider<NotificationPermissionState> notificationPermissionProvider
   return ref.read(notificationGatewayProvider).permission();
 });
 
-/// Whether this device's push subscription is registered, as Status reads it.
-class PushRegistrationState {
-  const PushRegistrationState({this.registered = false, this.subscriptionId});
-
-  final bool registered;
-  final String? subscriptionId;
-
-  @override
-  bool operator ==(Object other) =>
-      other is PushRegistrationState &&
-      other.registered == registered &&
-      other.subscriptionId == subscriptionId;
-
-  @override
-  int get hashCode => Object.hash(registered, subscriptionId);
-}
-
-/// The push subscription row's state: a mirror of the center's registration
-/// fields, so Status watches one small value.
-final NotifierProvider<PushSubscriptionController, PushRegistrationState> pushSubscriptionProvider =
-    NotifierProvider<PushSubscriptionController, PushRegistrationState>(
-  PushSubscriptionController.new,
-);
-
-/// Mirrors [NotificationCenterState.registered] and
-/// [NotificationCenterState.subscriptionId].
-class PushSubscriptionController extends Notifier<PushRegistrationState> {
-  @override
-  PushRegistrationState build() {
-    final registration = ref.watch(
-      notificationCenterProvider.select(
-        (NotificationCenterState state) => (state.registered, state.subscriptionId),
-      ),
-    );
-    return PushRegistrationState(registered: registration.$1, subscriptionId: registration.$2);
-  }
-}
-
 /// Owns the notification keys, the tap navigation and the device registration.
 class NotificationCenter extends Notifier<NotificationCenterState> {
   /// How many keys the in-memory dedupe set remembers before forgetting the
@@ -127,7 +89,6 @@ class NotificationCenter extends Notifier<NotificationCenterState> {
   static const int maxRememberedKeys = 128;
 
   final Set<String> _seenKeys = <String>{};
-  final List<String> _keyOrder = <String>[];
   StreamSubscription<String>? _endpointsSub;
   String? _registeredEndpoint;
 
@@ -180,7 +141,17 @@ class NotificationCenter extends Notifier<NotificationCenterState> {
     if (endpoint.isEmpty) return;
     if (state.registered && _registeredEndpoint == endpoint) return;
     try {
+      final previousId = await _store.loadId();
       final subscription = await _api.registerPushSubscription(endpoint: endpoint);
+      // A rotated endpoint is a new row: remove the old subscription so one
+      // row remains server-side. A failed removal never blocks the new id.
+      if (previousId != null && previousId.isNotEmpty && previousId != subscription.id) {
+        try {
+          await _api.removePushSubscription(previousId);
+        } catch (_) {
+          // A stale row costs one logged failed POST on the server (D6).
+        }
+      }
       await _store.saveId(subscription.id);
       _registeredEndpoint = endpoint;
       _setRegistration(registered: true, subscriptionId: subscription.id);
@@ -254,21 +225,49 @@ class NotificationCenter extends Notifier<NotificationCenterState> {
     );
   }
 
+  /// A consent halt on the live stream, keyed like the push payload so the
+  /// same consent seen on both channels raises one notification (D3).
+  void onConsentHalted({
+    required String sessionId,
+    required String toolCallId,
+    required String question,
+  }) {
+    final text = notificationText(
+      ConsentPendingNotification(
+        sessionId: sessionId,
+        toolName: '',
+        toolCallId: toolCallId,
+        question: question,
+      ),
+    );
+    _notify(
+      AppNotification(
+        key: 'consent:$sessionId:$toolCallId',
+        target: SessionTarget(sessionId),
+        title: text.title,
+        body: text.body,
+      ),
+    );
+  }
+
   /// A watched goal reached `completed` or `failed`.
   void onGoalTerminal(Goal goal) {
     final status = goal.status;
     if (status != goalCompleted && status != goalFailed) return;
-    final detail = status == goalCompleted
-        ? (goal.resultMessage ?? goal.error)
-        : (goal.error ?? goal.resultMessage);
-    final body = joinFacts(<String?>[goal.description, detail]) ??
-        (status == goalCompleted ? 'A goal finished.' : 'A goal failed.');
+    final incoming = GoalTerminalNotification(
+      goalId: goal.id,
+      status: status,
+      description: goal.description,
+      message: goal.resultMessage,
+      error: goal.error,
+    );
+    final text = notificationText(incoming);
     _notify(
       AppNotification(
-        key: 'goal:${goal.id}:$status',
+        key: incoming.key,
         target: GoalTarget(goal.id),
-        title: status == goalCompleted ? 'Goal completed' : 'Goal failed',
-        body: body,
+        title: text.title,
+        body: text.body,
       ),
     );
   }
@@ -347,9 +346,8 @@ class NotificationCenter extends Notifier<NotificationCenterState> {
 
   void _rememberKey(String key) {
     if (!_seenKeys.add(key)) return;
-    _keyOrder.add(key);
-    while (_keyOrder.length > maxRememberedKeys) {
-      _seenKeys.remove(_keyOrder.removeAt(0));
+    while (_seenKeys.length > maxRememberedKeys) {
+      _seenKeys.remove(_seenKeys.first);
     }
   }
 

@@ -225,6 +225,33 @@ void main() {
       );
     });
 
+    test('goalText is the one rule local and push notifications share', () {
+      expect(
+        goalText(status: 'completed', description: 'Find TODOs in the repo', message: 'All tidy'),
+        (title: 'Goal completed', body: 'Find TODOs in the repo'),
+      );
+      expect(
+        goalText(status: 'completed', description: ' ', message: 'All tidy'),
+        (title: 'Goal completed', body: 'All tidy'),
+      );
+      expect(
+        goalText(status: 'completed', description: '', message: null),
+        (title: 'Goal completed', body: 'A goal finished.'),
+      );
+      expect(
+        goalText(status: 'failed', description: 'Backup', error: 'Timeout'),
+        (title: 'Goal failed', body: 'Backup — Timeout'),
+      );
+      expect(
+        goalText(status: 'failed', description: '', error: 'Timeout'),
+        (title: 'Goal failed', body: 'Timeout'),
+      );
+      expect(
+        goalText(status: 'failed', description: '', error: null),
+        (title: 'Goal failed', body: 'A goal failed.'),
+      );
+    });
+
     test('long content stays complete here: the shade clamps, the text is not rewritten', () {
       final longDescription = 'Reorganise every document under ~/Documents into year and project '
           'folders, deduplicate drafts, keep the existing naming convention and report every file '
@@ -298,6 +325,12 @@ void main() {
       expect(goal.key, 'goal:g1:completed');
       expect(consent.key, 'consent:s1:c1');
       expect(notificationIdFor(goal.key), notificationIdFor('goal:g1:completed'));
+
+      // A consent halt on the live stream uses the consent key, not the turn key.
+      final center = File('lib/src/state/notification_center.dart').readAsStringSync();
+      expect(center, contains("key: 'consent:\$sessionId:\$toolCallId'"));
+      final controller = File('lib/src/state/chat_controller.dart').readAsStringSync();
+      expect(controller, contains('onConsentHalted('));
     });
   });
 

@@ -200,6 +200,9 @@ class FakeCortexApi implements CortexApi {
     removedSubscriptionIds.add(subscriptionId);
     final error = removeSubscriptionError;
     if (error != null) throw error;
+    subscriptionsByEndpoint.removeWhere(
+      (_, subscription) => subscription.id == subscriptionId,
+    );
   }
 
   @override
@@ -280,10 +283,10 @@ class FakeNotificationGateway implements NotificationGateway {
   }
 
   @override
-  Future<NotificationTarget?> launchTarget({bool clear = true}) async {
+  Future<NotificationTarget?> launchTarget() async {
     launchTargetCalls++;
     final target = launchTargetValue;
-    if (clear) launchTargetValue = null;
+    launchTargetValue = null;
     return target;
   }
 

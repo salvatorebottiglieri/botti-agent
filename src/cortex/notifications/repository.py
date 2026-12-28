@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
@@ -27,9 +29,14 @@ def _row_to_subscription(row: Any) -> PushSubscription:
 class PostgresPushSubscriptionRepository(PushSubscriptionRepository):
     """Stores push destinations in `push_subscriptions` (the module's own table)."""
 
+    def __init__(
+        self, session_factory: Callable[[], AbstractAsyncContextManager[Any]] = DbSession
+    ) -> None:
+        self._session_factory = session_factory
+
     async def upsert(self, endpoint: str, device_label: str | None = None) -> PushSubscription:
         """Insert or update by endpoint; an omitted label keeps the stored one."""
-        async with DbSession() as db:
+        async with self._session_factory() as db:
             row = await db.fetchrow(
                 f"""
                 INSERT INTO push_subscriptions (endpoint, device_label)
@@ -48,7 +55,7 @@ class PostgresPushSubscriptionRepository(PushSubscriptionRepository):
 
     async def remove(self, subscription_id: UUID) -> bool:
         """Delete one subscription; False when it did not exist."""
-        async with DbSession() as db:
+        async with self._session_factory() as db:
             row = await db.fetchrow(
                 """
                 DELETE FROM push_subscriptions
@@ -61,7 +68,7 @@ class PostgresPushSubscriptionRepository(PushSubscriptionRepository):
 
     async def list_all(self) -> list[PushSubscription]:
         """Every subscription, oldest first."""
-        async with DbSession() as db:
+        async with self._session_factory() as db:
             rows = await db.fetch(
                 f"""
                 SELECT {_COLUMNS}

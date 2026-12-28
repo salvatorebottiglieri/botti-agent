@@ -449,6 +449,17 @@ class ChatController extends Notifier<ChatState> {
     }
     final sessionId = state.sessionId;
     if (sessionId == null) return;
+    if (status == TurnStatus.awaitingAnswer) {
+      final halting = _haltingPart(turn);
+      if (halting is ConsentPart) {
+        ref.read(notificationCenterProvider.notifier).onConsentHalted(
+              sessionId: sessionId,
+              toolCallId: halting.toolCallId,
+              question: halting.question,
+            );
+        return;
+      }
+    }
     final body = switch (status) {
       TurnStatus.complete => _firstLine(_finalText(turn)),
       TurnStatus.failed => _errorMessage(turn),
@@ -461,6 +472,15 @@ class ChatController extends Notifier<ChatState> {
           status: status,
           body: body,
         );
+  }
+
+  /// The card the turn halted on: the last ask/consent part, if any.
+  static TurnPart? _haltingPart(Turn turn) {
+    for (var i = turn.parts.length - 1; i >= 0; i--) {
+      final part = turn.parts[i];
+      if (part is ConsentPart || part is AskUserPart) return part;
+    }
+    return null;
   }
 
   /// The numeric part of `turn-3`; the list position when the id carries none.

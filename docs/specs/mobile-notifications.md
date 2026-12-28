@@ -235,10 +235,11 @@ was a real choice (L-007, L-010).
   place, and goals never emit it because they never halt (P9).
 - **D9 — Pending consent is readable so the frozen card survives a reopen.** New read-only route
   `GET /sessions/{session_id}/pending-consent` (Bearer): 200 with `session_id`, `tool_name`,
-  `tool_call_id`, `question`, `options` (the server's `CONSENT_OPTIONS`) and `expires_at`, or 404
-  when there is none or it expired. It reads the `ConsentGate.pending_consent(session_id)`
-  (P11). The app calls it when opening a session and renders a frozen `ConsentPart` from the
-  server's fields when present; the answer is the next chat message, verbatim label, as today.
+  `tool_call_id`, `question`, `options` (the server's `CONSENT_OPTIONS`); no expiry timestamp (the
+  pending lives on the executor's monotonic clock; expired reads 404), or 404 when there is none
+  or it expired. It reads the `ConsentGate.pending_consent(session_id)` (P11). The app calls it
+  when opening a session and renders a frozen `ConsentPart` from the server's fields when present;
+  the answer is the next chat message, verbatim label, as today.
   Rejected: rebuilding the card from the stored question text — no call id, no options, and it
   would make the app guess policy; rejected: carrying the options in the notification — the card
   could be stale past the TTL, the server remains the truth.
@@ -294,7 +295,7 @@ Edges added, all downward and declared (rest of the graph unchanged):
 | `main` → `notifications` | 1 → 7 | builds `PostgresPushSubscriptionRepository` and `NotificationPublisher`; registers the bus subscriptions; puts both in the app-state dict |
 | `notifications` → `events` | 7 → 8 | `BaseEvent` typing and the `EventTypes` names the publisher reacts to |
 | `notifications` → `db` | 7 → 8 | `DbSession` for `push_subscriptions` |
-| `api` → `tools` | 2 → 8 (new import) | the pending-consent route imports `PendingConsent` through the `cortex.tools` door |
+| `api` → `agentic` | 2 → 4 (new import, downward) | the pending-consent dependency and route type the gate as `ConsentGate` (type-only import from `cortex.agentic.consent`) |
 | `agentic` → `events` | 4 → 8 (existing edge) | publishes the new `EventTypes.CONSENT_REQUESTED` event |
 
 Fitness-function deltas the implementation carries (all under CI's `uv run lint-imports`):
@@ -444,7 +445,7 @@ the repository is its only reader and writer.
 | N-16 | Acyclic dependencies: the module graph is a DAG and every edge is declared — `notifications` depends only on `events` and `db` and is imported only by `api` and `main` | an import upward from `notifications`, a cycle, or an edge missing from the map | `tests/unit/test_module_boundaries.py::test_whole_map_contracts_carry_no_exception_list` | global |
 | N-17 | Call for an answer, event for a reaction: the API calls the published repository for register/remove and the gate for the pending read; the publisher only reacts to bus events, after the emitter's write, and no transaction spans modules | `notifications` imports `execution`, `agentic`, `goals` or `sessions` to call them; a transaction spans two modules; an outbox appears | `tests/unit/test_module_boundaries.py::test_every_module_contract_matches_its_package`, `tests/unit/test_notifications.py::test_schema_adds_only_push_subscriptions` | global |
 | N-18 | Thin shared kernel: no domain concept is added to `cortex.shared`; the event name lives in `cortex.events.types` and the consent vocabulary stays in its existing module | `cortex.shared` imports a module or gains a notification concept | `tests/unit/test_module_boundaries.py::test_the_shared_kernel_imports_no_module`, `tests/unit/test_module_boundaries.py::test_shared_imports_nothing_from_cortex` | global |
-| N-19 | Tested through the published interface: the notifications tests enter through its door and replace db/HTTP at their seams; other modules' tests replace notifications at its interface | a test imports `cortex.notifications.repository` or `publisher`, or patches its internals | `tests/unit/test_module_doors.py::test_each_door_lists_what_it_publishes`, `tests/unit/test_module_boundaries.py::test_every_module_contract_matches_its_package` | global |
+| N-19 | Tested through the published interface: the notifications tests enter through its door and replace db/HTTP at their seams; other modules' tests replace notifications at its interface | a test imports `cortex.notifications.repository` or `publisher`, or patches its internals | `tests/unit/test_module_doors.py::test_each_door_lists_what_it_publishes`, `tests/unit/test_module_boundaries.py::test_every_module_contract_matches_its_package`, `tests/unit/test_mobile_notifications.py::test_notifications_tests_enter_through_the_published_interface` | global |
 
 ### Architecture notes
 
@@ -487,8 +488,10 @@ the repository is its only reader and writer.
 - **Pairing and Unpair.** After a successful save the app starts the UnifiedPush registrar and
   `POST`s the endpoint (best effort; the subscription is independent of the notification
   permission). The endpoint is stored with the returned id in `cortex.push_subscription_id`; an
-  endpoint change re-registers (same row, same stored id); Unpair calls `DELETE` and clears the
-  stored id. A failed registration or removal is logged and never blocks pairing.
+  endpoint change registers the new endpoint and removes the old subscription (best effort; a
+  failed removal never blocks storing the new id), so one row remains server-side; Unpair calls
+  `DELETE` and clears the stored id. A failed registration or removal is logged and never blocks
+  pairing.
 - **Android permission and plugins.** `POST_NOTIFICATIONS` in the manifest; the rationale sheet
   asks first and only its primary button triggers the system dialog; the broadcast receiver and
   whatever the UnifiedPush SDK needs arrive through manifest merge. Cold-start delivery depends
@@ -511,7 +514,8 @@ introduces; no test needs a device, a server or an ntfy process.
   from a fake pending-consent response with the server's options; a consent notification carries
   no approve/deny action; unknown payload kinds and missing fields are ignored; permission
   rationale is shown before the OS request and denied state is shown in Status; pairing
-  registers and Unpair removes the subscription; endpoint rotation re-registers. One contract
+  registers and Unpair removes the subscription; endpoint rotation registers the new endpoint
+  and removes the old subscription so one row remains. One contract
   test reads the Python payload kinds/fields and `CONSENT_OPTIONS` from source, like
   `test/consent_options_test.dart`.
 - **Server (`pytest`).** Publisher tests with a fake HTTP transport: one POST per endpoint per
@@ -548,6 +552,8 @@ Published as five tracer-bullet sub-issues of #249 on the GitHub tracker, in dep
 - #260 — Android: local notifications for foreground turns and goals, permission and the Status section. Blocked by: none. Delivers `POST_NOTIFICATIONS`, the rationale bottom sheet after pairing, the notification gateway seam, the app presence flag and the notification center with key-derived ids, local notifications for a backgrounded turn ending/halting and a polled goal reaching terminal, suppression while resumed, and the Status Notifications section (permission row and push row) with the denied state supported. Pins N-4 (app), N-9.
 - #261 — Android: push — UnifiedPush subscription, payload decoding and goal notification navigation. Blocked by: #258, #260. Delivers the UnifiedPush endpoint seam and SDK, endpoint registration after pairing (best effort, independent of the permission), rotation and Unpair removal, the pure payload decoder and app-composed title/body (unknown kinds ignored), push messages through the same gateway/keys (local + push dedupe), tap opening the goal detail screen by id and opening Chat on a session for a consent payload, plus the `mobile-app.md` and ADR-0032 doc updates. Pins N-4, N-11.
 - #262 — Android: consent notification, tap-to-session and the frozen card on reopen. Blocked by: #259, #261. Delivers `pendingConsent(sessionId)` and the `PendingConsent` model, the session-open fetch with the loading state, the frozen consent card built from the server's tools, question and options, the 404/error fallback to the stored question text, the navigation-only consent notification, and the verbatim-label answer resolving the pending. Pins N-1 (app), N-2 (app).
+
+Note: ticket #258's original wording "M-1 to M-7" means the module laws N-13..N-19.
 
 ## Traceability
 
@@ -590,10 +596,10 @@ Published as five tracer-bullet sub-issues of #249 on the GitHub tracker, in dep
 | Entity | Moves in time? | Statechart |
 |---|---|---|
 | `Notification` | yes — raised by an event, shown, replaced/suppressed, tapped or dismissed | required, see [Notification](#state-machine--notification) |
-| `PushSubscription` | yes — registered by pairing, replaced on endpoint rotation, removed on unpair | required, see [PushSubscription](#state-machine--pushsubscription) |
-| `Goal` | yes — existing `GoalStatus` (pending → running → completed/failed · paused) | existing, not changed: the notification fires on the terminal transition and adds no state |
-| `PendingConsent` | yes — existing TTL-held record: created on a halt, answered or expired | existing, not changed: the notification fires on creation, D9 exposes it read-only |
-| `Turn` (app) | yes — existing `TurnStatus` (streaming → complete · failed · incomplete · awaitingAnswer) | existing, not changed: the local notification fires on entering a terminal/halted status |
+| `PushSubscription` | yes — registered by pairing, replaced on endpoint rotation (new endpoint registered, old subscription removed), removed on unpair | required, see [PushSubscription](#state-machine--pushsubscription) |
+| `Goal` | no — existing lifecycle unchanged by this feature; the notification only observes its terminal transition | — |
+| `PendingConsent` | no — existing lifecycle unchanged by this feature; the notification only observes its creation | — |
+| `Turn` (app) | no — existing lifecycle unchanged by this feature; the notification only observes its terminal/halted transition | — |
 | `NotificationPermission` | no — the OS owns it; the app reads it on demand and requests it, nothing is stored as an app state | — |
 
 ### Elements
@@ -680,7 +686,7 @@ stateDiagram-v2
 stateDiagram-v2
   %% PushSubscription
   [*] --> Registered: pairing registers UnifiedPush endpoint
-  Registered --> Registered: endpoint rotated (upsert by endpoint)
+  Registered --> Registered: endpoint rotated (new endpoint registered, old subscription removed)
   Registered --> [*]: Unpair removes the subscription
 ```
 

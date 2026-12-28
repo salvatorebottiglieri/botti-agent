@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from cortex.events.base import BaseEvent
+from cortex.events.types import EventTypes
 from cortex.notifications.interfaces import PushSubscriptionRepository
 from cortex.notifications.models import Notification, NotificationKind
 
@@ -34,39 +35,25 @@ def notification_for_event(
     Pure over the payload: no imports of `execution`, `agentic`, `goals` or
     `sessions`, only the facts the emitters already publish.
     """
-    if event_type == "goal.completed":
+    if event_type in (EventTypes.GOAL_COMPLETED.value, EventTypes.GOAL_FAILED.value):
         goal_id = payload.get("goal_id")
         if not goal_id:
             return None
+        completed = event_type == EventTypes.GOAL_COMPLETED.value
+        status = "completed" if completed else "failed"
         return Notification(
-            key=f"goal:{goal_id}:completed",
+            key=f"goal:{goal_id}:{status}",
             kind=NotificationKind.GOAL_TERMINAL,
             fields={
                 "goal_id": str(goal_id),
-                "status": "completed",
+                "status": status,
                 "description": payload.get("description") or "",
-                "message": payload.get("message") or None,
-                "error": None,
+                "message": (payload.get("message") or None) if completed else None,
+                "error": None if completed else (payload.get("error") or None),
             },
         )
 
-    if event_type == "goal.failed":
-        goal_id = payload.get("goal_id")
-        if not goal_id:
-            return None
-        return Notification(
-            key=f"goal:{goal_id}:failed",
-            kind=NotificationKind.GOAL_TERMINAL,
-            fields={
-                "goal_id": str(goal_id),
-                "status": "failed",
-                "description": payload.get("description") or "",
-                "message": None,
-                "error": payload.get("error") or None,
-            },
-        )
-
-    if event_type == "consent.requested":
+    if event_type == EventTypes.CONSENT_REQUESTED.value:
         session_id = payload.get("session_id")
         tool_call_id = payload.get("tool_call_id")
         if not session_id or not tool_call_id:
@@ -97,7 +84,6 @@ class NotificationPublisher:
         max_keys: int = 512,
     ) -> None:
         self._repository = repository
-        self._timeout = timeout
         self._max_keys = max_keys
         self._owns_client = client is None
         self._client = client if client is not None else httpx.AsyncClient(timeout=timeout)

@@ -85,7 +85,7 @@
 | 2 | `src.cortex.memory.inference.network` | `src.cortex.memory.inference.models`, `src.cortex.memory.inference.structure` | — |
 | 2 | `src.cortex.minions.mqtt_client` | `src.cortex.minions.interfaces`, `src.cortex.minions.models` | — |
 | 2 | `src.cortex.minions.registry` | `src.cortex.minions.interfaces`, `src.cortex.minions.models` | — |
-| 2 | `src.cortex.notifications.publisher` | `src.cortex.events.base`, `src.cortex.notifications.interfaces`, `src.cortex.notifications.models` | — |
+| 2 | `src.cortex.notifications.publisher` | `src.cortex.events.base`, `src.cortex.events.types`, `src.cortex.notifications.interfaces`, `src.cortex.notifications.models` | — |
 | 2 | `src.cortex.rules.scoring` | `src.cortex.rules.constants`, `src.cortex.rules.models` | — |
 | 2 | `src.cortex.safety.backup` | `src.cortex.config.safety` | — |
 | 2 | `src.cortex.safety.journal` | `src.cortex.config.safety` | — |
@@ -970,6 +970,7 @@ flowchart BT
   n138 --> n142
   n139 --> n140
   n141 --> n72
+  n141 --> n76
   n141 --> n139
   n141 --> n140
   n142 --> n61

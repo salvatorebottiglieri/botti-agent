@@ -13,7 +13,7 @@ import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import httpx
@@ -24,10 +24,9 @@ from cortex.notifications import (
     InMemoryPushSubscriptionRepository,
     Notification,
     NotificationKind,
+    NotificationPublisher,
+    PostgresPushSubscriptionRepository,
     notification_for_event,
-)
-from cortex.notifications import (
-    NotificationPublisher as _NotificationPublisher,
 )
 
 ROOT = Path(__file__).parents[2]
@@ -279,8 +278,6 @@ class TestInMemoryPushSubscriptionRepository:
 class TestPostgresPushSubscriptionRepository:
     @pytest.mark.asyncio
     async def test_upsert_uses_on_conflict_on_endpoint_and_returns_the_row(self) -> None:
-        from cortex.notifications import PostgresPushSubscriptionRepository
-
         row = {
             "id": uuid4(),
             "endpoint": "https://ntfy.example/alice",
@@ -292,10 +289,8 @@ class TestPostgresPushSubscriptionRepository:
         session.__aenter__ = AsyncMock(return_value=session)
         session.__aexit__ = AsyncMock(return_value=None)
         session.fetchrow = AsyncMock(return_value=row)
-        with patch("cortex.notifications.repository.DbSession", return_value=session):
-            subscription = await PostgresPushSubscriptionRepository().upsert(
-                "https://ntfy.example/alice", "Pixel"
-            )
+        repo = PostgresPushSubscriptionRepository(session_factory=lambda: session)
+        subscription = await repo.upsert("https://ntfy.example/alice", "Pixel")
 
         assert subscription.id == row["id"]
         assert subscription.endpoint == row["endpoint"]
@@ -313,8 +308,6 @@ class TestPostgresPushSubscriptionRepository:
 
     @pytest.mark.asyncio
     async def test_remove_reports_bool_and_list_all_maps_rows(self) -> None:
-        from cortex.notifications import PostgresPushSubscriptionRepository
-
         row = {
             "id": uuid4(),
             "endpoint": "https://ntfy.example/alice",
@@ -327,11 +320,10 @@ class TestPostgresPushSubscriptionRepository:
         session.__aexit__ = AsyncMock(return_value=None)
         session.fetchrow = AsyncMock(side_effect=[{"?column?": 1}, None])
         session.fetch = AsyncMock(return_value=[row])
-        with patch("cortex.notifications.repository.DbSession", return_value=session):
-            repo = PostgresPushSubscriptionRepository()
-            assert await repo.remove(row["id"]) is True
-            assert await repo.remove(row["id"]) is False
-            listed = await repo.list_all()
+        repo = PostgresPushSubscriptionRepository(session_factory=lambda: session)
+        assert await repo.remove(row["id"]) is True
+        assert await repo.remove(row["id"]) is False
+        listed = await repo.list_all()
 
         assert [s.id for s in listed] == [row["id"]]
         delete_query = " ".join(session.fetchrow.await_args_list[0].args[0].split())
@@ -353,7 +345,7 @@ class TestNotificationPublisher:
         gate = asyncio.Event()
         transport = RecordingTransport(gate=gate)
         client = _client(transport)
-        publisher = _NotificationPublisher(repo, client=client)
+        publisher = NotificationPublisher(repo, client=client)
 
         try:
             await asyncio.wait_for(
@@ -375,7 +367,7 @@ class TestNotificationPublisher:
         await repo.upsert("https://ntfy.example/two")
         transport = RecordingTransport()
         client = _client(transport)
-        publisher = _NotificationPublisher(repo, client=client)
+        publisher = NotificationPublisher(repo, client=client)
 
         try:
             await publisher.handle_event(_event("goal.failed", _goal_failed_payload()))
@@ -407,7 +399,7 @@ class TestNotificationPublisher:
         await repo.upsert("https://ntfy.example/alice")
         transport = RecordingTransport()
         client = _client(transport)
-        publisher = _NotificationPublisher(repo, client=client)
+        publisher = NotificationPublisher(repo, client=client)
         event = _event("consent.requested", _consent_payload())
 
         try:
@@ -424,7 +416,7 @@ class TestNotificationPublisher:
         repo = InMemoryPushSubscriptionRepository()
         transport = RecordingTransport()
         client = _client(transport)
-        publisher = _NotificationPublisher(repo, client=client)
+        publisher = NotificationPublisher(repo, client=client)
 
         try:
             await publisher.handle_event(_event("goal.completed", _goal_completed_payload()))
@@ -440,7 +432,7 @@ class TestNotificationPublisher:
         await repo.upsert("https://ntfy.example/alice")
         transport = RecordingTransport(status_code=500)
         client = _client(transport)
-        publisher = _NotificationPublisher(repo, client=client)
+        publisher = NotificationPublisher(repo, client=client)
 
         try:
             with caplog.at_level(logging.WARNING, logger="cortex.notifications.publisher"):
@@ -472,7 +464,7 @@ class TestNotificationPublisher:
         await repo.upsert("https://ntfy.example/alice")
         transport = RecordingTransport(error=error)
         client = _client(transport)
-        publisher = _NotificationPublisher(repo, client=client)
+        publisher = NotificationPublisher(repo, client=client)
 
         try:
             with caplog.at_level(logging.WARNING, logger="cortex.notifications.publisher"):
@@ -507,7 +499,7 @@ class TestNotificationPublisher:
         await repo.upsert("https://ntfy.example/good")
         transport = FlakyTransport()
         client = _client(transport)
-        publisher = _NotificationPublisher(repo, client=client)
+        publisher = NotificationPublisher(repo, client=client)
 
         try:
             with caplog.at_level(logging.WARNING, logger="cortex.notifications.publisher"):
@@ -529,7 +521,7 @@ class TestNotificationPublisher:
         await repo.upsert("ftp://ntfy.example/alice")
         transport = RecordingTransport()
         client = _client(transport)
-        publisher = _NotificationPublisher(repo, client=client)
+        publisher = NotificationPublisher(repo, client=client)
 
         try:
             await publisher.handle_event(_event("goal.completed", _goal_completed_payload()))
@@ -545,7 +537,7 @@ class TestNotificationPublisher:
     ) -> None:
         repo = MagicMock()
         repo.list_all = AsyncMock(side_effect=RuntimeError("db down"))
-        publisher = _NotificationPublisher(repo)
+        publisher = NotificationPublisher(repo)
 
         try:
             with caplog.at_level(logging.WARNING, logger="cortex.notifications.publisher"):
@@ -565,7 +557,7 @@ class TestNotificationPublisher:
         gate = asyncio.Event()
         transport = RecordingTransport(gate=gate)
         client = _client(transport)
-        publisher = _NotificationPublisher(repo, client=client)
+        publisher = NotificationPublisher(repo, client=client)
 
         try:
             await publisher.handle_event(
@@ -583,19 +575,30 @@ class TestNotificationPublisher:
             await client.aclose()
 
     @pytest.mark.asyncio
-    async def test_aclose_closes_a_client_it_created(self) -> None:
-        publisher = _NotificationPublisher(InMemoryPushSubscriptionRepository())
+    async def test_aclose_closes_a_client_it_created(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        created: list[httpx.AsyncClient] = []
+
+        class RecordingClient(httpx.AsyncClient):
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                super().__init__(*args, **kwargs)
+                created.append(self)
+
+        monkeypatch.setattr(httpx, "AsyncClient", RecordingClient)
+        publisher = NotificationPublisher(InMemoryPushSubscriptionRepository())
 
         await publisher.aclose()
 
-        assert publisher._client.is_closed is True
+        assert len(created) == 1
+        assert created[0].is_closed is True
 
     @pytest.mark.asyncio
     async def test_dedupe_cache_is_bounded(self) -> None:
         repo = InMemoryPushSubscriptionRepository()
         transport = RecordingTransport()
         client = _client(transport)
-        publisher = _NotificationPublisher(repo, client=client, max_keys=2)
+        publisher = NotificationPublisher(repo, client=client, max_keys=2)
         events = [
             _event(
                 "goal.completed",

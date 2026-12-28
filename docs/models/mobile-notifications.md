@@ -17,9 +17,11 @@ reopen. Spec: `docs/specs/mobile-notifications.md`; decision: ADR-0034.
 | Entity | Moves in time? | Statechart |
 |---|---|---|
 | `Notification` | yes — raised by an event, shown or replaced, suppressed, tapped or dismissed | required, see [Notification](#notification) |
-| `PushSubscription` | yes — registered by pairing, re-registered on endpoint rotation, removed on unpair | required, see [PushSubscription](#pushsubscription) |
-| `PendingConsent` | no — existing TTL record, not changed by this feature | — |
-| `Goal` | no — existing `GoalStatus`, not changed | — |
+| `PushSubscription` | yes — registered by pairing, replaced on endpoint rotation (new endpoint registered, old subscription removed), removed on unpair | required, see [PushSubscription](#pushsubscription) |
+| `Goal` | no — existing lifecycle unchanged; not ours, only observed on its terminal transition | — |
+| `PendingConsent` | no — existing lifecycle unchanged; not ours, only observed on its creation | — |
+| `Turn` | no — existing lifecycle unchanged; not ours, only observed on its terminal/halted transition | — |
+| `NotificationPermission` | no — the OS owns it; not ours | — |
 
 ## Elements
 
@@ -136,13 +138,14 @@ stateDiagram-v2
 ### PushSubscription
 
 A device endpoint is one row keyed by its endpoint URL: pairing registers it,
-endpoint rotation re-registers the same row, and Unpair removes it.
+endpoint rotation registers the new endpoint and removes the old subscription so
+one row remains, and Unpair removes it.
 
 ```mermaid
 stateDiagram-v2
   %% PushSubscription
   [*] --> Registered: pairing registers the UnifiedPush endpoint
-  Registered --> Registered: endpoint rotated (upsert by endpoint)
+  Registered --> Registered: endpoint rotated (new endpoint registered, old subscription removed)
   Registered --> [*]: Unpair removes the subscription
 ```
 
@@ -153,7 +156,10 @@ stateDiagram-v2
 
 ## Notes
 
-No semantic delta from the design model: the design's flows and statecharts
-hold as built; the concrete names, routes, storage and wiring are the Elements
-table above. The Dart elements are listed as `external` because the code-facts
-adapter indexes Python only.
+The as-built flows and the two state machines (`Notification` and
+`PushSubscription`) match the design snapshot in
+`docs/specs/mobile-notifications.md`. `Goal`, `PendingConsent` and `Turn` are
+pre-existing lifecycles this feature observes and does not change, so no
+statechart is drawn for them, and `NotificationPermission` belongs to the OS.
+The Dart elements are listed as `external` because the code-facts adapter
+indexes Python only.
