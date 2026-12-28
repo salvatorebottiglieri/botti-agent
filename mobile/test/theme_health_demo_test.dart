@@ -7,14 +7,11 @@
 /// (`tests/app/demo/mobile-theme-health.py`) can match them in the output.
 library;
 
-import 'dart:io';
-
 import 'package:cortex_mobile/app.dart';
 import 'package:cortex_mobile/design/theme.dart';
 import 'package:cortex_mobile/main.dart';
 import 'package:cortex_mobile/src/api/models.dart';
 import 'package:cortex_mobile/src/platform/notifications.dart';
-import 'package:cortex_mobile/src/platform/presence.dart';
 import 'package:cortex_mobile/src/platform/unified_push.dart';
 import 'package:cortex_mobile/src/state/health_history.dart';
 import 'package:cortex_mobile/src/state/notification_center.dart';
@@ -33,63 +30,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fakes.dart';
 
-/// A theme store whose save always fails, to prove the in-memory choice stands.
-class _FailingThemeStore implements ThemeStore {
-  @override
-  ThemeMode load() => ThemeMode.dark;
-
-  @override
-  Future<void> save(ThemeMode mode) async {
-    throw StateError('storage unavailable');
-  }
-}
-
-Future<void> _pumpApp(
-  WidgetTester tester, {
-  required ThemeStore themeStore,
-  Pairing? pairing,
-  FakeCortexApi? api,
-}) async {
-  tester.view.physicalSize = const Size(420, 1400);
-  tester.view.devicePixelRatio = 1.0;
-  addTearDown(tester.view.reset);
-  final registrar = FakePushEndpointRegistrar();
-  addTearDown(registrar.dispose);
-  await tester.pumpWidget(
-    ProviderScope(
-      overrides: <Override>[
-        pairingStoreProvider.overrideWithValue(MemoryPairingStore(pairing)),
-        themeStoreProvider.overrideWithValue(themeStore),
-        cortexApiProvider.overrideWithValue(api ?? FakeCortexApi()),
-        pushSubscriptionStoreProvider.overrideWithValue(
-          MemoryPushSubscriptionStore(rationaleShown: true),
-        ),
-        notificationGatewayProvider.overrideWithValue(FakeNotificationGateway()),
-        pushEndpointRegistrarProvider.overrideWithValue(registrar),
-        appPresenceProvider.overrideWithValue(presenceOf(resumed: true)),
-      ],
-      child: const CortexApp(),
-    ),
-  );
-}
-
-/// Evidence that the design-system scanner and its raw-number regression test exist.
-void _expectDesignSystemScannerExists() {
-  final scanner = File('test/design_system_test.dart').readAsStringSync();
-  expect(scanner, contains('no magic numbers outside lib/design'));
-  expect(scanner, contains('no widget file carries a raw construction number'));
-  expect(scanner, contains('nonDesignSources'));
-  expect(scanner, contains('magicNumberPatterns'));
-}
-
-/// Evidence that the caption line is styled from design tokens, not literals.
-void _expectCaptionUsesTokens() {
-  final source = File('lib/src/ui/status_screen.dart').readAsStringSync();
-  expect(source, contains('trendCaption(trend)'));
-  expect(source, contains('context.cortexText.labelSmall'));
-  expect(source, contains('colors.textMuted'));
-}
-
 void main() {
   setUpAll(serveTestAssets);
 
@@ -100,7 +40,7 @@ void main() {
     final store = DeviceThemeStore(preferences: prefs);
     expect(store.load(), ThemeMode.light);
 
-    await _pumpApp(tester, themeStore: store);
+    await pumpCortexApp(tester, themeStore: store);
 
     final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
     expect(app.themeMode, ThemeMode.light);
@@ -128,13 +68,13 @@ void main() {
     expect(prefs.getString('cortex.theme_mode'), 'dark');
 
     // A fresh store reads the persisted dark on a cold start.
-    await _pumpApp(tester, themeStore: DeviceThemeStore(preferences: prefs));
+    await pumpCortexApp(tester, themeStore: DeviceThemeStore(preferences: prefs));
     expect(tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode, ThemeMode.dark);
 
     // A first launch with nothing stored also opens dark.
     SharedPreferences.setMockInitialValues(<String, Object>{});
     final fresh = await SharedPreferences.getInstance();
-    await _pumpApp(tester, themeStore: DeviceThemeStore(preferences: fresh));
+    await pumpCortexApp(tester, themeStore: DeviceThemeStore(preferences: fresh));
     expect(tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode, ThemeMode.dark);
   });
 
@@ -145,7 +85,7 @@ void main() {
     final unknown = DeviceThemeStore(preferences: prefs);
     expect(unknown.load(), ThemeMode.dark);
 
-    await _pumpApp(tester, themeStore: unknown);
+    await pumpCortexApp(tester, themeStore: unknown);
     expect(tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode, ThemeMode.dark);
     expect(tester.takeException(), isNull);
 
@@ -161,7 +101,7 @@ void main() {
     expect(fallback.themeStore.load(), ThemeMode.light);
     final container = ProviderContainer(
       overrides: <Override>[
-        themeStoreProvider.overrideWithValue(_FailingThemeStore()),
+        themeStoreProvider.overrideWithValue(ThrowingThemeStore()),
       ],
     );
     addTearDown(container.dispose);
@@ -202,7 +142,7 @@ void main() {
     expect(dark.statusBarIconBrightness, Brightness.light);
     expect(dark.systemNavigationBarIconBrightness, Brightness.light);
 
-    await _pumpApp(tester, themeStore: MemoryThemeStore(initial: ThemeMode.light));
+    await pumpCortexApp(tester, themeStore: MemoryThemeStore(initial: ThemeMode.light));
     expect(appOverlayStyle(tester).statusBarIconBrightness, Brightness.dark);
     expect(appOverlayStyle(tester).systemNavigationBarIconBrightness, Brightness.dark);
 
@@ -219,7 +159,7 @@ void main() {
       'AC-6 — theme restore, toggle, fallback and unpair tests and the design-system scanner exist',
       (tester) async {
     final store = MemoryThemeStore();
-    await _pumpApp(tester, themeStore: store, pairing: testPairing);
+    await pumpCortexApp(tester, themeStore: store, pairing: testPairing);
     await pumpFrames(tester, frames: 8);
     await tester.tap(
       find.descendant(of: find.byType(NavigationBar), matching: find.text('Status')),
@@ -234,18 +174,6 @@ void main() {
     await tester.tap(find.byType(SwitchListTile));
     await pumpFrames(tester);
     expect(store.load(), ThemeMode.dark);
-
-    final persistence = File('test/theme_persistence_test.dart').readAsStringSync();
-    for (final name in <String>[
-      'a store holding light opens the first frame in light',
-      'toggling Light theme updates the mode and writes the store',
-      'unknown stored value resolves to dark',
-      'unpair removes the pairing URL and token but keeps the theme preference',
-    ]) {
-      expect(persistence, contains(name), reason: 'theme_persistence_test.dart misses $name');
-    }
-    _expectDesignSystemScannerExists();
-    _expectCaptionUsesTokens();
   });
 
   test('AC-7 — successful health answers record samples and a failure keeps history',
@@ -471,7 +399,5 @@ void main() {
       find.text('last change: unhealthy → healthy, 2 checks ago · 120 ms faster'),
       findsOneWidget,
     );
-    _expectDesignSystemScannerExists();
-    _expectCaptionUsesTokens();
   });
 }

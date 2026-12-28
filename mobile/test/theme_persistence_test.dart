@@ -5,10 +5,6 @@ library;
 import 'package:cortex_mobile/app.dart';
 import 'package:cortex_mobile/design/theme.dart';
 import 'package:cortex_mobile/main.dart';
-import 'package:cortex_mobile/src/platform/notifications.dart';
-import 'package:cortex_mobile/src/platform/presence.dart';
-import 'package:cortex_mobile/src/platform/unified_push.dart';
-import 'package:cortex_mobile/src/state/notification_center.dart';
 import 'package:cortex_mobile/src/state/providers.dart';
 import 'package:cortex_mobile/src/state/tabs.dart';
 import 'package:cortex_mobile/src/storage/pairing_store.dart';
@@ -23,35 +19,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fakes.dart';
 
-/// A theme store whose save fails asynchronously: the in-memory choice stands
-/// and no error leaks.
-class _AsyncFailingThemeStore implements ThemeStore {
-  final List<ThemeMode> saves = <ThemeMode>[];
-
-  @override
-  ThemeMode load() => ThemeMode.dark;
-
-  @override
-  Future<void> save(ThemeMode mode) {
-    saves.add(mode);
-    return Future<void>.error(StateError('storage unavailable'));
-  }
-}
-
-/// A theme store whose save throws synchronously, for the same proof.
-class _SyncFailingThemeStore implements ThemeStore {
-  final List<ThemeMode> saves = <ThemeMode>[];
-
-  @override
-  ThemeMode load() => ThemeMode.dark;
-
-  @override
-  Future<void> save(ThemeMode mode) {
-    saves.add(mode);
-    throw StateError('storage unavailable');
-  }
-}
-
 /// A `SharedPreferences` whose write throws, to prove the device store
 /// swallows a storage failure instead of crashing the UI.
 class _ThrowingPreferences implements SharedPreferences {
@@ -65,35 +32,6 @@ class _ThrowingPreferences implements SharedPreferences {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-Future<void> _pumpCortexApp(
-  WidgetTester tester, {
-  required ThemeStore themeStore,
-  Pairing? pairing,
-  MemoryPushSubscriptionStore? pushStore,
-}) async {
-  tester.view.physicalSize = const Size(420, 1400);
-  tester.view.devicePixelRatio = 1.0;
-  addTearDown(tester.view.reset);
-  final registrar = FakePushEndpointRegistrar();
-  addTearDown(registrar.dispose);
-  await tester.pumpWidget(
-    ProviderScope(
-      overrides: <Override>[
-        pairingStoreProvider.overrideWithValue(MemoryPairingStore(pairing)),
-        themeStoreProvider.overrideWithValue(themeStore),
-        cortexApiProvider.overrideWithValue(FakeCortexApi()),
-        pushSubscriptionStoreProvider.overrideWithValue(
-          pushStore ?? MemoryPushSubscriptionStore(rationaleShown: true),
-        ),
-        notificationGatewayProvider.overrideWithValue(FakeNotificationGateway()),
-        pushEndpointRegistrarProvider.overrideWithValue(registrar),
-        appPresenceProvider.overrideWithValue(presenceOf(resumed: true)),
-      ],
-      child: const CortexApp(),
-    ),
-  );
 }
 
 void main() {
@@ -236,7 +174,7 @@ void main() {
     });
 
     test('a failed async save keeps the in-memory mode and leaks no error', () async {
-      final store = _AsyncFailingThemeStore();
+      final store = ThrowingThemeStore();
       final container = ProviderContainer(
         overrides: <Override>[themeStoreProvider.overrideWithValue(store)],
       );
@@ -251,7 +189,7 @@ void main() {
     });
 
     test('a synchronously throwing save keeps the in-memory mode', () async {
-      final store = _SyncFailingThemeStore();
+      final store = ThrowingThemeStore(sync: true);
       final container = ProviderContainer(
         overrides: <Override>[themeStoreProvider.overrideWithValue(store)],
       );
@@ -294,7 +232,7 @@ void main() {
 
   group('theme at first frame', () {
     testWidgets('a store holding light opens the first frame in light', (tester) async {
-      await _pumpCortexApp(
+      await pumpCortexApp(
         tester,
         themeStore: MemoryThemeStore(initial: ThemeMode.light),
       );
@@ -309,7 +247,7 @@ void main() {
       SharedPreferences.setMockInitialValues(<String, Object>{});
       final prefs = await SharedPreferences.getInstance();
 
-      await _pumpCortexApp(
+      await pumpCortexApp(
         tester,
         themeStore: DeviceThemeStore(preferences: prefs),
       );
@@ -360,7 +298,7 @@ void main() {
     });
 
     testWidgets('CortexApp applies the overlay style matching each mode', (tester) async {
-      await _pumpCortexApp(
+      await pumpCortexApp(
         tester,
         themeStore: MemoryThemeStore(initial: ThemeMode.light),
       );
@@ -385,7 +323,7 @@ void main() {
     });
 
     testWidgets('a first launch in dark applies light overlay icons', (tester) async {
-      await _pumpCortexApp(tester, themeStore: MemoryThemeStore());
+      await pumpCortexApp(tester, themeStore: MemoryThemeStore());
 
       expect(
         find.ancestor(of: find.byType(MaterialApp), matching: overlayRegions),
@@ -400,7 +338,7 @@ void main() {
   group('Status theme switch', () {
     testWidgets('toggling Light theme updates the mode and writes the store', (tester) async {
       final themeStore = MemoryThemeStore();
-      await _pumpCortexApp(tester, themeStore: themeStore, pairing: testPairing);
+      await pumpCortexApp(tester, themeStore: themeStore, pairing: testPairing);
       await pumpFrames(tester, frames: 8);
 
       await tester.tap(

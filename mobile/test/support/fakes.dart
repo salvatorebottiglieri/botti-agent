@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:cortex_mobile/app.dart';
 import 'package:cortex_mobile/design/theme.dart';
 import 'package:cortex_mobile/src/api/cortex_api.dart';
 import 'package:cortex_mobile/src/api/models.dart';
@@ -21,6 +22,7 @@ import 'package:cortex_mobile/src/state/notification_center.dart';
 import 'package:cortex_mobile/src/state/providers.dart';
 import 'package:cortex_mobile/src/storage/pairing_store.dart';
 import 'package:cortex_mobile/src/storage/push_subscription_store.dart';
+import 'package:cortex_mobile/src/storage/theme_store.dart';
 import 'package:cortex_mobile/src/ui/status_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -277,12 +279,66 @@ HealthComponent componentOf(String name, String status, [double? latencyMs]) {
   return HealthComponent(name: name, status: status, latencyMs: latencyMs);
 }
 
-/// One buffered health sample at [observedAt] (defaults to [testObservedAt]).
-HealthSample sampleAt(String status, {double? latencyMs, DateTime? observedAt}) {
+/// One buffered health sample at [testObservedAt].
+HealthSample sampleAt(String status, {double? latencyMs}) {
   return HealthSample(
     status: status,
     latencyMs: latencyMs,
-    observedAt: observedAt ?? testObservedAt,
+    observedAt: testObservedAt,
+  );
+}
+
+/// A theme store whose save fails, either synchronously or through the returned
+/// future, to prove the in-memory choice stands.
+class ThrowingThemeStore implements ThemeStore {
+  ThrowingThemeStore({this.sync = false});
+
+  /// Whether `save` throws synchronously instead of returning a failed future.
+  final bool sync;
+
+  /// The modes `save` was asked to write, in order.
+  final List<ThemeMode> saves = <ThemeMode>[];
+
+  @override
+  ThemeMode load() => ThemeMode.dark;
+
+  @override
+  Future<void> save(ThemeMode mode) {
+    saves.add(mode);
+    if (sync) {
+      throw StateError('storage unavailable');
+    }
+    return Future<void>.error(StateError('storage unavailable'));
+  }
+}
+
+/// Pump the real `CortexApp` with fake seams, a chosen theme store and an
+/// optional pairing, at the viewport the theme tests use.
+Future<void> pumpCortexApp(
+  WidgetTester tester, {
+  required ThemeStore themeStore,
+  Pairing? pairing,
+}) async {
+  tester.view.physicalSize = const Size(420, 1400);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+  final registrar = FakePushEndpointRegistrar();
+  addTearDown(registrar.dispose);
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: <Override>[
+        pairingStoreProvider.overrideWithValue(MemoryPairingStore(pairing)),
+        themeStoreProvider.overrideWithValue(themeStore),
+        cortexApiProvider.overrideWithValue(FakeCortexApi()),
+        pushSubscriptionStoreProvider.overrideWithValue(
+          MemoryPushSubscriptionStore(rationaleShown: true),
+        ),
+        notificationGatewayProvider.overrideWithValue(FakeNotificationGateway()),
+        pushEndpointRegistrarProvider.overrideWithValue(registrar),
+        appPresenceProvider.overrideWithValue(presenceOf(resumed: true)),
+      ],
+      child: const CortexApp(),
+    ),
   );
 }
 
