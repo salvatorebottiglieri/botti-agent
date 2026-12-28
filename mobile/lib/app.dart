@@ -3,6 +3,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'design/mascot.dart';
@@ -14,6 +15,10 @@ import 'src/state/widget_presence.dart';
 import 'src/ui/home_shell.dart';
 import 'src/ui/pairing_screen.dart';
 import 'src/ui/share_intake.dart';
+
+// `main` may only import app, state and storage; the launch overlay style comes
+// from the same design source through this export.
+export 'design/theme.dart' show CortexTheme;
 
 /// Cortex on a phone.
 class CortexApp extends ConsumerWidget {
@@ -37,13 +42,22 @@ class CortexApp extends ConsumerWidget {
       home = const HomeShell();
     }
 
-    return MaterialApp(
-      title: 'Cortex',
-      debugShowCheckedModeBanner: false,
-      theme: CortexTheme.light(),
-      darkTheme: CortexTheme.dark(),
-      themeMode: mode,
-      home: ShareIntake(child: home),
+    final brightness = switch (mode) {
+      ThemeMode.light => Brightness.light,
+      ThemeMode.dark => Brightness.dark,
+      ThemeMode.system => MediaQuery.platformBrightnessOf(context),
+    };
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: CortexTheme.overlayStyle(brightness),
+      child: MaterialApp(
+        title: 'Cortex',
+        debugShowCheckedModeBanner: false,
+        theme: CortexTheme.light(),
+        darkTheme: CortexTheme.dark(),
+        themeMode: mode,
+        home: ShareIntake(child: home),
+      ),
     );
   }
 }

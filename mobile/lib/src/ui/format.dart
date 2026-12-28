@@ -1,6 +1,32 @@
 /// Small formatters shared by screens: durations, relative times, tool names.
 library;
 
+import '../state/health_history.dart';
+
+/// The one-line health history caption under a component row.
+///
+/// The status part is the last buffered change when there is one, or how long
+/// the latest status has held; the latency suffix is the movement against the
+/// previous check and is omitted when either sample has no server latency.
+String trendCaption(ComponentTrend trend) {
+  final ago = trend.lastChangeAgo;
+  final previous = trend.previousStatus;
+  final statusPart = ago != null && previous != null
+      ? 'last change: $previous → ${trend.status}, '
+          '$ago ${ago == 1 ? 'check' : 'checks'} ago'
+      : 'stable ${trend.status} for ${trend.checks} '
+          '${trend.checks == 1 ? 'check' : 'checks'}';
+  final delta = trend.latencyDeltaMs;
+  final latencyTrend = trend.latencyTrend;
+  if (delta == null || latencyTrend == null) return statusPart;
+  final suffix = switch (latencyTrend) {
+    LatencyTrend.unchanged => 'unchanged',
+    LatencyTrend.faster => '${formatDuration(delta.abs())} faster',
+    LatencyTrend.slower => '${formatDuration(delta.abs())} slower',
+  };
+  return '$statusPart · $suffix';
+}
+
 /// A tool's execution time: milliseconds under a second, seconds above it.
 String formatDuration(double? milliseconds) {
   if (milliseconds == null) return '';

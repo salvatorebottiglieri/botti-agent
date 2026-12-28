@@ -66,7 +66,7 @@ List<String> tokenOffenders(Map<String, String> sources) {
 }
 
 /// Dart sources touching the native widget preferences or device storage
-/// outside the one pairing-store owner.
+/// outside the declared store owners.
 List<String> dartPrefsOffenders(Map<String, String> sources) {
   final offenders = <String>[];
   for (final entry in sources.entries) {
@@ -79,6 +79,7 @@ List<String> dartPrefsOffenders(Map<String, String> sources) {
     }
     final ownsPairingStorage = entry.key == 'lib/src/storage/pairing_store.dart' ||
         entry.key == 'lib/src/storage/push_subscription_store.dart' ||
+        entry.key == 'lib/src/storage/theme_store.dart' ||
         entry.key == 'lib/main.dart';
     if (!ownsPairingStorage &&
         (source.contains('SharedPreferences') || source.contains('FlutterSecureStorage'))) {

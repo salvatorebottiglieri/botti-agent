@@ -303,6 +303,7 @@ def _dart_store_offenders(sources: dict[str, str]) -> list[str]:
         if path not in (
             "lib/src/storage/pairing_store.dart",
             "lib/src/storage/push_subscription_store.dart",
+            "lib/src/storage/theme_store.dart",
             "lib/main.dart",
         ) and (
             "SharedPreferences" in source or "FlutterSecureStorage" in source

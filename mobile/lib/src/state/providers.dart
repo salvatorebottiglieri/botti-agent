@@ -11,12 +11,21 @@ import '../platform/haptics.dart';
 import '../platform/launch_source.dart';
 import '../platform/widget_bridge.dart';
 import '../storage/pairing_store.dart';
+import '../storage/theme_store.dart';
+import 'health_history.dart';
 import 'notification_center.dart';
 
 /// Overridden at bootstrap with a [DevicePairingStore] when device storage is
 /// available, and with an in-memory store in tests.
 final Provider<PairingStore> pairingStoreProvider = Provider<PairingStore>(
   (ref) => DevicePairingStore(),
+);
+
+/// The persisted theme choice: overridden at bootstrap with a
+/// [DeviceThemeStore] when device storage is available, and the in-memory
+/// fallback in tests and when storage is unavailable.
+final Provider<ThemeStore> themeStoreProvider = Provider<ThemeStore>(
+  (ref) => MemoryThemeStore(),
 );
 
 /// The paired server and token, or null when unpaired.
@@ -77,6 +86,7 @@ class PairingController extends AsyncNotifier<Pairing?> {
   /// pairing (D6).
   Future<void> save(Pairing pairing) async {
     await _store.save(pairing);
+    ref.read(healthHistoryProvider.notifier).clear();
     state = AsyncData<Pairing?>(pairing);
     ref.invalidate(cortexApiProvider);
     try {
@@ -95,6 +105,7 @@ class PairingController extends AsyncNotifier<Pairing?> {
       // A failed removal never blocks an Unpair.
     }
     await _store.clear();
+    ref.read(healthHistoryProvider.notifier).clear();
     state = const AsyncData<Pairing?>(null);
     ref.invalidate(cortexApiProvider);
   }
@@ -105,6 +116,24 @@ class PairingController extends AsyncNotifier<Pairing?> {
   }
 }
 
+/// The bounded per-component health history, recorded beside the health fetch.
+final NotifierProvider<HealthHistoryController, HealthHistory> healthHistoryProvider =
+    NotifierProvider<HealthHistoryController, HealthHistory>(HealthHistoryController.new);
+
+/// Records successful health answers and clears on pairing changes.
+class HealthHistoryController extends Notifier<HealthHistory> {
+  @override
+  HealthHistory build() => const HealthHistory();
+
+  void record(Health health, {DateTime? observedAt}) {
+    state = state.record(health, observedAt: observedAt);
+  }
+
+  void clear() {
+    state = state.clear();
+  }
+}
+
 /// `GET /health`, refreshed on resume and on pull-to-refresh.
 final AsyncNotifierProvider<HealthController, Health> healthProvider =
     AsyncNotifierProvider<HealthController, Health>(HealthController.new);
@@ -112,11 +141,21 @@ final AsyncNotifierProvider<HealthController, Health> healthProvider =
 /// Fetches the per-component status surface.
 class HealthController extends AsyncNotifier<Health> {
   @override
-  Future<Health> build() => ref.read(cortexApiProvider).health();
+  Future<Health> build() async {
+    final health = await ref.read(cortexApiProvider).health();
+    if (ref.mounted) {
+      ref.read(healthHistoryProvider.notifier).record(health);
+    }
+    return health;
+  }
 
   Future<void> refresh() async {
     state = const AsyncValue<Health>.loading();
-    state = await AsyncValue.guard(() => ref.read(cortexApiProvider).health());
+    final result = await AsyncValue.guard(() => ref.read(cortexApiProvider).health());
+    if (result.hasValue) {
+      ref.read(healthHistoryProvider.notifier).record(result.requireValue);
+    }
+    state = result;
   }
 }
 
