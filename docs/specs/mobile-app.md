@@ -49,6 +49,7 @@ as the next message on the same session.
   see *Not done*).
 - Edge-to-edge (`SystemUiMode.edgeToEdge`, every screen inside a `SafeArea`), predictive back
   (`android:enableOnBackInvokedCallback="true"`), and `INTERNET` is the only permission.
+- Two ways in: the launcher, and Android's share sheet for `text/plain` (see *Share entry*).
 - No host and no token in the build. Every network call is a consequence of something the
   user did, except `GET /health` (see *Presence*).
 
@@ -245,12 +246,16 @@ Riverpod providers, one owner per concern:
 | `goalDetailProvider` | one goal, polled while its screen is open |
 | `chatProvider` | the session, the turns, the stream subscription |
 | `hapticsProvider` | the platform haptics gate |
+| `sharePlatformProvider` | the share platform seam (`cortex/share` in the app, a fake in widget tests) |
+| `pendingShareProvider` | the one pending share: `drain()` writes it, `take()` hands it over once |
 | `tabProvider` | the selected tab |
 | `themeModeProvider` | dark (default) or light |
 
 `ChatController` owns the one stream subscription for the open turn; a new turn cancels the
 previous one. It never uses `ref` inside `dispose` (a screen-captured notifier does the
-teardown), and the goal poll is stopped by the detail screen on the way out.
+teardown), and the goal poll is stopped by the detail screen on the way out. `ShareIntake`
+wraps the app's home and drains `pendingShareProvider` at start and on resume; `ChatScreen` is
+the only consumer (`take()`), the pairing screen only watches it.
 
 Goal progress: `GoalDetailScreen` polls `GET /goals/{id}` every 2 s while the goal is open and
 still running, and stops on the first terminal status or when the screen closes. There is no
@@ -293,6 +298,27 @@ Haptics: a mascot state change is one `lightImpact`. `Haptics` asks Android's
 setting is off or the channel is missing (tests, desktop). `test/mascot_test.dart` pins both
 answers with a recording sink.
 
+## Share entry
+
+Cortex appears in Android's share sheet for `text/plain` (#252, spec
+[`mobile-share-intent.md`](mobile-share-intent.md)). The manifest puts an `ACTION_SEND` +
+`CATEGORY_DEFAULT` + `text/plain` filter on `MainActivity`; `exported`, `launchMode="singleTop"`
+and the empty `taskAffinity` are what they were, and no permission is added.
+
+| Step | Behaviour |
+|---|---|
+| Native | `MainActivity` keeps one pending share (`mimeType`, `text` from `intent.type` and `EXTRA_TEXT`), taken from the launch intent and replaced in `onNewIntent`; the `cortex/share` → `takeSharedContent` answer hands it over and clears it |
+| Drain | `ShareIntake` (wrapping the app's home) drains `pendingShareProvider` at start and on every `AppLifecycleState.resumed`; a missing or failing channel is read as "no share" |
+| Gate | `sharedTextOf` accepts only a `text/plain` mime type with non-blank text and returns it verbatim — no trimming, no `EXTRA_SUBJECT` |
+| Prefill | `ChatScreen` takes the pending share into the composer: the text (replacing any draft), the cursor at the end, no focus and no keyboard, the Chat tab selected; nothing is sent |
+| Conversation | An ended or idle session (where the screen shows a bar instead of the composer) clears on screen so the composer appears; no session is resumed or created until the user sends |
+| Unpaired | The share stays pending and the pairing screen shows one info-tone `CortexBanner`: "The text you shared is waiting. Pair Cortex and it lands in your composer." Pairing then hands the text to the composer |
+| Ignored | A body that is not `text/plain`, or is blank, leaves the composer and the app untouched |
+
+Nothing in the share path calls `ChatController.send`: the Send button (or the keyboard's submit)
+is the only thing that starts a turn. The Kotlin half has no Android test source set; it is pinned
+from the repository files by `tests/unit/test_mobile_share_contract.py` and unverified on a device.
+
 ## Errors, offline, and what the app does not do
 
 - A transport failure mid-stream keeps everything already rendered, marks the turn
@@ -314,7 +340,7 @@ answers with a recording sink.
 cd mobile
 flutter pub get
 flutter analyze          # no issues
-flutter test             # 122 tests
+flutter test             # 141 tests
 flutter build apk --release
 ```
 
@@ -340,6 +366,9 @@ What the tests pin, by file:
 | `sessions_goals_test.dart` | session list with last activity, open into chat, end and resume in place, goal list, creation, and polling that stops at a terminal status |
 | `think_split_test.dart` | tags cut across deltas, a partial tag that never leaks into the answer, a block that never closes, `flush`, and the stream agreeing with the complete-text split |
 | `chat_reasoning_test.dart` | the tag never reaches the answer, a `done` frame with an inline block, and a reopened session splitting its stored messages |
+| `share_intent_test.dart` | the `text/plain` gate (accepted verbatim, other types and blank rejected), and the real `cortex/share` → `takeSharedContent` channel contract with the `mimeType`/`text` keys, a missing handler and a `PlatformException` |
+| `share_prefill_test.dart` | a share fills the composer, sets the cursor at the end, sends nothing and creates no session, selects the Chat tab, leaves a non-text share untouched, fills the field with Send disabled during a streaming turn, clears an ended or idle conversation, replaces a draft, and waits as an info-tone notice on the pairing screen until pairing |
+| `share_demo_test.dart` | the demo of the share entry driven from the Android side only (a mock `cortex/share` handler): AC-2..AC-9 of `mobile-share-intent.md`, including that the app asks `takeSharedContent` |
 
 ## Not done (deferred, not hidden)
 
