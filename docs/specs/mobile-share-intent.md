@@ -157,11 +157,12 @@ presses Send. Nothing is sent by the share itself — sending is a model call an
 
 The acceptance criteria above are pinned at the app seam by the Dart suite
 (`mobile/test/share_intent_test.dart`, `mobile/test/share_prefill_test.dart`), which the `mobile`
-CI job runs with `flutter test`. `guards/check_traceability.py` resolves Python test nodeids only,
-so the resolvable check named in each row is the Python contract test in
-`tests/unit/test_mobile_share_contract.py`: it reads this table and asserts that every Dart test
-named here exists as a `testWidgets(...)`/`test(...)` in the file named beside it, and that CI runs
-`flutter test` on the mobile suite. AC-1 and AC-2 are verified in Python directly: the manifest
+CI job runs with `flutter test`. The workflow harness's `check_traceability.py` guard (not vendored
+in this repository) resolves Python test nodeids only, so the resolvable check named in each row is
+the Python contract test in `tests/unit/test_mobile_share_contract.py`: it reads this table and
+asserts that every Dart test named here exists as a `testWidgets(...)`/`test(...)` in the file
+named beside it, and that CI runs `flutter test` on the mobile suite. AC-1 and AC-2 are verified
+in Python directly: the manifest
 filter is read from `AndroidManifest.xml`, and the channel name, method and payload keys are read
 from both `MainActivity.kt` and `share_intent.dart` (no Dart test can read the Kotlin source).
 

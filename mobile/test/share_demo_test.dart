@@ -3,37 +3,16 @@
 /// it runs against the pre-feature tree and goes red on its assertions.
 library;
 
-import 'package:cortex_mobile/app.dart';
 import 'package:cortex_mobile/src/api/models.dart';
 import 'package:cortex_mobile/src/api/turn_event.dart';
-import 'package:cortex_mobile/src/state/providers.dart';
-import 'package:cortex_mobile/src/storage/pairing_store.dart';
-import 'package:cortex_mobile/src/ui/chat/chat_screen.dart';
 import 'package:cortex_mobile/src/ui/home_shell.dart';
 import 'package:cortex_mobile/src/ui/pairing_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
-
-/// The real URL with a query and a fragment: the share keeps every byte.
-const String _sharedUrl = 'https://example.com/notes/on-memory?ref=share#top';
-
-const Pairing _pairing = Pairing(
-  baseUrl: 'http://10.0.2.2:8000',
-  token: 'ctx_test',
-);
-
-const Health _healthy = Health(
-  status: 'healthy',
-  components: <String, HealthComponent>{
-    'database': HealthComponent(name: 'database', status: 'healthy', latencyMs: 2.5),
-  },
-  version: '0.1.0',
-);
+import 'support/share_harness.dart';
 
 /// The Android side of `cortex/share`: holds a pending payload and answers it
 /// once on `takeSharedContent`, the way `MainActivity` does.
@@ -59,17 +38,6 @@ class _ShareChannel {
   }
 }
 
-/// The composer's text field, scoped to the Chat screen.
-Finder composerField() => find.descendant(
-      of: find.byType(ChatScreen),
-      matching: find.byType(TextField),
-    );
-
-/// The send button, which carries a tooltip and its own semantics label.
-Finder sendButtonFinder() => find
-    .ancestor(of: find.byTooltip('Send message'), matching: find.byType(IconButton))
-    .first;
-
 String composerText(WidgetTester tester) =>
     tester.widget<TextField>(composerField()).controller!.text;
 
@@ -82,47 +50,20 @@ String selectedTab(WidgetTester tester) {
 }
 
 /// The real app with a fake API and the mocked `cortex/share` channel.
-class _Demo {
-  _Demo(this.tester, this.api, this.channel);
-
-  final WidgetTester tester;
-  final FakeCortexApi api;
-  final _ShareChannel channel;
-
-  static Future<_Demo> pump(
-    WidgetTester tester, {
-    PairingStore? store,
-    FakeCortexApi? api,
-  }) async {
-    final fakeApi = api ?? FakeCortexApi();
-    final channel = _ShareChannel()..install();
-    tester.view.physicalSize = const Size(420, 880);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
-
-    await tester.pumpWidget(
-      ProviderScope(
-        key: UniqueKey(),
-        overrides: <Override>[
-          pairingStoreProvider.overrideWithValue(store ?? MemoryPairingStore(_pairing)),
-          cortexApiProvider.overrideWithValue(fakeApi),
-          connectionTesterProvider.overrideWithValue((url, token) async => _healthy),
-        ],
-        child: const CortexApp(),
-      ),
-    );
-    await pumpFrames(tester, frames: 8);
-    return _Demo(tester, fakeApi, channel);
-  }
-
-  /// Simulate the share sheet: Android holds a payload, the app resumes.
-  Future<void> deliver(Map<Object?, Object?> payload) async {
-    channel.pending = payload;
-    // A real resume follows a pause; the scheduler ignores a repeated state.
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    await pumpFrames(tester, frames: 12);
-  }
+Future<(ShareHarness, _ShareChannel)> _pumpDemo(
+  WidgetTester tester, {
+  FakeCortexApi? api,
+  MemoryPairingStore? store,
+}) async {
+  final channel = _ShareChannel()..install();
+  final harness = await ShareHarness.pump(
+    tester,
+    store: store,
+    api: api,
+    stage: (payload) => channel.pending = payload,
+    deliverFrames: 12,
+  );
+  return (harness, channel);
 }
 
 void main() {
@@ -130,23 +71,23 @@ void main() {
 
   testWidgets('AC-2 — the app reads the pending share over cortex/share takeSharedContent',
       (tester) async {
-    final demo = await _Demo.pump(tester);
+    final (demo, channel) = await _pumpDemo(tester);
 
     await demo.deliver(<Object?, Object?>{
       'mimeType': 'text/plain',
-      'text': _sharedUrl,
+      'text': sharedUrl,
     });
 
     // The channel method the app asks Android for, and the {mimeType, text}
     // answer it hands back, are what reaches the composer.
-    expect(demo.channel.methods, contains('takeSharedContent'));
-    expect(demo.channel.methods.last, 'takeSharedContent');
-    expect(composerText(tester), _sharedUrl);
+    expect(channel.methods, contains('takeSharedContent'));
+    expect(channel.methods.last, 'takeSharedContent');
+    expect(composerText(tester), sharedUrl);
   });
 
   testWidgets('AC-3 — a text/plain share fills the composer verbatim and selects Chat',
       (tester) async {
-    final demo = await _Demo.pump(tester);
+    final (demo, _) = await _pumpDemo(tester);
     // The share lands while another tab is open: it must bring the user back.
     await tester.tap(find.text('Goals'));
     await pumpFrames(tester, frames: 6);
@@ -154,15 +95,15 @@ void main() {
 
     await demo.deliver(<Object?, Object?>{
       'mimeType': 'text/plain',
-      'text': _sharedUrl,
+      'text': sharedUrl,
     });
 
     expect(selectedTab(tester), 'Chat');
     final field = tester.widget<TextField>(composerField());
-    expect(field.controller!.text, _sharedUrl);
+    expect(field.controller!.text, sharedUrl);
     expect(
       field.controller!.selection,
-      TextSelection.collapsed(offset: _sharedUrl.length),
+      TextSelection.collapsed(offset: sharedUrl.length),
     );
     expect(sendEnabled(tester), isTrue);
     // The keyboard stays closed: prefill does not take focus.
@@ -170,14 +111,14 @@ void main() {
   });
 
   testWidgets('AC-4 — the share sends nothing', (tester) async {
-    final demo = await _Demo.pump(tester);
+    final (demo, _) = await _pumpDemo(tester);
 
     await demo.deliver(<Object?, Object?>{
       'mimeType': 'text/plain',
-      'text': _sharedUrl,
+      'text': sharedUrl,
     });
 
-    expect(composerText(tester), _sharedUrl);
+    expect(composerText(tester), sharedUrl);
     expect(demo.api.sentMessages, isEmpty);
     expect(demo.api.sentSessions, isEmpty);
     // The conversation itself is unchanged: still the empty state.
@@ -186,11 +127,11 @@ void main() {
 
   testWidgets('AC-5 — a non-text or blank share leaves the composer untouched',
       (tester) async {
-    final demo = await _Demo.pump(tester);
+    final (demo, channel) = await _pumpDemo(tester);
 
     await demo.deliver(<Object?, Object?>{
       'mimeType': 'image/png',
-      'text': _sharedUrl,
+      'text': sharedUrl,
     });
     expect(composerText(tester), isEmpty);
     expect(sendEnabled(tester), isFalse);
@@ -203,12 +144,12 @@ void main() {
     expect(sendEnabled(tester), isFalse);
 
     // The shares were actually read and refused: the app consulted the channel.
-    expect(demo.channel.methods, contains('takeSharedContent'));
+    expect(channel.methods, contains('takeSharedContent'));
   });
 
   testWidgets('AC-6 — a share during a streaming turn fills the field and disables Send',
       (tester) async {
-    final demo = await _Demo.pump(tester);
+    final (demo, _) = await _pumpDemo(tester);
     await tester.enterText(composerField(), 'start the turn');
     await tester.pump();
     await tester.tap(find.byTooltip('Send message'));
@@ -217,10 +158,10 @@ void main() {
 
     await demo.deliver(<Object?, Object?>{
       'mimeType': 'text/plain',
-      'text': _sharedUrl,
+      'text': sharedUrl,
     });
 
-    expect(composerText(tester), _sharedUrl);
+    expect(composerText(tester), sharedUrl);
     expect(sendEnabled(tester), isFalse);
     expect(demo.api.sentMessages, <String>['start the turn']);
 
@@ -235,7 +176,7 @@ void main() {
       final api = FakeCortexApi(
         session: Session(id: 'session-1', state: sessionState),
       );
-      final demo = await _Demo.pump(tester, api: api);
+      final (demo, _) = await _pumpDemo(tester, api: api);
 
       // Build a conversation in that state.
       await tester.enterText(composerField(), 'first message');
@@ -257,28 +198,28 @@ void main() {
 
       await demo.deliver(<Object?, Object?>{
         'mimeType': 'text/plain',
-        'text': _sharedUrl,
+        'text': sharedUrl,
       });
 
       // The old conversation cleared on screen; the composer is back.
       expect(find.text(bar), findsNothing);
       expect(find.text('first message'), findsNothing);
       expect(find.text('Nothing has happened yet'), findsOneWidget);
-      expect(composerText(tester), _sharedUrl);
+      expect(composerText(tester), sharedUrl);
     }
   });
 
   testWidgets('AC-8 — a second share replaces the composer draft', (tester) async {
-    final demo = await _Demo.pump(tester);
+    final (demo, _) = await _pumpDemo(tester);
     await tester.enterText(composerField(), 'my draft');
     await tester.pump();
     expect(composerText(tester), 'my draft');
 
     await demo.deliver(<Object?, Object?>{
       'mimeType': 'text/plain',
-      'text': _sharedUrl,
+      'text': sharedUrl,
     });
-    expect(composerText(tester), _sharedUrl);
+    expect(composerText(tester), sharedUrl);
 
     const String second = 'https://example.com/second?x=1#y';
     await demo.deliver(<Object?, Object?>{
@@ -294,12 +235,12 @@ void main() {
       (tester) async {
     const String notice =
         'The text you shared is waiting. Pair Cortex and it lands in your composer.';
-    final demo = await _Demo.pump(tester, store: MemoryPairingStore());
+    final (demo, _) = await _pumpDemo(tester, store: MemoryPairingStore());
     expect(find.byType(PairingScreen), findsOneWidget);
 
     await demo.deliver(<Object?, Object?>{
       'mimeType': 'text/plain',
-      'text': _sharedUrl,
+      'text': sharedUrl,
     });
     expect(find.text(notice), findsOneWidget);
 
@@ -312,6 +253,6 @@ void main() {
     await pumpFrames(tester, frames: 10);
 
     expect(find.byType(HomeShell), findsOneWidget);
-    expect(composerText(tester), _sharedUrl);
+    expect(composerText(tester), sharedUrl);
   });
 }

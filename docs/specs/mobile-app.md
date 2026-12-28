@@ -246,12 +246,16 @@ Riverpod providers, one owner per concern:
 | `goalDetailProvider` | one goal, polled while its screen is open |
 | `chatProvider` | the session, the turns, the stream subscription |
 | `hapticsProvider` | the platform haptics gate |
+| `sharePlatformProvider` | the share platform seam (`cortex/share` in the app, a fake in widget tests) |
+| `pendingShareProvider` | the one pending share: `drain()` writes it, `take()` hands it over once |
 | `tabProvider` | the selected tab |
 | `themeModeProvider` | dark (default) or light |
 
 `ChatController` owns the one stream subscription for the open turn; a new turn cancels the
 previous one. It never uses `ref` inside `dispose` (a screen-captured notifier does the
-teardown), and the goal poll is stopped by the detail screen on the way out.
+teardown), and the goal poll is stopped by the detail screen on the way out. `ShareIntake`
+wraps the app's home and drains `pendingShareProvider` at start and on resume; `ChatScreen` is
+the only consumer (`take()`), the pairing screen only watches it.
 
 Goal progress: `GoalDetailScreen` polls `GET /goals/{id}` every 2 s while the goal is open and
 still running, and stops on the first terminal status or when the screen closes. There is no

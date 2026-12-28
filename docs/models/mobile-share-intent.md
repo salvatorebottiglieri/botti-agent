@@ -27,22 +27,22 @@ sending anything. The feature is #252; this model is the as-built snapshot of th
 
 | ID | Kind | Code | Source |
 |---|---|---|---|
-| `ShareSheet` | external | `mobile/android/app/src/main/AndroidManifest.xml` | the `ACTION_SEND` + `CATEGORY_DEFAULT` + `text/plain` filter on `MainActivity` |
-| `MainActivity` | external | `mobile/android/app/src/main/kotlin/com/cortex/cortex_mobile/MainActivity.kt` | `pendingShare`, `shareFrom`, `onNewIntent`, `registerShareChannel` |
-| `ShareChannel` | external | `mobile/lib/src/platform/share_intent.dart` | `cortex/share` → `takeSharedContent`, the pure `sharedTextOf` gate |
-| `PendingShare` | external | `mobile/lib/src/state/share.dart` | `pendingShareProvider` / `PendingShareController` (`drain`, `take`) |
-| `ShareIntake` | external | `mobile/lib/src/ui/share_intake.dart` | drains at start and on `resumed` |
-| `Composer` | external | `mobile/lib/src/ui/chat/chat_screen.dart` | `_consumeShare`, `_applySharedText` |
-| `PairingNotice` | external | `mobile/lib/src/ui/pairing_screen.dart` | `_waitingNotice` (the info-tone `CortexBanner`) |
-| `ChatController` | external | `mobile/lib/src/state/chat_controller.dart` | `clear()` on ended/idle; `send()` only from the Send button |
+| `ShareSheet` | external | `mobile/android/app/src/main/AndroidManifest.xml` | `mobile/android/app/src/main/AndroidManifest.xml:32` |
+| `MainActivity` | external | `mobile/android/app/src/main/kotlin/com/cortex/cortex_mobile/MainActivity.kt` | `mobile/android/app/src/main/kotlin/com/cortex/cortex_mobile/MainActivity.kt:37` |
+| `ShareChannel` | external | `mobile/lib/src/platform/share_intent.dart` | `mobile/lib/src/platform/share_intent.dart:8` |
+| `PendingShare` | external | `mobile/lib/src/state/share.dart` | `mobile/lib/src/state/share.dart:15` |
+| `ShareIntake` | external | `mobile/lib/src/ui/share_intake.dart` | `mobile/lib/src/ui/share_intake.dart:14` |
+| `Composer` | external | `mobile/lib/src/ui/chat/chat_screen.dart` | `mobile/lib/src/ui/chat/chat_screen.dart:62` |
+| `PairingNotice` | external | `mobile/lib/src/ui/pairing_screen.dart` | `mobile/lib/src/ui/pairing_screen.dart:104` |
+| `ChatController` | external | `mobile/lib/src/state/chat_controller.dart` | `mobile/lib/src/state/chat_controller.dart:136` |
 
 The rows carry kind `external` on purpose: the vendored model checkers read the **Python** facts
 adapter (`guards/model_facts_python.py`), and the repository keeps no `docs/models/facts.json`
 (`docs/specs/guards-ci.md` § "Facts source"). `Code` names the real file so
-`guards/check_model.py --gate` verifies it exists; `guards/system_map.py` therefore lists this
-feature with no server module and one `no-elements` finding, which is the truth — the Android
-client is not a module of the server's import graph (`docs/specs/mobile-app.md`: a separate
-client, consumer only).
+`guards/check_model.py --gate` verifies it exists, and `Source` is the usual `path:line` of the
+entry point; `guards/system_map.py` therefore lists this feature with no server module and one
+`no-elements` finding, which is the truth — the Android client is not a module of the server's
+import graph (`docs/specs/mobile-app.md`: a separate client, consumer only).
 
 ## Flow
 
