@@ -72,7 +72,7 @@ class TurnView extends ConsumerWidget {
           if (turn.thinking) const Padding(padding: EdgeInsets.only(bottom: CortexSpace.partGap), child: ThinkingRow()),
           if (turn.awaitingAnswer && !turn.parts.any((p) => p is AskUserPart || p is ConsentPart))
             const ThinkingRow(),
-          if (turn.note != null)
+          if (turn.note != null && turn.status != TurnStatus.disconnected)
             Padding(
               padding: const EdgeInsets.only(bottom: CortexSpace.partGap),
               child: Text(turn.note!, style: context.cortexText.bodySmall),

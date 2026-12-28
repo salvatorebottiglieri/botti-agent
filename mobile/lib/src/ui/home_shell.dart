@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../design/theme.dart';
 import '../../design/tokens.dart';
 import '../platform/presence.dart';
+import '../state/chat_controller.dart';
 import '../state/notification_center.dart';
 import '../state/providers.dart';
 import '../state/tabs.dart';
@@ -42,8 +43,9 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
   }
 
   /// Coming back to the app: record presence, re-read the health, forget the
-  /// cached haptics setting and the notification permission, and pick up a
-  /// pairing the store may have changed.
+  /// cached haptics setting and the notification permission, pick up a pairing
+  /// the store may have changed, and try the resume once for a cut or
+  /// unfinished last turn. Offline leaves the banner.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // Every state counts: a turn ending while the phone is in a pocket must
@@ -54,6 +56,11 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
     ref.invalidate(notificationPermissionProvider);
     if (ref.read(pairingProvider).value != null) {
       ref.read(healthProvider.notifier).refresh();
+      final chat = ref.read(chatProvider);
+      final last = chat.lastTurn;
+      if (last != null && last.resumable) {
+        unawaited(ref.read(chatProvider.notifier).resumeTurn());
+      }
     }
   }
 

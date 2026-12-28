@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import AsyncGenerator
-from typing import TYPE_CHECKING, Any
+from collections.abc import AsyncIterator
+from typing import TYPE_CHECKING
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
@@ -18,24 +19,15 @@ from cortex.api.dependencies import (
     get_rule_service,
 )
 from cortex.api.schemas import ChatRequest, ChatResponse, ErrorResponse
+from cortex.execution import ExecutionModule, NoResumableTurn, WireFrame
 from cortex.rules import enqueue_turn
-from cortex.shared.loop_events import (
-    AskUserEvent,
-    ConsentRequestedEvent,
-    ErrorEvent,
-    ResponseDoneEvent,
-    TextDeltaEvent,
-    ThinkingEvent,
-    ToolResultEvent,
-    ToolStartEvent,
-)
 
 if TYPE_CHECKING:
-    from cortex.execution.module import ExecutionModule
     from cortex.interaction.service import InteractionService
     from cortex.rules.interfaces import FeedbackQueue
     from cortex.rules.models import Rule
     from cortex.rules.service import RuleService
+    from cortex.shared.loop_events import ResponseDoneEvent
 
 logger = logging.getLogger(__name__)
 
@@ -141,15 +133,19 @@ async def chat_stream(
     Session resolution happens before the stream starts: a provided
     session_id that does not exist is an HTTP 404 (same as the
     non-streaming endpoint); an absent session_id creates a session
-    through the same policy. The stream itself only iterates
-    ``execution_module.stream_chat()`` and maps each LoopEvent to an
-    SSE frame (one vocabulary — the event_type IS the wire name).
+    through the same policy. The turn runs detached in execution
+    (``start_turn``) and this response only reads its buffered frames:
+    every frame carries ``id: <seq>``, opening at seq 1 with the ``turn``
+    frame, then the shipped frames (unchanged names and payload fields).
 
     Events emitted:
+    - turn: The turn opened, carrying turn_id and session_id
     - thinking: Agent is thinking
     - text: Text delta
     - tool_start: Tool execution starting
     - tool_done: Tool execution completed
+    - ask_user: The loop is asking a clarifying question
+    - consent_requested: The loop is waiting for host-call consent
     - done: Response complete
     - error: Error occurred
     """
@@ -166,102 +162,96 @@ async def chat_stream(
     session_id = session.id
 
     max_iterations = request.max_iterations or 20
+    # Read before the turn, as the context bundle does: the row names rules the model saw.
+    rules = await _snapshot_rules(rule_service)
 
-    async def event_generator() -> AsyncGenerator[str, None]:
-        rules = await _snapshot_rules(rule_service)
-        try:
-            async for event in execution_module.stream_chat(
-                session_id=session_id,
-                user_message=request.message,
-                max_iterations=max_iterations,
-                stream=request.stream,
-                # The session is resolved before the stream starts; its opt-in
-                # trace flag gates loop-event capture for this turn (#112 T2).
-                trace_enabled=session.trace_enabled,
-            ):
-                match event:
-                    case ThinkingEvent():
-                        yield _sse_event("thinking", {"message": event.message})
-                    case TextDeltaEvent():
-                        yield _sse_event("text", {"delta": event.delta})
-                    case ToolStartEvent():
-                        yield _sse_event(
-                            "tool_start",
-                            {
-                                "tool_name": event.tool_name,
-                                "tool_call_id": event.tool_call_id,
-                            },
-                        )
-                    case ToolResultEvent():
-                        yield _sse_event(
-                            "tool_done",
-                            {
-                                "tool_name": event.tool_name,
-                                "tool_call_id": event.tool_call_id,
-                                "success": event.success,
-                                "output": event.output,
-                                "error": event.error,
-                                "execution_time_ms": event.execution_time_ms,
-                            },
-                        )
-                    case AskUserEvent():
-                        # The loop paused to ask the user; carry the question and
-                        # any model-suggested options for the UI to render as
-                        # choices. A `done` frame still follows to close the turn.
-                        yield _sse_event(
-                            "ask_user",
-                            {
-                                "question": event.question,
-                                "options": event.options,
-                            },
-                        )
-                    case ConsentRequestedEvent():
-                        # The loop paused until the user approves or denies a
-                        # host call; carry the question and the three answers.
-                        # A `done` frame still follows to close the turn.
-                        yield _sse_event(
-                            "consent_requested",
-                            {
-                                "tool_name": event.tool_name,
-                                "tool_call_id": event.tool_call_id,
-                                "question": event.question,
-                                "options": event.options,
-                            },
-                        )
-                    case ResponseDoneEvent():
-                        # Before the done frame: the row exists before the client sees the answer.
-                        await enqueue_turn(
-                            feedback_queue,
-                            rules,
-                            session_id,
-                            _model_text(event.message, event.notice),
-                            request.message,
-                        )
-                        yield _sse_event(
-                            "done",
-                            {
-                                "final_message": event.message,
-                                "tool_calls": event.tools_used,
-                                "iterations": event.iterations,
-                            },
-                        )
-                    case ErrorEvent():
-                        # Terminal frame; the loop's reraise stays silent for
-                        # expected conditions (e.g. max_iterations).
-                        yield _sse_event("error", {"error": event.error, "code": event.code})
-                        return
-                    case _:
-                        # Unknown event types are logged and skipped from the
-                        # wire — dropped, but not silent.
-                        logger.warning(f"Unhandled loop event: {type(event).__name__}")
-        except Exception as exc:
-            # Unexpected adapter errors (bugs, serialization) — logged, not silent.
-            logger.exception("Unexpected error streaming chat events")
-            yield _sse_event("error", {"error": str(exc), "code": None})
-            raise
+    async def on_done(event: ResponseDoneEvent) -> None:
+        # Before the done frame: the row exists before the client sees the answer.
+        await enqueue_turn(
+            feedback_queue,
+            rules,
+            session_id,
+            _model_text(event.message, event.notice),
+            request.message,
+        )
 
+    stream = execution_module.start_turn(
+        session_id=session_id,
+        user_message=request.message,
+        max_iterations=max_iterations,
+        stream=request.stream,
+        # The session is resolved before the stream starts; its opt-in
+        # trace flag gates loop-event capture for this turn (#112 T2).
+        trace_enabled=session.trace_enabled,
+        on_done=on_done,
+    )
+    return _streaming_response(stream.frames)
+
+
+@router.get(
+    "/stream/resume",
+    summary="Resume a buffered chat turn (streaming SSE)",
+    description=(
+        "Replay the buffered frames with seq > after, then continue live until "
+        "the turn's terminal frame (done | error)."
+    ),
+    responses={
+        401: {"model": ErrorResponse, "description": "Unauthorized"},
+        404: {"model": ErrorResponse, "description": "Session or turn not resumable"},
+        422: {"model": ErrorResponse, "description": "Validation error"},
+    },
+)
+async def chat_stream_resume(
+    session_id: UUID,
+    turn_id: str,
+    after: int,
+    key: str = Depends(get_api_key),
+    interaction_service: InteractionService = Depends(get_interaction_service),
+    execution_module: ExecutionModule = Depends(get_execution_module),
+) -> StreamingResponse:
+    """
+    Resume a cut chat turn using Server-Sent Events.
+
+    The session is checked first (existing 404 ``not_found``); then the turn
+    is validated synchronously so an absent, expired, superseded, mismatched
+    or past-the-end cursor answers ``404 no_resumable_turn`` before any byte
+    of stream. Success replays ``seq > after`` and, while the turn is still
+    running, continues live until ``done`` or ``error``.
+    """
+    session = await interaction_service.get_session(session_id)
+    if not session:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": "not_found", "detail": "Session not found"},
+        )
+    try:
+        stream = execution_module.resume_turn(session_id, turn_id, after)
+    except NoResumableTurn as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": "no_resumable_turn", "detail": str(exc)},
+        ) from exc
+    return _streaming_response(stream.frames)
+
+
+async def _sse_stream(frames: AsyncIterator[WireFrame]) -> AsyncIterator[str]:
+    """Format each turn frame as an SSE block for StreamingResponse."""
+    async for frame in frames:
+        yield _sse_frame(frame)
+
+
+def _sse_frame(frame: WireFrame) -> str:
+    """Format one turn frame with its monotonic id and wire event name."""
+    return (
+        f"id: {frame.seq}\nevent: {frame.event}\n"
+        f"data: {json.dumps(frame.data)}\n\n"
+    )
+
+
+def _streaming_response(frames: AsyncIterator[WireFrame]) -> StreamingResponse:
+    """Wrap a turn's frames in the shipped text/event-stream response."""
     return StreamingResponse(
-        event_generator(),
+        _sse_stream(frames),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
@@ -269,11 +259,6 @@ async def chat_stream(
             "X-Accel-Buffering": "no",  # Disable nginx buffering
         },
     )
-
-
-def _sse_event(event_type: str, data: dict[str, Any]) -> str:
-    """Format data as an SSE event."""
-    return f"event: {event_type}\ndata: {json.dumps(data)}\n\n"
 
 
 async def _snapshot_rules(rule_service: RuleService) -> list[Rule]:

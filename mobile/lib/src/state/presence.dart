@@ -10,9 +10,10 @@ MascotState presenceState(ChatState chat) {
   final turn = chat.lastTurn;
   if (turn == null) return MascotState.idle;
   return switch (turn.status) {
-    TurnStatus.streaming => turn.parts.any((part) => part is ToolPart && !part.resolved)
-        ? MascotState.acting
-        : MascotState.thinking,
+    TurnStatus.streaming || TurnStatus.resuming =>
+      turn.parts.any((part) => part is ToolPart && !part.resolved)
+          ? MascotState.acting
+          : MascotState.thinking,
     TurnStatus.awaitingAnswer => MascotState.idle,
     TurnStatus.failed || TurnStatus.disconnected => MascotState.error,
     TurnStatus.complete || TurnStatus.incomplete => MascotState.idle,
