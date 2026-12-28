@@ -482,16 +482,27 @@ def _assert_manifest() -> None:
         "MainActivity does not attach the android.app.shortcuts meta-data"
     )
     filters = activity.findall("intent-filter")
-    assert len(filters) == 1, f"MainActivity has {len(filters)} intent filters"
-    actions = {node.get(f"{ANDROID}name") for node in filters[0].findall("action")}
-    categories = {node.get(f"{ANDROID}name") for node in filters[0].findall("category")}
+    launcher_filters = [
+        node
+        for node in filters
+        if any(
+            action.get(f"{ANDROID}name") == "android.intent.action.MAIN"
+            for action in node.findall("action")
+        )
+    ]
+    assert len(launcher_filters) == 1, (
+        f"MainActivity has {len(launcher_filters)} launcher intent filters"
+    )
+    launcher = launcher_filters[0]
+    actions = {node.get(f"{ANDROID}name") for node in launcher.findall("action")}
+    categories = {node.get(f"{ANDROID}name") for node in launcher.findall("category")}
     assert actions == {"android.intent.action.MAIN"}
     assert categories == {"android.intent.category.LAUNCHER"}
     assert "BROWSABLE" not in _read(ANDROID_MAIN / "AndroidManifest.xml"), (
         "the manifest exports a deep link; cortex:// stays internal"
     )
     assert "cortex://" not in _read(ANDROID_MAIN / "AndroidManifest.xml")
-    assert not filters[0].findall("data"), "the launcher filter carries a deep-link <data>"
+    assert not launcher.findall("data"), "the launcher filter carries a deep-link <data>"
 
     receiver = _manifest_receiver()
     assert receiver.get(f"{ANDROID}exported") == "false"

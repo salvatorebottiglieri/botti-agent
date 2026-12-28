@@ -13,6 +13,7 @@ import 'src/state/tabs.dart';
 import 'src/state/widget_presence.dart';
 import 'src/ui/home_shell.dart';
 import 'src/ui/pairing_screen.dart';
+import 'src/ui/share_intake.dart';
 
 /// Cortex on a phone.
 class CortexApp extends ConsumerWidget {
@@ -42,7 +43,7 @@ class CortexApp extends ConsumerWidget {
       theme: CortexTheme.light(),
       darkTheme: CortexTheme.dark(),
       themeMode: mode,
-      home: home,
+      home: ShareIntake(child: home),
     );
   }
 }

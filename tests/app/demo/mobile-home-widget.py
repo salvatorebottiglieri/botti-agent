@@ -325,21 +325,33 @@ def check_manifest(root: Path) -> None:
     }
     expect(meta.get("android.app.shortcuts") == "@xml/shortcuts", "shortcuts meta-data missing")
     filters = activity.findall("intent-filter")
-    expect(len(filters) == 1, "MainActivity has more than one intent filter")
+    launcher_filters = [
+        node
+        for node in filters
+        if any(
+            action.get(f"{ANDROID}name") == "android.intent.action.MAIN"
+            for action in node.findall("action")
+        )
+    ]
     expect(
-        {node.get(f"{ANDROID}name") for node in filters[0].findall("action")}
+        len(launcher_filters) == 1,
+        "MainActivity does not have exactly one launcher intent filter",
+    )
+    launcher = launcher_filters[0]
+    expect(
+        {node.get(f"{ANDROID}name") for node in launcher.findall("action")}
         == {"android.intent.action.MAIN"},
         "MainActivity action filter changed",
     )
     expect(
-        {node.get(f"{ANDROID}name") for node in filters[0].findall("category")}
+        {node.get(f"{ANDROID}name") for node in launcher.findall("category")}
         == {"android.intent.category.LAUNCHER"},
         "MainActivity category filter changed",
     )
     manifest_text = read(android_main(root) / "AndroidManifest.xml")
     expect("BROWSABLE" not in manifest_text, "manifest exports a deep link")
     expect("cortex://" not in manifest_text, "manifest carries the internal cortex scheme")
-    expect(not filters[0].findall("data"), "launcher filter carries a deep-link <data>")
+    expect(not launcher.findall("data"), "launcher filter carries a deep-link <data>")
 
     receiver = next(
         (node for node in application.findall("receiver") if node.get(f"{ANDROID}name") == ".CortexWidgetProvider"),

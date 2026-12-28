@@ -9,6 +9,7 @@ class MainActivity : FlutterActivity() {
     private var pendingTab: String? = null
     private var launchChannel: MethodChannel? = null
     private var widgetChannel: WidgetChannel? = null
+    private var pendingShare: Map<String, String?>? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -47,11 +48,17 @@ class MainActivity : FlutterActivity() {
         val widget = WidgetChannel(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         widgetChannel = widget
         widget.attach()
+
+        // A cold start from the share sheet: the share is the launch intent
+        // (see lib/src/platform/share_intent.dart).
+        pendingShare = shareFrom(intent)
+        registerShareChannel(flutterEngine)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        pendingShare = shareFrom(intent)
         val tab = LaunchIntents.tabIdFrom(intent) ?: return
         val channel = launchChannel
         if (channel == null) {
@@ -67,5 +74,26 @@ class MainActivity : FlutterActivity() {
         launchChannel?.setMethodCallHandler(null)
         launchChannel = null
         super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    private fun shareFrom(intent: Intent?): Map<String, String?>? {
+        if (intent?.action != Intent.ACTION_SEND) return null
+        return mapOf(
+            "mimeType" to intent.type,
+            "text" to intent.getStringExtra(Intent.EXTRA_TEXT),
+        )
+    }
+
+    private fun registerShareChannel(flutterEngine: FlutterEngine) {
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cortex/share")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "takeSharedContent" -> {
+                        result.success(pendingShare)
+                        pendingShare = null
+                    }
+                    else -> result.notImplemented()
+                }
+            }
     }
 }
