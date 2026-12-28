@@ -279,6 +279,7 @@ class ChatState {
     this.sessionState,
     this.turns = const <Turn>[],
     this.historyLoading = false,
+    this.checkingConsent = false,
     this.error,
   });
 
@@ -289,6 +290,10 @@ class ChatState {
   final String? sessionState;
   final List<Turn> turns;
   final bool historyLoading;
+
+  /// The pending-consent read for the opened session is in flight: the screen
+  /// shows the loading card and never guesses an option.
+  final bool checkingConsent;
 
   /// A session-level failure (could not open or create the session).
   final String? error;
@@ -310,6 +315,7 @@ class ChatState {
     String? sessionState,
     List<Turn>? turns,
     bool? historyLoading,
+    bool? checkingConsent,
     String? error,
     bool clearError = false,
   }) {
@@ -318,6 +324,7 @@ class ChatState {
       sessionState: sessionState ?? this.sessionState,
       turns: turns ?? this.turns,
       historyLoading: historyLoading ?? this.historyLoading,
+      checkingConsent: checkingConsent ?? this.checkingConsent,
       error: clearError ? null : (error ?? this.error),
     );
   }

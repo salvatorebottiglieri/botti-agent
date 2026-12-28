@@ -7,9 +7,11 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/cortex_api.dart';
+import '../api/models.dart';
 import '../api/think.dart';
 import '../api/turn_event.dart';
 import 'chat_state.dart';
+import 'notification_center.dart';
 import 'providers.dart';
 
 /// The chat screen's state, driven by the stream.
@@ -23,6 +25,10 @@ final NotifierProvider<ChatController, ChatState> chatProvider =
 class ChatController extends Notifier<ChatState> {
   StreamSubscription<TurnEvent>? _subscription;
   int _sequence = 0;
+
+  /// Bumped on every [openSession]; a read that resolves after another open
+  /// started is dropped, so two taps cannot interleave two sessions.
+  int _openToken = 0;
 
   /// Splits reasoning out of the text of the turn being streamed. Reset per
   /// turn: its state is the tail of a tag cut across two deltas.
@@ -52,14 +58,61 @@ class ChatController extends Notifier<ChatState> {
   }
 
   /// Load a session's stored messages and continue it.
+  ///
+  /// After the history, ask the server whether the session still has an
+  /// answerable pending consent: while that read is in flight the screen shows
+  /// the loading card; 200 appends the frozen consent card built from the
+  /// server's own tool, call id, question and options, and 404 or an error
+  /// leaves the stored question as plain text with the composer active.
   Future<void> openSession(String sessionId) async {
     if (state.streaming) return;
-    state = state.copyWith(historyLoading: true, clearError: true);
+    final token = ++_openToken;
+    state = state.copyWith(historyLoading: true, checkingConsent: false, clearError: true);
+    final SessionConversation conversation;
     try {
-      final conversation = await _api.getSession(sessionId);
-      state = ChatState.fromConversation(conversation);
+      conversation = await _api.getSession(sessionId);
     } catch (e) {
+      if (!ref.mounted || token != _openToken) return;
       state = state.copyWith(historyLoading: false, error: _describe(e));
+      return;
+    }
+    if (!ref.mounted || token != _openToken) return;
+    state = ChatState.fromConversation(conversation).copyWith(checkingConsent: true);
+
+    final consent = await _pendingConsent(sessionId);
+    if (!ref.mounted || token != _openToken) return;
+    if (consent == null) {
+      state = state.copyWith(checkingConsent: false);
+      return;
+    }
+    final cardId = 'pending-consent-${consent.toolCallId}';
+    final turn = Turn(
+      id: cardId,
+      userMessage: '',
+      parts: <TurnPart>[
+        ConsentPart(
+          id: cardId,
+          toolName: consent.toolName,
+          toolCallId: consent.toolCallId,
+          question: consent.question,
+          options: consent.options,
+        ),
+      ],
+      status: TurnStatus.awaitingAnswer,
+    );
+    state = state.copyWith(
+      turns: <Turn>[...state.turns, turn],
+      checkingConsent: false,
+    );
+  }
+
+  /// The pending-consent read: null when none is pending (404) or the read
+  /// failed; never an error on screen.
+  Future<PendingConsent?> _pendingConsent(String sessionId) async {
+    try {
+      return await _api.pendingConsent(sessionId);
+    } catch (_) {
+      return null;
     }
   }
 
@@ -134,6 +187,7 @@ class ChatController extends Notifier<ChatState> {
 
   /// Forget the open conversation on screen (the session itself is untouched).
   void clear() {
+    _openToken++;
     _subscription?.cancel();
     _subscription = null;
     state = const ChatState();
@@ -367,11 +421,87 @@ class ChatController extends Notifier<ChatState> {
   }
 
   void _replaceTurn(String turnId, Turn turn) {
+    Turn? previous;
+    for (final existing in state.turns) {
+      if (existing.id == turnId) previous = existing;
+    }
     state = state.copyWith(
       turns: <Turn>[
         for (final existing in state.turns) existing.id == turnId ? turn : existing,
       ],
     );
+    // One notification per transition out of `streaming` into a terminal or
+    // halting status; the notification center suppresses it while the app is
+    // in front and dedupes by key.
+    if (previous != null &&
+        previous.status == TurnStatus.streaming &&
+        turn.status != TurnStatus.streaming) {
+      _notifyTurnEnded(turn);
+    }
+  }
+
+  void _notifyTurnEnded(Turn turn) {
+    final status = turn.status;
+    if (status != TurnStatus.complete &&
+        status != TurnStatus.failed &&
+        status != TurnStatus.awaitingAnswer) {
+      return;
+    }
+    final sessionId = state.sessionId;
+    if (sessionId == null) return;
+    final body = switch (status) {
+      TurnStatus.complete => _firstLine(_finalText(turn)),
+      TurnStatus.failed => _errorMessage(turn),
+      TurnStatus.awaitingAnswer => _question(turn),
+      _ => null,
+    };
+    ref.read(notificationCenterProvider.notifier).onTurnEnded(
+          sessionId: sessionId,
+          turnOrdinal: _turnOrdinal(turn),
+          status: status,
+          body: body,
+        );
+  }
+
+  /// The numeric part of `turn-3`; the list position when the id carries none.
+  int _turnOrdinal(Turn turn) {
+    final match = RegExp(r'(\d+)$').firstMatch(turn.id);
+    if (match != null) {
+      final parsed = int.tryParse(match.group(1)!);
+      if (parsed != null) return parsed;
+    }
+    final index = state.turns.indexWhere((existing) => existing.id == turn.id);
+    return index < 0 ? state.turns.length : index;
+  }
+
+  /// The answer the done frame closed the turn with, else the last text run.
+  static String _finalText(Turn turn) {
+    final finalMessage = turn.done?.finalMessage.trim() ?? '';
+    if (finalMessage.isNotEmpty) return finalMessage;
+    return turn.lastText?.text ?? '';
+  }
+
+  /// The first non-empty line of the answer: the shade shows two lines.
+  static String? _firstLine(String text) {
+    final line = text.trim().split('\n').first.trim();
+    return line.isEmpty ? null : line;
+  }
+
+  static String? _errorMessage(Turn turn) {
+    for (var i = turn.parts.length - 1; i >= 0; i--) {
+      final part = turn.parts[i];
+      if (part is ErrorPart && part.message.trim().isNotEmpty) return part.message.trim();
+    }
+    return null;
+  }
+
+  static String? _question(Turn turn) {
+    for (var i = turn.parts.length - 1; i >= 0; i--) {
+      final part = turn.parts[i];
+      if (part is ConsentPart && part.question.trim().isNotEmpty) return part.question.trim();
+      if (part is AskUserPart && part.question.trim().isNotEmpty) return part.question.trim();
+    }
+    return null;
   }
 
   static List<TurnPart> _withPart(List<TurnPart> parts, TurnPart part) => <TurnPart>[

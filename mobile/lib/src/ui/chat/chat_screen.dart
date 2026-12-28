@@ -11,6 +11,7 @@ import '../../../design/tokens.dart';
 import '../../state/chat_controller.dart';
 import '../../state/chat_state.dart';
 import '../presence_mascot.dart';
+import 'parts.dart';
 import 'turn_view.dart';
 
 /// The screen one turn of the loop plays on.
@@ -184,7 +185,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     if (chat.historyLoading) {
       return const Center(child: CircularProgressIndicator());
     }
-    if (chat.turns.isEmpty) {
+    if (chat.turns.isEmpty && !chat.checkingConsent) {
       return CortexEmptyState(
         mascotState: chat.sessionId == null
             ? MascotState.idle
@@ -208,8 +209,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         horizontal: CortexSpace.pageGutter,
         vertical: CortexSpace.sm,
       ),
-      itemCount: chat.turns.length,
+      itemCount: chat.turns.length + (chat.checkingConsent ? 1 : 0),
       itemBuilder: (context, index) {
+        if (index >= chat.turns.length) {
+          // The pending-consent read is in flight: the loading card sits after
+          // the turns, and no card with guessed options is drawn.
+          return const Padding(
+            padding: EdgeInsets.only(bottom: CortexSpace.partGap),
+            child: ConsentCheckingCard(),
+          );
+        }
         final turn = chat.turns[index];
         return TurnView(key: ValueKey<String>(turn.id), turn: turn);
       },

@@ -303,9 +303,13 @@ answers with a recording sink.
   session usable, and offers Retry.
 - A stream that ends without `done` is `incomplete`: the parts stay, and the note says the
   closing metadata is what is missing.
-- `/health` is the only call the app makes without the user starting it: on the pairing test,
-  when the Status screen is built, and on app resume. No analytics, no push, no background
-  polling, no local cache of history.
+- The calls the app makes without the user starting them are `/health` (on the pairing test,
+  when the Status screen is built, and on app resume) and the push-subscription registration
+  after pairing and on launch. No analytics, no background polling, no local cache of history.
+  Notifications exist per [`mobile-notifications.md`](mobile-notifications.md): push is inbound
+  — the server pushes through a self-hosted ntfy server (UnifiedPush) and the app polls
+  nothing — and local notifications fire only when a turn or a watched goal ends while the app
+  is not resumed.
 - Android's back gesture and the app bar both pop; predictive back is enabled in the manifest.
 
 ## Verification
@@ -343,8 +347,10 @@ What the tests pin, by file:
 
 ## Not done (deferred, not hidden)
 
-- iOS, push notifications, voice, local caching of history, the minions admin surface — out of
-  scope by the ticket.
+- iOS, voice, local caching of history, the minions admin surface — out of scope by the
+  ticket. Push notifications are no longer deferred: they are delivered by
+  [`mobile-notifications.md`](mobile-notifications.md) (local notifications for foreground
+  events, UnifiedPush push over a self-hosted ntfy server for background events).
 - Syntax highlighting per language, LaTeX, mermaid and embedded HTML in an answer — out of scope,
   and not implied by the markdown subset above.
 - The release APK has been built but not run on a physical device or emulator: this environment

@@ -284,6 +284,49 @@ class AskUserCard extends StatelessWidget {
   }
 }
 
+/// The pending-consent read for a reopened session: a card with a spinner and
+/// one sentence, never a card with guessed options.
+class ConsentCheckingCard extends StatelessWidget {
+  const ConsentCheckingCard({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.cortex;
+    return CortexCard(
+      raised: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const CortexSectionLabel('Consent'),
+          const SizedBox(height: CortexSpace.md),
+          Row(
+            children: [
+              SizedBox(
+                width: CortexSpace.lg,
+                height: CortexSpace.lg,
+                child: CircularProgressIndicator(
+                  strokeWidth: CortexSize.caretWidth,
+                  color: colors.accent,
+                ),
+              ),
+              const SizedBox(width: CortexSpace.md),
+              Expanded(
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    'Checking for a pending consent…',
+                    style: context.cortexText.bodyMedium,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// A pending host call: a frozen card in the conversation, not a modal.
 ///
 /// The options are [consentOptions], in order, and the label is what gets sent.
