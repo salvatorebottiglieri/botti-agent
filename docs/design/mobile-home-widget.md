@@ -342,24 +342,32 @@ class MainActivity : FlutterActivity() {
 object LaunchIntents {
     const val SCHEME = "cortex"
     const val HOST_TAB = "tab"
+    private val TAB_IDS = setOf("chat", "goals", "status")
     fun tabIdFrom(intent: Intent?): String?
 }
 
 // WidgetChannel.kt — NEW
-class WidgetChannel(private val context: Context, messenger: BinaryMessenger) : MethodChannel.MethodCallHandler {
+class WidgetChannel(
+    private val context: Context,
+    messenger: BinaryMessenger,
+) : MethodChannel.MethodCallHandler {
     val channel: MethodChannel
+    private val snapshot: WidgetSnapshot
     fun attach()
     fun detach()
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result)
     private fun pair(call: MethodCall, result: MethodChannel.Result)
     private fun mascot(call: MethodCall, result: MethodChannel.Result)
     private fun health(call: MethodCall, result: MethodChannel.Result)
+    companion object {
+        const val CHANNEL = "cortex/widget"
+    }
 }
 
 // WidgetSnapshot.kt — NEW
 class WidgetSnapshot(context: Context) {
-    enum class HealthStatus {
-        HEALTHY, UNHEALTHY, OFFLINE;
+    enum class HealthStatus(val wire: String) {
+        HEALTHY("healthy"), UNHEALTHY("unhealthy"), OFFLINE("offline");
         companion object { fun fromWire(value: String): HealthStatus? }
     }
     data class WidgetHealth(val status: HealthStatus, val version: String?, val checkedAt: Long)
@@ -369,29 +377,54 @@ class WidgetSnapshot(context: Context) {
         val appHealth: WidgetHealth?,
         val widgetHealth: WidgetHealth?,
     )
-    fun setBaseUrl(baseUrl: String?)
+    fun setBaseUrl(baseUrl: String)
     fun setMascotState(state: String): Boolean
     fun setAppHealth(health: WidgetHealth)
     fun setWidgetHealth(health: WidgetHealth)
     fun clearServerState()
     fun read(): WidgetState
+    private fun writeHealth(
+        statusKey: String,
+        versionKey: String,
+        checkedAtKey: String,
+        health: WidgetHealth,
+    ): Boolean
+    private fun readHealth(prefix: String): WidgetHealth?
     companion object {
         const val PREFS_NAME = "cortex_widget"
         const val KEY_BASE_URL = "base_url"
         const val KEY_MASCOT_STATE = "mascot_state"
         const val PREFIX_APP_HEALTH = "app_health_"
+        const val KEY_APP_HEALTH_STATUS = PREFIX_APP_HEALTH + "status"
+        const val KEY_APP_HEALTH_VERSION = PREFIX_APP_HEALTH + "version"
+        const val KEY_APP_HEALTH_CHECKED_AT = PREFIX_APP_HEALTH + "checked_at"
         const val PREFIX_WIDGET_HEALTH = "widget_health_"
+        const val KEY_WIDGET_HEALTH_STATUS = PREFIX_WIDGET_HEALTH + "status"
+        const val KEY_WIDGET_HEALTH_VERSION = PREFIX_WIDGET_HEALTH + "version"
+        const val KEY_WIDGET_HEALTH_CHECKED_AT = PREFIX_WIDGET_HEALTH + "checked_at"
+        const val DEFAULT_MASCOT_STATE = "idle"
+        val MASCOT_STATES = setOf("idle", "thinking", "acting", "error")
+        private val LOCK = Any()
         fun effectiveHealth(app: WidgetHealth?, widget: WidgetHealth?): WidgetHealth?
     }
 }
 
 // WidgetHealthClient.kt — NEW
 class WidgetHealthClient(
-    private val connectTimeoutMs: Int = 10_000,
-    private val readTimeoutMs: Int = 10_000,
+    private val connectTimeoutMs: Int = CONNECT_TIMEOUT_MS,
+    private val readTimeoutMs: Int = READ_TIMEOUT_MS,
 ) {
     fun fetch(baseUrl: String): WidgetSnapshot.WidgetHealth
     internal fun parseHealth(body: String, now: Long): WidgetSnapshot.WidgetHealth
+    private fun offline(now: Long): WidgetSnapshot.WidgetHealth
+    companion object {
+        private const val TAG = "CortexWidget"
+        private const val CONNECT_TIMEOUT_MS = 10_000
+        private const val READ_TIMEOUT_MS = 10_000
+        private const val HEALTH_PATH = "/health"
+        private const val REQUEST_METHOD = "GET"
+        private val HTTP_SUCCESS_RANGE = 200..299
+    }
 }
 
 // CortexWidgetProvider.kt — NEW
@@ -401,14 +434,18 @@ class CortexWidgetProvider : AppWidgetProvider() {
     companion object {
         const val ACTION_REFRESH = "com.cortex.cortex_mobile.action.REFRESH_WIDGET"
         fun updateAll(context: Context)
-        fun refreshIntent(context: Context): PendingIntent
-        fun bodyIntent(context: Context): PendingIntent
         internal fun refreshIfPaired(context: Context)
         internal fun renderWidgets(context: Context, ids: IntArray? = null)
-        internal fun statusText(state: WidgetSnapshot.WidgetState, refreshing: Boolean)
-        internal fun secondaryText(health: WidgetSnapshot.WidgetHealth?): String
-        internal fun ringFor(mascotState: String): Int
+        internal fun statusText(context: Context, state: WidgetSnapshot.WidgetState, refreshing: Boolean): String
+        internal fun statusColor(state: WidgetSnapshot.WidgetState, refreshing: Boolean): Int
+        internal fun secondaryText(context: Context, state: WidgetSnapshot.WidgetState): String
+        internal fun formatTime(context: Context, epochMs: Long): String
         internal fun mascotFor(mascotState: String): Int
+        internal fun ringFor(mascotState: String): Int
+        internal fun semanticsFor(context: Context, mascotState: String): String
+        fun refreshIntent(context: Context): PendingIntent
+        fun bodyIntent(context: Context): PendingIntent
+        private fun buildViews(context: Context, state: WidgetSnapshot.WidgetState): RemoteViews
     }
 }
 ```
@@ -432,7 +469,7 @@ names the function/branch that dispatches the exit; external calls carry a `resi
 | `WidgetPresenceController._publishMascot` → `WidgetBridge.setMascotState` | `Future<void>` — pushed on every `ChatState` change (`_publishMascot`) | `presenceState` always returns a state (no turns → idle) (`presenceState`) | `MissingPluginException`/`PlatformException` caught in `SystemWidgetBridge.setMascotState` | writes `mascot_state` |
 | `WidgetPresenceController._publishHealth` → `WidgetBridge.setHealth` | `Future<void>` — pushed for `AsyncData` and `AsyncError` (`_publishHealth`) | `AsyncLoading` without value/error → skipped (`_publishHealth`) | `MissingPluginException`/`PlatformException` caught in `SystemWidgetBridge.setHealth` | writes `app_health_*` |
 | `SystemWidgetBridge` → `WidgetWire.*` → `cortex/widget` | `Future<void>` per call (seam ignores return) | channel absent → caught, no-op (`SystemWidgetBridge`) | `PlatformException`/`MissingPluginException` caught in `SystemWidgetBridge`; native invalid payload returns `PlatformException(INVALID_ARGUMENT)` | channel call |
-| `WidgetChannel.onMethodCall` → `WidgetSnapshot.setBaseUrl` / `clearServerState` | `void` — store updated then `CortexWidgetProvider.updateAll` (`WidgetChannel.pair`) | `setPairing(null)` → `clearServerState` one commit (`WidgetSnapshot.clearServerState`) | invalid/absent `baseUrl` → `result.error("INVALID_ARGUMENT")`, snapshot unchanged (`WidgetChannel.pair`) | writes `base_url`; clears records |
+| `WidgetChannel.onMethodCall` → `WidgetSnapshot.setBaseUrl` / `clearServerState` | `void` — non-null URL stored then `CortexWidgetProvider.updateAll` (`WidgetChannel.pair`) | `setPairing(null)` → `clearServerState` one commit (`WidgetSnapshot.clearServerState`) | invalid/absent `baseUrl` → `result.error("INVALID_ARGUMENT")`, snapshot unchanged (`WidgetChannel.pair`) | writes `base_url`; clears records |
 | `WidgetChannel.onMethodCall` → `WidgetSnapshot.setMascotState` | `Boolean` — true stored, then `updateAll` (`WidgetChannel.mascot`) | unknown enum value → `INVALID_ARGUMENT`, snapshot unchanged (`WidgetChannel.mascot`) | none after validation — `setMascotState` returns false on unknown (`WidgetSnapshot.setMascotState`) | writes `mascot_state` |
 | `WidgetChannel.onMethodCall` → `WidgetSnapshot.setAppHealth` | `void` — record stored, then `updateAll` (`WidgetChannel.health`) | missing/invalid status or `at` → `INVALID_ARGUMENT`, snapshot unchanged (`WidgetChannel.health`) | none after validation — `FormatException`/`JSONException` not involved (`WidgetChannel.health`) | writes `app_health_*` |
 | `CortexWidgetProvider.onReceive` → `goAsync` worker `refreshIfPaired` | `void` — worker runs and calls `finish()` (`CortexWidgetProvider.onReceive`) | action not `ACTION_REFRESH`/`ACTION_APPWIDGET_UPDATE` or no base URL → no worker/request; renders Not paired (`refreshIfPaired`) | every exception caught in worker and logged, `finish()` in `finally` (`CortexWidgetProvider.onReceive`) | may trigger one fetch |
@@ -442,7 +479,7 @@ names the function/branch that dispatches the exit; external calls carry a `resi
 | `CortexWidgetProvider.renderWidgets` → `RemoteViews`/`AppWidgetManager` | `void` — all widget ids updated (`renderWidgets`) | no widget ids → no-op (`renderWidgets`); unpaired hides refresh (`renderWidgets`) | `RemoteViews`/binding errors caught per widget and logged (`renderWidgets`) | updates home screen |
 | `CortexWidgetProvider.statusText` / `secondaryText` / `ringFor` / `mascotFor` | deterministic strings / resource ids (`statusText`, `secondaryText`, `ringFor`, `mascotFor`) | null health → `Not checked`; empty version → omit `v` prefix (`secondaryText`); unknown mascot string → idle defaults (`ringFor`/`mascotFor`) | none (pure mapping; checked parameters) — no catch needed | none |
 | `CortexWidgetProvider.refreshIntent` / `bodyIntent` | immutable `PendingIntent` (`refreshIntent`, `bodyIntent`) | no widget context → not called (`renderWidgets` only reaches intents when building a view) | none (`FLAG_UPDATE_CURRENT or FLAG_IMMUTABLE`) | explicit refresh broadcast / app launch |
-| `WidgetSnapshot` writes → `SharedPreferences.edit().commit()` | `Boolean` — true committed; logged (`WidgetSnapshot.setBaseUrl/setMascotState/setAppHealth/setWidgetHealth/clearServerState`) | prefs file absent → defaults (`read`); `clearServerState` on empty store is idempotent (`clearServerState`) | `ClassCastException`/I/O error caught in `WidgetSnapshot.read` → defaults, logged (`WidgetSnapshot.read`) | persists snapshot in one commit per operation |
+| `WidgetSnapshot` writes → `SharedPreferences.edit().commit()` | `Boolean` — true committed; logged (`WidgetSnapshot.setBaseUrl/setMascotState/setAppHealth/setWidgetHealth/clearServerState`) | prefs file absent → defaults (`read`); `clearServerState` on empty store is idempotent (`clearServerState`); `setWidgetHealth` with no `base_url` writes nothing (`synchronized(LOCK)` in `setWidgetHealth`) | `ClassCastException`/I/O error caught in `WidgetSnapshot.read` → defaults, logged (`WidgetSnapshot.read`) | persists snapshot in one commit per operation under one shared companion `LOCK`, so a refresh cannot leave `widget_health_*` after unpair |
 
 ### Frontier residual
 
@@ -580,7 +617,7 @@ in `WidgetHealthClient.parseHealth` tests; no captured external sample or fixtur
         {"name": "presenceState", "note": "moved to state/presence.dart", "children": []},
         {"name": "SystemWidgetBridge", "note": "cortex/widget channel via WidgetWire payloads", "children": [
           {"name": "WidgetChannel.onMethodCall", "note": "Kotlin handler", "children": [
-            {"name": "WidgetSnapshot.setBaseUrl", "note": "or clearServerState on null", "children": []},
+            {"name": "WidgetSnapshot.setBaseUrl", "note": "non-null base URL; null routes to clearServerState", "children": []},
             {"name": "WidgetSnapshot.setMascotState", "note": "whole state write", "children": []},
             {"name": "WidgetSnapshot.setAppHealth", "note": "app_health record", "children": []}
           ]},
@@ -634,11 +671,11 @@ in `WidgetHealthClient.parseHealth` tests; no captured external sample or fixtur
     {"module": "mobile/lib/src/state/widget_presence.dart", "language": "dart", "code": "final Provider<WidgetPresenceController> widgetPresenceControllerProvider;\n\nclass WidgetPresenceController {\n  WidgetPresenceController(Ref ref);\n  void _publishPairing(AsyncValue<Pairing?> pairing);\n  void _publishMascot(ChatState chat);\n  void _publishHealth(AsyncValue<Health> health);\n}"},
     {"module": "mobile/lib/src/state/providers.dart", "language": "dart", "code": "final Provider<LaunchSource> launchSourceProvider;\nfinal Provider<WidgetBridge> widgetBridgeProvider;"},
     {"module": "mobile/android/app/src/main/kotlin/com/cortex/cortex_mobile/MainActivity.kt", "language": "kotlin", "code": "class MainActivity : FlutterActivity() {\n    private var pendingTab: String? = null\n    private var launchChannel: MethodChannel? = null\n    private var widgetChannel: WidgetChannel? = null\n    override fun configureFlutterEngine(flutterEngine: FlutterEngine)\n    override fun onNewIntent(intent: Intent)\n    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine)\n}"},
-    {"module": "mobile/android/app/src/main/kotlin/com/cortex/cortex_mobile/LaunchIntents.kt", "language": "kotlin", "code": "object LaunchIntents {\n    const val SCHEME = \"cortex\"\n    const val HOST_TAB = \"tab\"\n    fun tabIdFrom(intent: Intent?): String?\n}"},
-    {"module": "mobile/android/app/src/main/kotlin/com/cortex/cortex_mobile/WidgetChannel.kt", "language": "kotlin", "code": "class WidgetChannel(private val context: Context, messenger: BinaryMessenger) : MethodChannel.MethodCallHandler {\n    val channel: MethodChannel\n    fun attach()\n    fun detach()\n    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result)\n    private fun pair(call: MethodCall, result: MethodChannel.Result)\n    private fun mascot(call: MethodCall, result: MethodChannel.Result)\n    private fun health(call: MethodCall, result: MethodChannel.Result)\n}"},
-    {"module": "mobile/android/app/src/main/kotlin/com/cortex/cortex_mobile/WidgetSnapshot.kt", "language": "kotlin", "code": "class WidgetSnapshot(context: Context) {\n    enum class HealthStatus {\n        HEALTHY, UNHEALTHY, OFFLINE;\n        companion object { fun fromWire(value: String): HealthStatus? }\n    }\n    data class WidgetHealth(val status: HealthStatus, val version: String?, val checkedAt: Long)\n    data class WidgetState(\n        val baseUrl: String?,\n        val mascotState: String,\n        val appHealth: WidgetHealth?,\n        val widgetHealth: WidgetHealth?,\n    )\n    fun setBaseUrl(baseUrl: String?)\n    fun setMascotState(state: String): Boolean\n    fun setAppHealth(health: WidgetHealth)\n    fun setWidgetHealth(health: WidgetHealth)\n    fun clearServerState()\n    fun read(): WidgetState\n    companion object {\n        const val PREFS_NAME = \"cortex_widget\"\n        const val KEY_BASE_URL = \"base_url\"\n        const val KEY_MASCOT_STATE = \"mascot_state\"\n        const val PREFIX_APP_HEALTH = \"app_health_\"\n        const val PREFIX_WIDGET_HEALTH = \"widget_health_\"\n        fun effectiveHealth(app: WidgetHealth?, widget: WidgetHealth?): WidgetHealth?\n    }\n}"},
-    {"module": "mobile/android/app/src/main/kotlin/com/cortex/cortex_mobile/WidgetHealthClient.kt", "language": "kotlin", "code": "class WidgetHealthClient(\n    private val connectTimeoutMs: Int = 10_000,\n    private val readTimeoutMs: Int = 10_000,\n) {\n    fun fetch(baseUrl: String): WidgetSnapshot.WidgetHealth\n    internal fun parseHealth(body: String, now: Long): WidgetSnapshot.WidgetHealth\n}"},
-    {"module": "mobile/android/app/src/main/kotlin/com/cortex/cortex_mobile/CortexWidgetProvider.kt", "language": "kotlin", "code": "class CortexWidgetProvider : AppWidgetProvider() {\n    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray)\n    override fun onReceive(context: Context, intent: Intent)\n    companion object {\n        const val ACTION_REFRESH = \"com.cortex.cortex_mobile.action.REFRESH_WIDGET\"\n        fun updateAll(context: Context)\n        fun refreshIntent(context: Context): PendingIntent\n        fun bodyIntent(context: Context): PendingIntent\n        internal fun refreshIfPaired(context: Context)\n        internal fun renderWidgets(context: Context, ids: IntArray? = null)\n        internal fun statusText(state: WidgetSnapshot.WidgetState, refreshing: Boolean)\n        internal fun secondaryText(health: WidgetSnapshot.WidgetHealth?): String\n        internal fun ringFor(mascotState: String): Int\n        internal fun mascotFor(mascotState: String): Int\n    }\n}"}
+    {"module": "mobile/android/app/src/main/kotlin/com/cortex/cortex_mobile/LaunchIntents.kt", "language": "kotlin", "code": "object LaunchIntents {\n    const val SCHEME = \"cortex\"\n    const val HOST_TAB = \"tab\"\n    private val TAB_IDS = setOf(\"chat\", \"goals\", \"status\")\n    fun tabIdFrom(intent: Intent?): String?\n}"},
+    {"module": "mobile/android/app/src/main/kotlin/com/cortex/cortex_mobile/WidgetChannel.kt", "language": "kotlin", "code": "class WidgetChannel(\n    private val context: Context,\n    messenger: BinaryMessenger,\n) : MethodChannel.MethodCallHandler {\n    val channel: MethodChannel\n    private val snapshot: WidgetSnapshot\n    fun attach()\n    fun detach()\n    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result)\n    private fun pair(call: MethodCall, result: MethodChannel.Result)\n    private fun mascot(call: MethodCall, result: MethodChannel.Result)\n    private fun health(call: MethodCall, result: MethodChannel.Result)\n    companion object {\n        const val CHANNEL = \"cortex/widget\"\n    }\n}"},
+    {"module": "mobile/android/app/src/main/kotlin/com/cortex/cortex_mobile/WidgetSnapshot.kt", "language": "kotlin", "code": "class WidgetSnapshot(context: Context) {\n    enum class HealthStatus(val wire: String) {\n        HEALTHY(\"healthy\"), UNHEALTHY(\"unhealthy\"), OFFLINE(\"offline\");\n        companion object { fun fromWire(value: String): HealthStatus? }\n    }\n    data class WidgetHealth(val status: HealthStatus, val version: String?, val checkedAt: Long)\n    data class WidgetState(\n        val baseUrl: String?,\n        val mascotState: String,\n        val appHealth: WidgetHealth?,\n        val widgetHealth: WidgetHealth?,\n    )\n    fun setBaseUrl(baseUrl: String)\n    fun setMascotState(state: String): Boolean\n    fun setAppHealth(health: WidgetHealth)\n    fun setWidgetHealth(health: WidgetHealth)\n    fun clearServerState()\n    fun read(): WidgetState\n    private fun writeHealth(\n        statusKey: String,\n        versionKey: String,\n        checkedAtKey: String,\n        health: WidgetHealth,\n    ): Boolean\n    private fun readHealth(prefix: String): WidgetHealth?\n    companion object {\n        const val PREFS_NAME = \"cortex_widget\"\n        const val KEY_BASE_URL = \"base_url\"\n        const val KEY_MASCOT_STATE = \"mascot_state\"\n        const val PREFIX_APP_HEALTH = \"app_health_\"\n        const val KEY_APP_HEALTH_STATUS = PREFIX_APP_HEALTH + \"status\"\n        const val KEY_APP_HEALTH_VERSION = PREFIX_APP_HEALTH + \"version\"\n        const val KEY_APP_HEALTH_CHECKED_AT = PREFIX_APP_HEALTH + \"checked_at\"\n        const val PREFIX_WIDGET_HEALTH = \"widget_health_\"\n        const val KEY_WIDGET_HEALTH_STATUS = PREFIX_WIDGET_HEALTH + \"status\"\n        const val KEY_WIDGET_HEALTH_VERSION = PREFIX_WIDGET_HEALTH + \"version\"\n        const val KEY_WIDGET_HEALTH_CHECKED_AT = PREFIX_WIDGET_HEALTH + \"checked_at\"\n        const val DEFAULT_MASCOT_STATE = \"idle\"\n        val MASCOT_STATES = setOf(\"idle\", \"thinking\", \"acting\", \"error\")\n        private val LOCK = Any()\n        fun effectiveHealth(app: WidgetHealth?, widget: WidgetHealth?): WidgetHealth?\n    }\n}"},
+    {"module": "mobile/android/app/src/main/kotlin/com/cortex/cortex_mobile/WidgetHealthClient.kt", "language": "kotlin", "code": "class WidgetHealthClient(\n    private val connectTimeoutMs: Int = CONNECT_TIMEOUT_MS,\n    private val readTimeoutMs: Int = READ_TIMEOUT_MS,\n) {\n    fun fetch(baseUrl: String): WidgetSnapshot.WidgetHealth\n    internal fun parseHealth(body: String, now: Long): WidgetSnapshot.WidgetHealth\n    private fun offline(now: Long): WidgetSnapshot.WidgetHealth\n    companion object {\n        private const val TAG = \"CortexWidget\"\n        private const val CONNECT_TIMEOUT_MS = 10_000\n        private const val READ_TIMEOUT_MS = 10_000\n        private const val HEALTH_PATH = \"/health\"\n        private const val REQUEST_METHOD = \"GET\"\n        private val HTTP_SUCCESS_RANGE = 200..299\n    }\n}"},
+    {"module": "mobile/android/app/src/main/kotlin/com/cortex/cortex_mobile/CortexWidgetProvider.kt", "language": "kotlin", "code": "class CortexWidgetProvider : AppWidgetProvider() {\n    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray)\n    override fun onReceive(context: Context, intent: Intent)\n    companion object {\n        const val ACTION_REFRESH = \"com.cortex.cortex_mobile.action.REFRESH_WIDGET\"\n        fun updateAll(context: Context)\n        internal fun refreshIfPaired(context: Context)\n        internal fun renderWidgets(context: Context, ids: IntArray? = null)\n        internal fun statusText(context: Context, state: WidgetSnapshot.WidgetState, refreshing: Boolean): String\n        internal fun statusColor(state: WidgetSnapshot.WidgetState, refreshing: Boolean): Int\n        internal fun secondaryText(context: Context, state: WidgetSnapshot.WidgetState): String\n        internal fun formatTime(context: Context, epochMs: Long): String\n        internal fun mascotFor(mascotState: String): Int\n        internal fun ringFor(mascotState: String): Int\n        internal fun semanticsFor(context: Context, mascotState: String): String\n        fun refreshIntent(context: Context): PendingIntent\n        fun bodyIntent(context: Context): PendingIntent\n        private fun buildViews(context: Context, state: WidgetSnapshot.WidgetState): RemoteViews\n    }\n}"}
   ]
 }
 ```

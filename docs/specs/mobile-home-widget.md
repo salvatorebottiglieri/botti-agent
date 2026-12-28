@@ -360,12 +360,16 @@ decided here with its rationale under L-007.
   (`CortexSize.touchTarget`). Values mirror `CortexColors.dark` / spacing / radii in
   `res/values/cortex_widget_tokens.xml`: canvas `#12100F`, surface `#1B1817`, outline
   `#3A3230`, textPrimary `#F5EFEA`, textSecondary `#C4B7B0`, textMuted `#9A8E86`, accent
-  `#E0867B`, success `#6DC79A`, danger `#EC7A72`, radius 16 dp (`CortexRadius.lg`), padding
-  12 dp (`CortexSpace.md`). Dark is used because it is the app's default and the theme choice is
+  `#E0867B`, success `#6DC79A`, danger `#EC7A72`, radius 16 dp (`CortexRadius.lg`), horizontal
+  padding 8 dp (`CortexSpace.sm`) at the 110 dp minimum and 12 dp (`CortexSpace.md`) when the
+  widget is wider, vertical padding 12 dp (`CortexSpace.md`); the status text sits full width
+  below the mascot row. Dark is used because it is the app's default and the theme choice is
   process-only (not persisted); a light widget theme is out of scope. Mascot pose and ring
   colour follow `MascotState`: `idle`/`acting` use the resting pose, `thinking`/`error` the
-  thinking pose; ring colours outline/accent/success/danger. Two widget PNG copies derived from
-  the app assets ship under `res/drawable-nodpi/` at 256 px on the long edge. Status text:
+  thinking pose; ring colours outline/accent/success/danger. Status colours map healthy to
+  success, unhealthy/offline to danger, and `Not paired` / `Not checked` / `Checking…` to muted.
+  Two widget PNG copies derived from the app assets ship under `res/drawable-nodpi/` at 256 px
+  on the long edge. Status text:
   `Not paired` (no base URL), `Not checked` (paired, no answer), `healthy` / `unhealthy` with
   secondary `v<version> · HH:mm`, `offline` with secondary `HH:mm` of the attempt. A resource
   test pins token parity (prior art: `consent_options_test.dart` reads Python source).
@@ -534,6 +538,10 @@ Rules of the store (`WidgetSnapshot`, the only code that touches `cortex_widget`
   widget refresh record wins); it never mixes fields from the two records.
 - `setPairing(null)` calls `clearServerState()`: in one commit it removes `base_url` and both
   health records; `mascot_state` stays. Pairing stores remain Dart-owned and untouched.
+- All `WidgetSnapshot` methods (reads included) synchronize on one shared companion lock, so
+  the refresh worker's `setWidgetHealth` and an unpair `clearServerState` serialize across
+  instances. While holding that lock, `setWidgetHealth` writes nothing when `base_url` is
+  absent or empty, so an in-flight refresh cannot leave a `widget_health_*` key after unpair.
 - The Dart value type `WidgetHealth` carries `status` (`WidgetHealthStatus`: `healthy`,
   `unhealthy`, `offline`), `version?`, `at`; `WidgetBridge` only ever receives the base URL,
   `MascotState` and `WidgetHealth` — never `Pairing` and never the token.
@@ -588,8 +596,8 @@ Rules of the store (`WidgetSnapshot`, the only code that touches `cortex_widget`
   the dependency graph stays downward (`ui → state`, no `state → ui`). Only the import in
   `presence_mascot.dart` and `mascot_test.dart` changes.
 - **Concurrency and lifecycle.** `cortex/launch` and `cortex/widget` handlers run on the Android
-  main thread; `WidgetSnapshot` serializes its commits with a single lock and one
-  `edit().commit()` per operation; `CortexWidgetProvider` performs refresh on a
+  main thread; `WidgetSnapshot` serializes its commits with a single shared companion lock and
+  one `edit().commit()` per operation; `CortexWidgetProvider` performs refresh on a
   `goAsync()` background worker with a single-flight flag, a 10 s connect/read timeout and
   `finish()` in a `finally`, never retrying. App-side pushes update RemoteViews directly through
   `CortexWidgetProvider.updateAll(context)`; the explicit, package-scoped, immutable

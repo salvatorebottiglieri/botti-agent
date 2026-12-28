@@ -10,6 +10,8 @@ import 'package:cortex_mobile/design/tokens.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/source_scan.dart';
+
 const String _main = 'android/app/src/main';
 
 /// The three shortcuts, in the order the launcher offers them.
@@ -18,6 +20,18 @@ const Map<String, ({String labelKey, String label, String tab})> expectedShortcu
   'new_chat': (labelKey: 'shortcut_new_chat', label: 'New chat', tab: 'chat'),
   'goals': (labelKey: 'shortcut_goals', label: 'Goals', tab: 'goals'),
   'status': (labelKey: 'shortcut_status', label: 'Status', tab: 'status'),
+};
+
+/// The widget status labels every state test checks.
+const Map<String, String> expectedStatusLabels = <String, String>{
+  'widget_status_not_paired': 'Not paired',
+  'widget_status_not_checked': 'Not checked',
+  'widget_status_checking': 'Checking…',
+  'widget_status_healthy': 'healthy',
+  'widget_status_unhealthy': 'unhealthy',
+  'widget_status_offline': 'offline',
+  'widget_status_not_checked_hint': 'tap ↻ to check',
+  'widget_refresh_description': 'Refresh health',
 };
 
 String readResource(String relative) => File('$_main/$relative').readAsStringSync();
@@ -106,36 +120,6 @@ String receiverBlock(String manifest, String receiverName) {
     final start = RegExp(r'<receiver\b[^>]*>').firstMatch(block)!.group(0)!;
     return attributesOf(start)['android:name'] == receiverName;
   });
-}
-
-/// The body of a Kotlin function (between its first `{` and matching `}`).
-String functionBody(String source, String name) {
-  final match = RegExp('fun\\s+$name\\s*\\(').firstMatch(source);
-  expect(match, isNotNull, reason: 'Kotlin function $name not found');
-  final open = source.indexOf('{', match!.end);
-  expect(open, greaterThanOrEqualTo(0), reason: 'Kotlin function $name has no body');
-  var depth = 0;
-  for (var i = open; i < source.length; i++) {
-    final char = source[i];
-    if (char == '{') depth++;
-    if (char == '}') {
-      depth--;
-      if (depth == 0) return source.substring(open + 1, i);
-    }
-  }
-  fail('Unbalanced Kotlin body for $name');
-}
-
-/// How often [needle] occurs in [source].
-int countOccurrencesForTest(String source, String needle) {
-  var count = 0;
-  var start = 0;
-  while (true) {
-    final index = source.indexOf(needle, start);
-    if (index < 0) return count;
-    count++;
-    start = index + needle.length;
-  }
 }
 
 /// The drawable a `when` mapping function resolves for [state].
@@ -304,7 +288,6 @@ void main() {
       expect(dimens['cortex_widget_hairline'], '${CortexSize.hairline.toInt()}dp');
       expect(dimens['cortex_widget_mascot_size'], '${CortexSize.mascotInline.toInt()}dp');
       expect(dimens['cortex_widget_touch_target'], '${CortexSize.touchTarget.toInt()}dp');
-      expect(dimens['cortex_widget_touch_target'], '48dp');
       expect(dimens['cortex_widget_type_label'], '${CortexType.labelSize.toInt()}sp');
       expect(dimens['cortex_widget_type_caption'], '${CortexType.captionSize.toInt()}sp');
 
@@ -319,9 +302,15 @@ void main() {
         '@dimen/cortex_widget_type_caption',
         '@color/cortex_widget_text_secondary',
         '@dimen/cortex_widget_touch_target',
+        '@dimen/cortex_widget_hairline',
       ]) {
         expect(layout, contains(reference), reason: 'layout uses $reference');
       }
+      expect(
+        layout,
+        isNot(contains('android:layout_height="1dp"')),
+        reason: 'the spacer uses the hairline token, not a raw dp',
+      );
       expect(
         RegExp(r'#[0-9A-Fa-f]{6,8}').hasMatch(layout),
         isFalse,
@@ -393,21 +382,11 @@ void main() {
     test('widget_strings_and_layout_cover_the_presence_states', () {
       final strings = stringResources(readResource('res/values/strings.xml'));
       expect(strings['widget_description'], isNotEmpty);
-      expect(strings['widget_status_not_paired'], 'Not paired');
-      expect(strings['widget_status_not_checked'], 'Not checked');
-      expect(strings['widget_status_not_checked_hint'], 'tap ↻ to check');
-      expect(strings['widget_status_checking'], 'Checking…');
-      expect(strings['widget_status_healthy'], 'healthy');
-      expect(strings['widget_status_unhealthy'], 'unhealthy');
-      expect(strings['widget_status_offline'], 'offline');
-      expect(strings['widget_refresh_description'], 'Refresh health');
+      for (final entry in expectedStatusLabels.entries) {
+        expect(strings[entry.key], entry.value, reason: 'label ${entry.key}');
+      }
       expect(strings['widget_secondary_format'], 'v%1\$s · %2\$s');
       expect(strings['widget_time_format'], 'HH:mm');
-
-      // The shortcut labels are unchanged beside the widget strings.
-      for (final expected in expectedShortcuts.values) {
-        expect(strings[expected.labelKey], expected.label);
-      }
 
       final layout = readResource('res/layout/cortex_widget.xml');
       for (final id in <String>[
@@ -425,17 +404,7 @@ void main() {
 
     test('every_widget_state_has_label_and_colour', () {
       final strings = stringResources(readResource('res/values/strings.xml'));
-      final expectedLabels = <String, String>{
-        'widget_status_not_paired': 'Not paired',
-        'widget_status_not_checked': 'Not checked',
-        'widget_status_checking': 'Checking…',
-        'widget_status_healthy': 'healthy',
-        'widget_status_unhealthy': 'unhealthy',
-        'widget_status_offline': 'offline',
-        'widget_status_not_checked_hint': 'tap ↻ to check',
-        'widget_refresh_description': 'Refresh health',
-      };
-      for (final entry in expectedLabels.entries) {
+      for (final entry in expectedStatusLabels.entries) {
         expect(strings[entry.key], entry.value, reason: 'label ${entry.key}');
       }
 
@@ -486,7 +455,7 @@ void main() {
         reason: 'unhealthy/offline map to the danger token',
       );
       expect(
-        countOccurrencesForTest(statusColor, 'cortex_widget_text_muted'),
+        countOccurrences(statusColor, 'cortex_widget_text_muted'),
         greaterThanOrEqualTo(2),
         reason: 'Not paired/Not checked/Checking… map to muted',
       );

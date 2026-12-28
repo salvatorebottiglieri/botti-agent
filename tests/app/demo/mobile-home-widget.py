@@ -14,6 +14,14 @@ the checkout:
   AC-1, AC-2, AC-3, AC-7, AC-9 and AC-13 require their named test to appear in
   the output and the command to exit 0.
 
+Limits: this is the hermetic ``lib`` demo. It runs no Android device and no
+live Cortex server; the Kotlin/XML contracts are checked by source and resource
+scans, not by executing the widget or installing an APK. ``flutter analyze``,
+the full ``flutter test`` suite and ``flutter build apk --release`` are verified
+separately by the mobile CI job. It needs no Python virtualenv; with
+``--root <copy>`` it runs ``flutter test`` in ``<copy>/mobile``, so a copied
+checkout must carry ``mobile/.dart_tool`` (or run ``flutter pub get`` there).
+
     python3 tests/app/demo/mobile-home-widget.py [--root DIR] [--out PATH]
                                                  [--transcript-label TEXT]
 
@@ -49,18 +57,18 @@ STEP_TEXT = {
     1: "the three launcher shortcuts open their tabs with explicit VIEW intents",
     2: "New chat selects the Chat tab only, with no session or conversation change",
     3: "an unpaired shortcut waits for pairing and lands on its requested tab once",
-    4: "the mobile analysis, tests and APK build stay green with no new dependency",
+    4: "source and dependency checks confirm the mobile CI wiring and no new dependency",
     5: "the module map, allowed edges, acyclicity and thin design kernel hold",
     6: "ticket #263 pins invariants N-1, N-2, N-4, N-6, N-7, N-16 and N-17",
     7: "the widget renders every presence and health state from the shared tokens",
     8: "the widget body opens the app without forcing a tab, the refresh stays local",
     9: "no token reaches the widget and unpair clears the server-derived snapshot",
-    10: "the guard tests pin the whole-record snapshot and the 256 px PNG copies",
+    10: "source/guard/resource checks pass and pin the whole-record snapshot and 256 px PNG copies",
     11: "ticket #264 pins invariants N-3, N-5, N-8, N-15 and N-18",
     12: "refresh is one unauthenticated GET /health with timeouts and single-flight",
     13: "rendered health is the newest whole record; loading keeps it and errors go offline",
     14: "there is no periodic poll and an unpaired widget hides the refresh control",
-    15: "shortcuts, receiver, 48 dp target and token parity match the app",
+    15: "source/guard/resource checks pass for shortcuts, receiver, 48 dp target and token parity",
     16: "ticket #265 pins invariants N-9, N-10, N-11, N-12, N-13, N-14 and N-19",
     17: "the health route is unauthenticated and the demo covers every criterion offline",
 }
@@ -486,8 +494,10 @@ def check_tokens(root: Path) -> None:
         "@dimen/cortex_widget_type_caption",
         "@color/cortex_widget_text_secondary",
         "@dimen/cortex_widget_touch_target",
+        "@dimen/cortex_widget_hairline",
     ):
         expect(reference in layout_text, f"layout does not use {reference}")
+    expect('android:layout_height="1dp"' not in layout_text, "layout spacer carries a raw dp")
     background = res(root, "drawable/cortex_widget_background.xml")
     for reference in (
         "@color/cortex_widget_surface",
@@ -683,26 +693,56 @@ def check_snapshot(root: Path) -> None:
     expect('const val PREFIX_APP_HEALTH = "app_health_"' in snapshot, "app prefix missing")
     expect('const val PREFIX_WIDGET_HEALTH = "widget_health_"' in snapshot, "widget prefix missing")
     expect('setOf("idle", "thinking", "acting", "error")' in snapshot, "mascot states changed")
-    expect(count(snapshot, "@Synchronized") >= 4, "store operations must be synchronized")
+    expect("private val LOCK = Any()" in snapshot, "store has no shared lock")
+    expect("@Synchronized" not in snapshot, "per-instance synchronization remains")
+    for name in (
+        "setBaseUrl",
+        "setMascotState",
+        "setAppHealth",
+        "setWidgetHealth",
+        "clearServerState",
+        "read",
+    ):
+        body = kotlin_function(snapshot, name)
+        expect("synchronized(LOCK)" in body, f"{name} does not hold the shared lock")
+
+    write_health = kotlin_function(snapshot, "writeHealth")
+    expect(
+        count(write_health, ".edit()") == 1 and count(write_health, ".commit()") == 1,
+        "writeHealth is not one commit",
+    )
+    expect("KEY_APP_HEALTH" not in write_health and "KEY_WIDGET_HEALTH" not in write_health, "writeHealth hardcodes a namespace")
 
     set_app = kotlin_function(snapshot, "setAppHealth")
-    expect(count(set_app, ".edit()") == 1 and count(set_app, ".commit()") == 1, "setAppHealth is not one commit")
+    expect("writeHealth(" in set_app, "setAppHealth does not use the whole-record writer")
     for key in ("KEY_APP_HEALTH_STATUS", "KEY_APP_HEALTH_VERSION", "KEY_APP_HEALTH_CHECKED_AT"):
         expect(key in set_app, f"setAppHealth misses {key}")
     expect("WIDGET_HEALTH" not in set_app and "widget_health" not in set_app, "setAppHealth writes widget keys")
 
     set_widget = kotlin_function(snapshot, "setWidgetHealth")
-    expect(count(set_widget, ".edit()") == 1 and count(set_widget, ".commit()") == 1, "setWidgetHealth is not one commit")
+    expect("writeHealth(" in set_widget, "setWidgetHealth does not use the whole-record writer")
+    expect("prefs.getString(KEY_BASE_URL, null)" in set_widget, "setWidgetHealth does not read base_url")
+    expect("if (baseUrl == null) return" in set_widget, "setWidgetHealth writes while unpaired")
+    expect(
+        set_widget.index("baseUrl == null") < set_widget.index("writeHealth("),
+        "setWidgetHealth writes before checking base_url",
+    )
     for key in ("KEY_WIDGET_HEALTH_STATUS", "KEY_WIDGET_HEALTH_VERSION", "KEY_WIDGET_HEALTH_CHECKED_AT"):
         expect(key in set_widget, f"setWidgetHealth misses {key}")
     expect("APP_HEALTH" not in set_widget and "app_health" not in set_widget, "setWidgetHealth writes app keys")
 
-    for name in ("setBaseUrl", "setMascotState"):
-        body = kotlin_function(snapshot, name)
-        expect(count(body, ".edit()") == 1 and count(body, ".commit()") == 1, f"{name} is not one commit")
-        expect("HEALTH" not in body and "health" not in body, f"{name} rewrites a health record")
+    set_base = kotlin_function(snapshot, "setBaseUrl")
+    expect("fun setBaseUrl(baseUrl: String)" in snapshot, "setBaseUrl still accepts null")
+    expect(count(set_base, ".edit()") == 1 and count(set_base, ".commit()") == 1, "setBaseUrl is not one commit")
+    expect("baseUrl == null" not in set_base, "setBaseUrl keeps a dead null branch")
+    expect("HEALTH" not in set_base and "health" not in set_base, "setBaseUrl rewrites a health record")
+
+    set_mascot = kotlin_function(snapshot, "setMascotState")
+    expect(count(set_mascot, ".edit()") == 1 and count(set_mascot, ".commit()") == 1, "setMascotState is not one commit")
+    expect("HEALTH" not in set_mascot and "health" not in set_mascot, "setMascotState rewrites a health record")
 
     clear_server = kotlin_function(snapshot, "clearServerState")
+    expect("synchronized(LOCK)" in clear_server, "clearServerState does not hold the shared lock")
     expect(count(clear_server, ".edit()") == 1 and count(clear_server, ".commit()") == 1, "unpair is not one commit")
     for key in (
         "KEY_BASE_URL",
@@ -1542,6 +1582,9 @@ def main(argv: list[str] | None = None) -> int:
 
     header = [
         "demo mobile-home-widget — launcher shortcuts and home widget presence (#250)",
+        "limits: hermetic `lib` demo — no Android device or live Cortex; Kotlin/XML contracts are "
+        "checked by source/resource scans (not by running the APK); flutter analyze, the full "
+        "flutter test suite and flutter build apk --release are verified separately by mobile CI",
     ]
     if args.transcript_label:
         header.append(f"label: {args.transcript_label}")

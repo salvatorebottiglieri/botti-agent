@@ -1,7 +1,6 @@
 package com.cortex.cortex_mobile
 
 import android.util.Log
-import org.json.JSONException
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -67,8 +66,6 @@ class WidgetHealthClient(
                 version = version,
                 checkedAt = now,
             )
-        } catch (error: JSONException) {
-            offline(now)
         } catch (error: Exception) {
             offline(now)
         }

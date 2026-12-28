@@ -10,6 +10,11 @@ import android.util.Log
  * own health record through [WidgetChannel]; the widget refresh writes the
  * separate `widget_health_*` record. The renderer reads the whole record with
  * the greater `checked_at` and renders from here with the Flutter engine dead.
+ *
+ * All instances share one companion [LOCK], so a refresh worker's health write
+ * and an unpair clear serialize even though they construct separate
+ * [WidgetSnapshot] objects. A widget health write refuses to persist when no
+ * base URL is present, so no `widget_health_*` key can survive an unpair.
  */
 class WidgetSnapshot(context: Context) {
     enum class HealthStatus(val wire: String) {
@@ -38,91 +43,106 @@ class WidgetSnapshot(context: Context) {
     private val prefs: SharedPreferences = context.applicationContext
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    @Synchronized
-    fun setBaseUrl(baseUrl: String?) {
-        val editor = prefs.edit()
-        if (baseUrl == null) {
-            editor.remove(KEY_BASE_URL)
-        } else {
-            editor.putString(KEY_BASE_URL, baseUrl)
+    fun setBaseUrl(baseUrl: String) {
+        synchronized(LOCK) {
+            val ok = prefs.edit().putString(KEY_BASE_URL, baseUrl).commit()
+            if (!ok) Log.w(TAG, "Could not persist base URL")
         }
-        if (!editor.commit()) Log.w(TAG, "Could not persist base URL")
     }
 
-    @Synchronized
     fun setMascotState(state: String): Boolean {
-        if (state !in MASCOT_STATES) return false
-        val ok = prefs.edit().putString(KEY_MASCOT_STATE, state).commit()
-        if (!ok) {
-            Log.w(TAG, "Could not persist mascot state")
-            return false
+        synchronized(LOCK) {
+            if (state !in MASCOT_STATES) return false
+            val ok = prefs.edit().putString(KEY_MASCOT_STATE, state).commit()
+            if (!ok) {
+                Log.w(TAG, "Could not persist mascot state")
+                return false
+            }
+            return true
         }
-        return true
     }
 
-    @Synchronized
     fun setAppHealth(health: WidgetHealth) {
-        val version = health.version
-        val editor = prefs.edit()
-            .putString(KEY_APP_HEALTH_STATUS, health.status.wire)
-            .putLong(KEY_APP_HEALTH_CHECKED_AT, health.checkedAt)
-        if (version.isNullOrEmpty()) {
-            editor.remove(KEY_APP_HEALTH_VERSION)
-        } else {
-            editor.putString(KEY_APP_HEALTH_VERSION, version)
+        synchronized(LOCK) {
+            val ok = writeHealth(
+                KEY_APP_HEALTH_STATUS,
+                KEY_APP_HEALTH_VERSION,
+                KEY_APP_HEALTH_CHECKED_AT,
+                health,
+            )
+            if (!ok) Log.w(TAG, "Could not persist app health")
         }
-        if (!editor.commit()) Log.w(TAG, "Could not persist app health")
     }
 
-    @Synchronized
     fun setWidgetHealth(health: WidgetHealth) {
+        synchronized(LOCK) {
+            val baseUrl = prefs.getString(KEY_BASE_URL, null)?.takeIf { it.isNotEmpty() }
+            if (baseUrl == null) return
+            val ok = writeHealth(
+                KEY_WIDGET_HEALTH_STATUS,
+                KEY_WIDGET_HEALTH_VERSION,
+                KEY_WIDGET_HEALTH_CHECKED_AT,
+                health,
+            )
+            if (!ok) Log.w(TAG, "Could not persist widget health")
+        }
+    }
+
+    fun clearServerState() {
+        synchronized(LOCK) {
+            val ok = prefs.edit()
+                .remove(KEY_BASE_URL)
+                .remove(KEY_APP_HEALTH_STATUS)
+                .remove(KEY_APP_HEALTH_VERSION)
+                .remove(KEY_APP_HEALTH_CHECKED_AT)
+                .remove(KEY_WIDGET_HEALTH_STATUS)
+                .remove(KEY_WIDGET_HEALTH_VERSION)
+                .remove(KEY_WIDGET_HEALTH_CHECKED_AT)
+                .commit()
+            if (!ok) Log.w(TAG, "Could not clear server state")
+        }
+    }
+
+    fun read(): WidgetState {
+        synchronized(LOCK) {
+            return try {
+                val baseUrl = prefs.getString(KEY_BASE_URL, null)?.takeIf { it.isNotEmpty() }
+                val mascotState = prefs.getString(KEY_MASCOT_STATE, null)
+                    ?.takeIf { it in MASCOT_STATES } ?: DEFAULT_MASCOT_STATE
+                WidgetState(
+                    baseUrl = baseUrl,
+                    mascotState = mascotState,
+                    appHealth = readHealth(PREFIX_APP_HEALTH),
+                    widgetHealth = readHealth(PREFIX_WIDGET_HEALTH),
+                )
+            } catch (error: Exception) {
+                Log.w(TAG, "Unreadable widget snapshot; using defaults", error)
+                WidgetState(
+                    baseUrl = null,
+                    mascotState = DEFAULT_MASCOT_STATE,
+                    appHealth = null,
+                    widgetHealth = null,
+                )
+            }
+        }
+    }
+
+    private fun writeHealth(
+        statusKey: String,
+        versionKey: String,
+        checkedAtKey: String,
+        health: WidgetHealth,
+    ): Boolean {
         val version = health.version
         val editor = prefs.edit()
-            .putString(KEY_WIDGET_HEALTH_STATUS, health.status.wire)
-            .putLong(KEY_WIDGET_HEALTH_CHECKED_AT, health.checkedAt)
+            .putString(statusKey, health.status.wire)
+            .putLong(checkedAtKey, health.checkedAt)
         if (version.isNullOrEmpty()) {
-            editor.remove(KEY_WIDGET_HEALTH_VERSION)
+            editor.remove(versionKey)
         } else {
-            editor.putString(KEY_WIDGET_HEALTH_VERSION, version)
+            editor.putString(versionKey, version)
         }
-        if (!editor.commit()) Log.w(TAG, "Could not persist widget health")
-    }
-
-    @Synchronized
-    fun clearServerState() {
-        val ok = prefs.edit()
-            .remove(KEY_BASE_URL)
-            .remove(KEY_APP_HEALTH_STATUS)
-            .remove(KEY_APP_HEALTH_VERSION)
-            .remove(KEY_APP_HEALTH_CHECKED_AT)
-            .remove(KEY_WIDGET_HEALTH_STATUS)
-            .remove(KEY_WIDGET_HEALTH_VERSION)
-            .remove(KEY_WIDGET_HEALTH_CHECKED_AT)
-            .commit()
-        if (!ok) Log.w(TAG, "Could not clear server state")
-    }
-
-    @Synchronized
-    fun read(): WidgetState {
-        return try {
-            val baseUrl = prefs.getString(KEY_BASE_URL, null)?.takeIf { it.isNotEmpty() }
-            val mascotState = prefs.getString(KEY_MASCOT_STATE, null)
-                ?.takeIf { it in MASCOT_STATES } ?: DEFAULT_MASCOT_STATE
-            WidgetState(
-                baseUrl = baseUrl,
-                mascotState = mascotState,
-                appHealth = readHealth(PREFIX_APP_HEALTH),
-                widgetHealth = readHealth(PREFIX_WIDGET_HEALTH),
-            )
-        } catch (error: Exception) {
-            Log.w(TAG, "Unreadable widget snapshot; using defaults", error)
-            WidgetState(
-                baseUrl = null,
-                mascotState = DEFAULT_MASCOT_STATE,
-                appHealth = null,
-                widgetHealth = null,
-            )
-        }
+        return editor.commit()
     }
 
     private fun readHealth(prefix: String): WidgetHealth? {
@@ -137,6 +157,7 @@ class WidgetSnapshot(context: Context) {
 
     companion object {
         private const val TAG = "CortexWidget"
+        private val LOCK = Any()
         const val PREFS_NAME = "cortex_widget"
         const val KEY_BASE_URL = "base_url"
         const val KEY_MASCOT_STATE = "mascot_state"

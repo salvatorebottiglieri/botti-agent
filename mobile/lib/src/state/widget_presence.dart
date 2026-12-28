@@ -40,8 +40,7 @@ class WidgetPresenceController {
   WidgetBridge get _bridge => _ref.read(widgetBridgeProvider);
 
   void _publishPairing(AsyncValue<Pairing?> pairing) {
-    if (pairing.isLoading && !pairing.hasValue) return;
-    if (pairing.hasError && !pairing.hasValue) return;
+    if (!pairing.hasValue) return;
     final baseUrl = pairing.value?.baseUrl;
     _push(() => _bridge.setPairing(baseUrl));
     if (baseUrl == null) {
@@ -84,14 +83,7 @@ class WidgetPresenceController {
   }
 
   void _push(Future<void> Function() send) {
-    unawaited(_guard(send));
-  }
-
-  Future<void> _guard(Future<void> Function() send) async {
-    try {
-      await send();
-    } catch (_) {
-      // A failing bridge or listener never disrupts the app.
-    }
+    // A failing bridge or listener never disrupts the app.
+    unawaited(Future<void>.sync(send).catchError((Object _) {}));
   }
 }

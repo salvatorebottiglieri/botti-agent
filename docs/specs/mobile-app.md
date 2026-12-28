@@ -237,6 +237,8 @@ Riverpod providers, one owner per concern:
 |---|---|
 | `pairingStoreProvider` | the storage seam (`DevicePairingStore` in the app, a map in tests) |
 | `pairingProvider` | load/save/unpair; the app's paired-or-not decision |
+| `launchSourceProvider` | the `cortex/launch` seam (`LaunchSource`; `SystemLaunchSource` in the app, a fake in tests) |
+| `widgetBridgeProvider` | the `cortex/widget` seam (`WidgetBridge`; `SystemWidgetBridge` in the app, a fake in tests) |
 | `cortexApiProvider` | the client, built from the pairing; overridden by a fake in widget tests |
 | `connectionTesterProvider` | the pairing test's throwaway `/health` call |
 | `healthProvider` | the last `/health` answer |
@@ -246,6 +248,8 @@ Riverpod providers, one owner per concern:
 | `chatProvider` | the session, the turns, the stream subscription |
 | `hapticsProvider` | the platform haptics gate |
 | `tabProvider` | the selected tab |
+| `launchControllerProvider` | consumes the launch intent once, routes shortcut/openTab ids to `tabProvider`, holds the pending tab while unpaired |
+| `widgetPresenceControllerProvider` | publishes pairing base URL, `presenceState(chatProvider)` and `healthProvider` results to the widget bridge |
 | `themeModeProvider` | dark (default) or light |
 
 `ChatController` owns the one stream subscription for the open turn; a new turn cancels the

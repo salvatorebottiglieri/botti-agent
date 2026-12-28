@@ -383,10 +383,6 @@ def _module_test_names() -> set[str]:
     }
 
 
-def _traceability_test_refs(row: dict[str, str]) -> set[str]:
-    return set(re.findall(r"tests/unit/test_mobile_home_widget_contract\.py::(test_\w+)", row["tests"]))
-
-
 def _nfr_ids(row: dict[str, str]) -> list[str]:
     return re.findall(r"N-\d+", row["nfr"])
 
@@ -587,8 +583,10 @@ def _assert_layout() -> None:
         "@dimen/cortex_widget_type_caption",
         "@color/cortex_widget_text_secondary",
         "@dimen/cortex_widget_touch_target",
+        "@dimen/cortex_widget_hairline",
     ):
         assert reference in layout_text, f"layout does not use {reference}"
+    assert 'android:layout_height="1dp"' not in layout_text, "layout spacer carries a raw dp"
     assert not re.search(r"#[0-9A-Fa-f]{6,8}", layout_text), "layout carries a raw colour"
 
 
@@ -870,11 +868,32 @@ def _assert_snapshot_store() -> None:
     assert 'const val KEY_WIDGET_HEALTH_VERSION = PREFIX_WIDGET_HEALTH + "version"' in snapshot
     assert 'const val KEY_WIDGET_HEALTH_CHECKED_AT = PREFIX_WIDGET_HEALTH + "checked_at"' in snapshot
     assert 'setOf("idle", "thinking", "acting", "error")' in snapshot
-    assert _count(snapshot, "@Synchronized") >= 4
     assert "fun fromWire(" in snapshot
+    assert "private val LOCK = Any()" in snapshot
+    assert "@Synchronized" not in snapshot
+
+    # One shared companion lock covers every snapshot operation across instances.
+    for name in (
+        "setBaseUrl",
+        "setMascotState",
+        "setAppHealth",
+        "setWidgetHealth",
+        "clearServerState",
+        "read",
+    ):
+        body = _kotlin_function(snapshot, name)
+        assert "synchronized(LOCK)" in body, f"{name} does not hold the shared store lock"
+
+    write_health = _kotlin_function(snapshot, "writeHealth")
+    assert _count(write_health, ".edit()") == 1 and _count(write_health, ".commit()") == 1
+    assert "KEY_APP_HEALTH" not in write_health and "KEY_WIDGET_HEALTH" not in write_health
+    for param in ("statusKey", "versionKey", "checkedAtKey"):
+        assert param in write_health, f"writeHealth misses {param}"
 
     set_base_url = _kotlin_function(snapshot, "setBaseUrl")
+    assert "fun setBaseUrl(baseUrl: String)" in snapshot
     assert _count(set_base_url, ".edit()") == 1 and _count(set_base_url, ".commit()") == 1
+    assert "baseUrl == null" not in set_base_url and "remove(KEY_BASE_URL)" not in set_base_url
     assert "APP_HEALTH" not in set_base_url and "WIDGET_HEALTH" not in set_base_url
 
     set_mascot = _kotlin_function(snapshot, "setMascotState")
@@ -884,18 +903,24 @@ def _assert_snapshot_store() -> None:
     assert "APP_HEALTH" not in set_mascot and "WIDGET_HEALTH" not in set_mascot
 
     set_app = _kotlin_function(snapshot, "setAppHealth")
-    assert _count(set_app, ".edit()") == 1 and _count(set_app, ".commit()") == 1
+    assert "writeHealth(" in set_app
     for key in ("KEY_APP_HEALTH_STATUS", "KEY_APP_HEALTH_VERSION", "KEY_APP_HEALTH_CHECKED_AT"):
         assert key in set_app, f"setAppHealth misses {key}"
     assert "WIDGET_HEALTH" not in set_app and "widget_health" not in set_app
 
     set_widget = _kotlin_function(snapshot, "setWidgetHealth")
-    assert _count(set_widget, ".edit()") == 1 and _count(set_widget, ".commit()") == 1
+    assert "writeHealth(" in set_widget
+    assert "prefs.getString(KEY_BASE_URL, null)" in set_widget
+    assert "if (baseUrl == null) return" in set_widget
+    assert set_widget.index("baseUrl == null") < set_widget.index("writeHealth("), (
+        "setWidgetHealth writes before checking base_url"
+    )
     for key in ("KEY_WIDGET_HEALTH_STATUS", "KEY_WIDGET_HEALTH_VERSION", "KEY_WIDGET_HEALTH_CHECKED_AT"):
         assert key in set_widget, f"setWidgetHealth misses {key}"
     assert "APP_HEALTH" not in set_widget and "app_health" not in set_widget
 
     clear_server = _kotlin_function(snapshot, "clearServerState")
+    assert "synchronized(LOCK)" in clear_server
     assert _count(clear_server, ".edit()") == 1 and _count(clear_server, ".commit()") == 1
     for key in (
         "KEY_BASE_URL",
@@ -1337,18 +1362,6 @@ def _assert_mobile_tests_exist_for(ac_id: str) -> None:
         assert path.is_file(), f"{ac_id}: {relative} does not exist"
         names = _dart_test_names(path.read_text(encoding="utf-8"))
         assert name in names, f"{ac_id}: {relative} has no test named {name!r}"
-
-
-def _assert_all_static_resources() -> None:
-    _assert_shortcuts()
-    _assert_manifest()
-    _assert_widget_info()
-    _assert_layout()
-    _assert_touch_target()
-    _assert_strings()
-    _assert_tokens_match_dart()
-    _assert_mascot_mapping()
-    _assert_png_assets()
 
 
 # ─── Invariants N-1..N-19 ───────────────────────────────────────────────────

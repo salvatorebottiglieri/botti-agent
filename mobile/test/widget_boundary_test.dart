@@ -10,6 +10,8 @@ import 'package:cortex_mobile/design/mascot.dart';
 import 'package:cortex_mobile/src/platform/widget_bridge.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/source_scan.dart';
+
 const String _androidMain = 'android/app/src/main';
 const String _kotlinDir = '$_androidMain/kotlin/com/cortex/cortex_mobile';
 const String _widgetSnapshot = '$_kotlinDir/WidgetSnapshot.kt';
@@ -94,35 +96,6 @@ List<String> kotlinPrefsOwners(Map<String, String> sources) {
           entry.value.contains('"cortex_widget"'))
         entry.key,
   ];
-}
-
-/// The body of a Kotlin function (between its first `{` and matching `}`).
-String functionBody(String source, String name) {
-  final match = RegExp('fun\\s+$name\\s*\\(').firstMatch(source);
-  expect(match, isNotNull, reason: 'Kotlin function $name not found');
-  final open = source.indexOf('{', match!.end);
-  expect(open, greaterThanOrEqualTo(0), reason: 'Kotlin function $name has no body');
-  var depth = 0;
-  for (var i = open; i < source.length; i++) {
-    final char = source[i];
-    if (char == '{') depth++;
-    if (char == '}') {
-      depth--;
-      if (depth == 0) return source.substring(open + 1, i);
-    }
-  }
-  fail('Unbalanced Kotlin body for $name');
-}
-
-int countOccurrences(String source, String needle) {
-  var count = 0;
-  var start = 0;
-  while (true) {
-    final index = source.indexOf(needle, start);
-    if (index < 0) return count;
-    count++;
-    start = index + needle.length;
-  }
 }
 
 void main() {
@@ -325,9 +298,18 @@ void main() {
       expect(snapshot, contains('const val PREFIX_APP_HEALTH = "app_health_"'));
       expect(snapshot, contains('setOf("idle", "thinking", "acting", "error")'));
 
+      final writeHealth = functionBody(snapshot, 'writeHealth');
+      expect(countOccurrences(writeHealth, '.edit()'), 1);
+      expect(countOccurrences(writeHealth, '.commit()'), 1);
+      expect(writeHealth, contains('statusKey'));
+      expect(writeHealth, contains('versionKey'));
+      expect(writeHealth, contains('checkedAtKey'));
+      expect(writeHealth, isNot(contains('KEY_APP_HEALTH')));
+      expect(writeHealth, isNot(contains('KEY_WIDGET_HEALTH')));
+
       final setAppHealth = functionBody(snapshot, 'setAppHealth');
-      expect(countOccurrences(setAppHealth, '.edit()'), 1);
-      expect(countOccurrences(setAppHealth, '.commit()'), 1);
+      expect(setAppHealth, contains('synchronized(LOCK)'));
+      expect(setAppHealth, contains('writeHealth('));
       expect(setAppHealth, contains('KEY_APP_HEALTH_STATUS'));
       expect(setAppHealth, contains('KEY_APP_HEALTH_VERSION'));
       expect(setAppHealth, contains('KEY_APP_HEALTH_CHECKED_AT'));
@@ -335,8 +317,10 @@ void main() {
       final setBaseUrl = functionBody(snapshot, 'setBaseUrl');
       expect(countOccurrences(setBaseUrl, '.edit()'), 1);
       expect(countOccurrences(setBaseUrl, '.commit()'), 1);
+      expect(setBaseUrl, isNot(contains('baseUrl == null')));
       expect(setBaseUrl, isNot(contains('APP_HEALTH')));
       expect(setBaseUrl, isNot(contains('WIDGET_HEALTH')));
+      expect(snapshot, contains('fun setBaseUrl(baseUrl: String)'));
 
       final setMascotState = functionBody(snapshot, 'setMascotState');
       expect(countOccurrences(setMascotState, '.edit()'), 1);
@@ -349,6 +333,7 @@ void main() {
       final clearServerState = functionBody(snapshot, 'clearServerState');
       expect(countOccurrences(clearServerState, '.edit()'), 1);
       expect(countOccurrences(clearServerState, '.commit()'), 1);
+      expect(clearServerState, contains('synchronized(LOCK)'));
       expect(clearServerState, contains('remove(KEY_BASE_URL)'));
       expect(clearServerState, contains('remove(KEY_APP_HEALTH_STATUS)'));
       expect(clearServerState, contains('remove(KEY_APP_HEALTH_VERSION)'));
@@ -358,8 +343,36 @@ void main() {
       expect(clearServerState, contains('remove(KEY_WIDGET_HEALTH_CHECKED_AT)'));
       expect(clearServerState, isNot(contains('KEY_MASCOT_STATE')));
 
-      // Writes are serialized and health statuses accept only wire values.
-      expect(countOccurrences(snapshot, '@Synchronized'), greaterThanOrEqualTo(4));
+      // One shared lock serializes every snapshot operation across instances.
+      expect(snapshot, contains('private val LOCK = Any()'));
+      expect(snapshot, isNot(contains('@Synchronized')));
+      for (final name in <String>[
+        'setBaseUrl',
+        'setMascotState',
+        'setAppHealth',
+        'setWidgetHealth',
+        'clearServerState',
+        'read',
+      ]) {
+        expect(
+          functionBody(snapshot, name),
+          contains('synchronized(LOCK)'),
+          reason: '$name must hold the shared store lock',
+        );
+      }
+
+      // A widget health write refuses while unpaired, before touching a key.
+      final setWidgetHealth = functionBody(snapshot, 'setWidgetHealth');
+      expect(setWidgetHealth, contains('synchronized(LOCK)'));
+      expect(setWidgetHealth, contains('prefs.getString(KEY_BASE_URL, null)'));
+      expect(setWidgetHealth, contains('if (baseUrl == null) return'));
+      expect(
+        setWidgetHealth.indexOf('baseUrl == null'),
+        lessThan(setWidgetHealth.indexOf('writeHealth(')),
+        reason: 'the unpaired guard runs before the widget health write',
+      );
+
+      // Health statuses accept only wire values.
       expect(snapshot, contains('fun fromWire('));
       expect(snapshot, contains('"healthy"'));
       expect(snapshot, contains('"unhealthy"'));
@@ -384,8 +397,8 @@ void main() {
       );
 
       final setAppHealth = functionBody(snapshot, 'setAppHealth');
-      expect(countOccurrences(setAppHealth, '.edit()'), 1);
-      expect(countOccurrences(setAppHealth, '.commit()'), 1);
+      expect(setAppHealth, contains('synchronized(LOCK)'));
+      expect(setAppHealth, contains('writeHealth('));
       expect(setAppHealth, contains('KEY_APP_HEALTH_STATUS'));
       expect(setAppHealth, contains('KEY_APP_HEALTH_VERSION'));
       expect(setAppHealth, contains('KEY_APP_HEALTH_CHECKED_AT'));
@@ -393,8 +406,9 @@ void main() {
       expect(setAppHealth, isNot(contains('widget_health')));
 
       final setWidgetHealth = functionBody(snapshot, 'setWidgetHealth');
-      expect(countOccurrences(setWidgetHealth, '.edit()'), 1);
-      expect(countOccurrences(setWidgetHealth, '.commit()'), 1);
+      expect(setWidgetHealth, contains('synchronized(LOCK)'));
+      expect(setWidgetHealth, contains('writeHealth('));
+      expect(setWidgetHealth, contains('if (baseUrl == null) return'));
       expect(setWidgetHealth, contains('KEY_WIDGET_HEALTH_STATUS'));
       expect(setWidgetHealth, contains('KEY_WIDGET_HEALTH_VERSION'));
       expect(setWidgetHealth, contains('KEY_WIDGET_HEALTH_CHECKED_AT'));
@@ -404,6 +418,7 @@ void main() {
       final clearServerState = functionBody(snapshot, 'clearServerState');
       expect(countOccurrences(clearServerState, '.edit()'), 1);
       expect(countOccurrences(clearServerState, '.commit()'), 1);
+      expect(clearServerState, contains('synchronized(LOCK)'));
       for (final key in <String>[
         'KEY_BASE_URL',
         'KEY_APP_HEALTH_STATUS',
