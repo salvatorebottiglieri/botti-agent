@@ -133,17 +133,24 @@ changes and the pairing token stays in `FlutterSecureStorage`.
 | ID | Kind | Code | Source |
 |---|---|---|---|
 | `MainActivity` | module | `com.cortex.cortex_mobile.MainActivity` | `mobile/android/app/src/main/kotlin/com/cortex/cortex_mobile/MainActivity.kt` |
-| `shortcuts.xml` | resource | design-time — `mobile/android/app/src/main/res/xml/shortcuts.xml` | to fill at as-built |
-| `CortexWidgetProvider` | module | design-time — `com.cortex.cortex_mobile.CortexWidgetProvider` | to fill at as-built |
-| `cortex_widget` prefs | external (platform store) | design-time — Android `SharedPreferences` file `cortex_widget` | to fill at as-built |
-| `cortex/launch` channel | route | design-time — method channel `cortex/launch` | to fill at as-built |
-| `cortex/widget` channel | route | design-time — method channel `cortex/widget` | to fill at as-built |
+| `LaunchIntents` | module | design-time — `com.cortex.cortex_mobile.LaunchIntents` | `mobile/android/app/src/main/kotlin/com/cortex/cortex_mobile/LaunchIntents.kt` (design-time) |
+| `WidgetChannel` | module | design-time — `com.cortex.cortex_mobile.WidgetChannel` | `mobile/android/app/src/main/kotlin/com/cortex/cortex_mobile/WidgetChannel.kt` (design-time) |
+| `WidgetSnapshot` | entity | design-time — `com.cortex.cortex_mobile.WidgetSnapshot` | `mobile/android/app/src/main/kotlin/com/cortex/cortex_mobile/WidgetSnapshot.kt` (design-time) |
+| `CortexWidgetProvider` | module | design-time — `com.cortex.cortex_mobile.CortexWidgetProvider` | `mobile/android/app/src/main/kotlin/com/cortex/cortex_mobile/CortexWidgetProvider.kt` (design-time) |
+| `WidgetHealthClient` | module | design-time — `com.cortex.cortex_mobile.WidgetHealthClient` | `mobile/android/app/src/main/kotlin/com/cortex/cortex_mobile/WidgetHealthClient.kt` (design-time) |
+| `cortex_widget` prefs | entity | design-time — Android `SharedPreferences` file `cortex_widget` | data model in `## System Architecture` |
+| `cortex/launch` | route | design-time — method channel `cortex/launch` | channel contract in `## System Architecture` |
+| `cortex/widget` | route | design-time — method channel `cortex/widget` | channel contract in `## System Architecture` |
+| `LaunchSource` | module | design-time — `cortex_mobile/src/platform/launch_source.dart` | `mobile/lib/src/platform/launch_source.dart` (design-time) |
+| `WidgetBridge` | module | design-time — `cortex_mobile/src/platform/widget_bridge.dart` | `mobile/lib/src/platform/widget_bridge.dart` (design-time) |
+| `LaunchController` | module | design-time — `cortex_mobile/src/state/launch_controller.dart` | `mobile/lib/src/state/launch_controller.dart` (design-time) |
+| `WidgetPresenceController` | module | design-time — `cortex_mobile/src/state/widget_presence.dart` | `mobile/lib/src/state/widget_presence.dart` (design-time) |
+| `presenceState` | symbol | design-time — `cortex_mobile/src/state/presence.dart` (moved from `ui/presence_mascot.dart`) | `mobile/lib/src/state/presence.dart` (design-time) |
 | `tabs.dart` | module | `cortex_mobile/src/state/tabs.dart` | `mobile/lib/src/state/tabs.dart` |
 | `home_shell.dart` | module | `cortex_mobile/src/ui/home_shell.dart` | `mobile/lib/src/ui/home_shell.dart` |
-| `presenceState` | symbol | `cortex_mobile/src/ui/presence_mascot.dart` | `mobile/lib/src/ui/presence_mascot.dart` |
 | `GET /health` | route | `cortex.api.routes.health.health_check` | `src/cortex/api/routes/health.py:28` |
-| `pairing_store.dart` | module | `cortex_mobile/src/storage/pairing_store.dart` | `mobile/lib/src/storage/pairing_store.dart` |
 | `HealthResponse` | symbol | `cortex.api.schemas.HealthResponse` | `src/cortex/api/schemas.py:206` |
+| `pairing_store.dart` | module | `cortex_mobile/src/storage/pairing_store.dart` | `mobile/lib/src/storage/pairing_store.dart` |
 
 ### Flow
 
@@ -154,7 +161,9 @@ flowchart LR
   Launcher -->|long-press New chat / Goals / Status| Shortcut[cortex://tab/&lt;tab&gt;]
   Shortcut --> MainActivity
   MainActivity -->|initialTab / openTab| LaunchChannel[cortex/launch]
-  LaunchChannel --> Tabs[tabs.dart: id to HomeTab]
+  LaunchChannel --> LaunchSource[SystemLaunchSource]
+  LaunchSource --> LaunchController[LaunchController]
+  LaunchController --> Tabs[tabs.dart: id to HomeTab]
   Tabs -->|unknown or missing id| Chat[Stay on default Chat]
   Tabs -->|paired| Shell[HomeShell shows requested tab]
   Tabs -->|unpaired| Pairing[PairingScreen; tab held pending]
@@ -168,12 +177,12 @@ Widget refresh (tap or system update):
 flowchart LR
   User -->|tap refresh control| Provider[CortexWidgetProvider]
   System -->|onUpdate on placement| Provider
-  Provider -->|read base_url from cortex_widget prefs| Snapshot[(cortex_widget prefs)]
+  Provider -->|read snapshot from cortex_widget prefs| Snapshot[WidgetSnapshot]
   Snapshot -->|no base_url| NotPaired[Render Not paired; no request]
-  Snapshot -->|base_url present| Health[GET /health, no token]
-  Health -->|2xx status healthy or unhealthy| Store[Store status, version, time]
-  Health -->|timeout, error, non-2xx, malformed| Offline[Store offline, time]
-  Store --> Render[Render mascot + status line]
+  Snapshot -->|base_url present| Health[WidgetHealthClient: GET /health, no token]
+  Health -->|2xx status healthy or unhealthy| Store[setWidgetHealth status, version, time]
+  Health -->|timeout, error, non-2xx, malformed| Offline[setWidgetHealth offline, time]
+  Store --> Render[Render mascot + effective health]
   Offline --> Render
   Render --> Widget[Update RemoteViews]
 ```
@@ -182,12 +191,95 @@ App pushes presence to the widget:
 
 ```mermaid
 flowchart LR
-  Pairing[pairingProvider] --> Bridge[WidgetBridge]
-  Presence[presenceState chatProvider] --> Bridge
-  HealthP[healthProvider] --> Bridge
-  Bridge -->|cortex/widget channel| Native[Native widget bridge]
-  Native --> Store[(cortex_widget prefs)]
-  Store --> Render[Render RemoteViews]
+  Pairing[pairingProvider] --> Pub[WidgetPresenceController]
+  Presence[presenceState chatProvider] --> Pub
+  HealthP[healthProvider] --> Pub
+  Pub --> Bridge[SystemWidgetBridge]
+  Bridge -->|cortex/widget channel| Native[WidgetChannel]
+  Native --> Store[WidgetSnapshot]
+  Store --> Render[CortexWidgetProvider RemoteViews]
+```
+
+### Sequence
+
+Shortcut launch (cold and warm):
+
+```mermaid
+sequenceDiagram
+  participant Launcher
+  participant MainActivity
+  participant LaunchSource as SystemLaunchSource
+  participant LaunchController
+  participant Tabs as tabs.dart / tabProvider
+  participant Shell as HomeShell / PairingScreen
+
+  Launcher->>MainActivity: VIEW cortex://tab/goals
+  MainActivity->>MainActivity: LaunchIntents parses pending tab = goals
+  LaunchSource->>MainActivity: initialTab (cortex/launch)
+  MainActivity-->>LaunchSource: "goals" (consumed once)
+  LaunchSource-->>LaunchController: initial tab id
+  LaunchController->>Tabs: select(HomeTab.goals)
+  alt paired
+    Tabs-->>Shell: HomeShell shows Goals
+  else unpaired
+    Shell-->>Shell: PairingScreen; goals held pending
+    Note over Shell,LaunchController: after pairing saved, pending tab applied once
+  end
+  Note over Launcher,MainActivity: warm tap: onNewIntent -> MainActivity invokes openTab("chat") on Dart
+```
+
+Widget refresh (tap or system update):
+
+```mermaid
+sequenceDiagram
+  participant User
+  participant Provider as CortexWidgetProvider
+  participant Store as WidgetSnapshot
+  participant Client as WidgetHealthClient
+  participant Cortex as GET /health
+
+  User->>Provider: explicit refresh broadcast (or system onUpdate)
+  Provider->>Store: read base_url
+  alt no base_url
+    Store-->>Provider: null
+    Provider-->>User: render Not paired (no request)
+  else paired
+    alt refresh already in flight
+      Provider->>Provider: ignore (single-flight)
+    else
+      Provider->>Provider: goAsync() + render Checking…
+      Provider->>Client: fetch(base_url)
+      Client->>Cortex: GET <baseUrl>/health (no Authorization, 10 s timeout)
+      alt 2xx with status
+        Cortex-->>Client: {status, version}
+        Client->>Store: setWidgetHealth(status, version, now)
+      else timeout / error / non-2xx / malformed
+        Client->>Store: setWidgetHealth(offline, null, now)
+      end
+      Provider->>Store: effectiveHealth()
+      Store-->>Provider: whole record with greater checked_at
+      Provider-->>User: render RemoteViews, finish()
+    end
+  end
+```
+
+App publishes presence to the widget:
+
+```mermaid
+sequenceDiagram
+  participant P as pairing / presence / health providers
+  participant Pub as WidgetPresenceController
+  participant Bridge as SystemWidgetBridge
+  participant Native as WidgetChannel (Kotlin)
+  participant Store as WidgetSnapshot
+  participant Provider as CortexWidgetProvider
+
+  Note over P,Pub: app startup and every change (pairing save/unpair, mascot state, health result)
+  P-->>Pub: base URL? / MascotState / Health result
+  Pub->>Bridge: setPairing(baseUrl?) / setMascotState(state) / setHealth(record)
+  Bridge->>Native: cortex/widget MethodChannel
+  Native->>Store: write owned keys (base_url, mascot_state, app_health_*)
+  Native->>Provider: updateAll(context) -> render RemoteViews from snapshot
 ```
 
 ### State machines
@@ -317,6 +409,201 @@ decided here with its rationale under L-007.
   call and always calls `finish()`; with no base URL it renders `Not paired` and makes no call.
 - **D10 — Scope guard.** No server endpoint, schema or wire change; `/health` is consumed as
   shipped. The snapshot caches presence/health only, never sessions, goals or messages.
+
+## System Architecture
+
+Classification: client-only feature (Dart client + native Android widget) consuming the existing
+unauthenticated `GET /health`; it adds no `cortex.*` server module, no database table, no
+migration and no endpoint. Modular-monolith branch: **FEATURE** on the mobile client's existing
+layered layout (`design`, `src/api`, `src/platform`, `src/state`, `src/storage`, `src/ui`), whose
+only existing fitness contract is `mobile/test/design_system_test.dart`; this phase declares the
+module map and the Dart fitness contracts below (the Python `pyproject.toml` import-linter
+contracts and `guards/` are untouched).
+
+### Module map
+
+The areas below are the source of the model's area boundaries in `## Model`.
+
+| Module / area | Bounded context / role | Published interface | Owns stored data | Depends on |
+|---|---|---|---|---|
+| `design` (`mobile/lib/design/`) | Shared presentation kernel: colours, type, spacing, radii, motion, mascot states, components | `CortexColors`, `CortexSpace`, `CortexRadius`, `CortexSize`, `CortexType`, `CortexMotion`, `Mascot`, `MascotState` | — | — (Flutter only) |
+| `src/api` (`mobile/lib/src/api/`) | Cortex REST/SSE consumer contract | `CortexApi`, `HttpCortexApi`, `Health`, `Session`, `Goal`, `SseParser`, `TurnEvent` | — | — (`http` only) |
+| `src/storage` (`mobile/lib/src/storage/`) | Device pairing | `PairingStore`, `DevicePairingStore`, `Pairing` | `FlutterSharedPreferences` key `cortex.base_url` (plain); `FlutterSecureStorage` key `cortex.token` (keystore) | — (storage plugins only) |
+| `src/platform` (`mobile/lib/src/platform/`) | Native platform seams; the only Dart code allowed to hold a `MethodChannel` | `Haptics`, `HapticsPlatform`, `LaunchSource`, `SystemLaunchSource`, `WidgetBridge`, `SystemWidgetBridge`, `WidgetHealth`, `WidgetHealthStatus` | — (delegates to native; no local storage) | `design` (new edge: `MascotState`), Android native widget (`cortex/launch`, `cortex/widget` contracts) |
+| `src/state` (`mobile/lib/src/state/`) | Application state and coordinators | Riverpod providers, `HomeTab` + shortcut-id mapping (`tabs.dart`), `presenceState` (moved from `ui/presence_mascot.dart`), `LaunchController`, `WidgetPresenceController` | in-memory providers only | `api`, `platform`, `storage`, `design` (new edge: `MascotState`) |
+| `src/ui` (`mobile/lib/src/ui/`) | Screens and presentation | `HomeShell`, `ChatScreen`, `StatusScreen`, `PresenceMascot`, … | — | `design`, `api`, `platform`, `state`, `storage` (no new edge) |
+| `app.dart`, `main.dart` | Composition root and bootstrap | `CortexApp`, `main()` | — | `design`, `state`, `storage`, `ui` |
+| Android native widget (`mobile/android/app/src/main/kotlin/com/cortex/cortex_mobile/`) | Launcher intents + App Widget adapter: `MainActivity` (channel host, launch intent), `LaunchIntents` (URI → tab id), `WidgetChannel` (`cortex/widget` handler), `WidgetSnapshot` (prefs model/store), `CortexWidgetProvider` (receiver, RemoteViews, refresh trigger), `WidgetHealthClient` (single `GET /health` + JSON parse) | Android intents `cortex://tab/<id>`; `cortex/launch` and `cortex/widget` MethodChannels; `ACTION_APPWIDGET_UPDATE` / explicit `ACTION_REFRESH` receiver; owns `res/xml/shortcuts.xml`, `res/xml/cortex_widget_info.xml`, `res/layout/cortex_widget.xml`, token XML, widget PNGs, manifest entries | `cortex_widget` SharedPreferences file (exclusive: base URL, mascot state, app/widget health records) | platform APIs (`RemoteViews`, `HttpURLConnection`, `org.json`, `SharedPreferences`), external `GET /health`; no Dart internals, no `FlutterSecureStorage`, no `FlutterSharedPreferences` |
+| `Cortex API` (`src/cortex/api/`) | Server API, existing and read-only for this feature | `GET /health` → `HealthResponse` (`status`, `version` read by the widget; `components`, `timestamp` ignored) | server Postgres (unchanged) | — (unchanged) |
+
+```mermaid
+flowchart TB
+  main[main.dart] --> app[app.dart]
+  main --> state[src/state]
+  main --> storage[src/storage]
+  app --> ui[src/ui]
+  app --> state
+  app --> design[design]
+  ui --> state
+  ui --> api[src/api]
+  ui --> platform[src/platform]
+  ui --> storage
+  ui --> design
+  state --> api
+  state --> platform
+  state --> storage
+  state --> design
+  platform --> design
+  platform --> native[Android native widget]
+  native --> cortex[GET /health · Cortex API]
+```
+
+`presenceState` moves from `lib/src/ui/presence_mascot.dart` to
+`lib/src/state/presence.dart` so both the UI mascot and the widget publisher read one mapping and
+no `state → ui` edge is created; its two imports (`presence_mascot.dart`, `test/mascot_test.dart`)
+are updated with no behaviour change.
+
+### Endpoint contracts
+
+No endpoint is added or changed. The widget is a new consumer of the existing route:
+
+```text
+GET {baseUrl}/health            (existing; baseUrl kept without trailing slash, path prefix preserved)
+  Auth: none — health_router is mounted before the protected routes and has no get_api_key
+        dependency; the widget sends no Authorization header and no token.
+  Request: no body.
+  Response 200 application/json (HealthResponse):
+    { "status": "healthy" | "unhealthy",
+      "components": { ... },      // ignored by the widget
+      "version": string,          // shown as v<version>
+      "timestamp": ISO-8601 }     // ignored; the widget uses its own checked_at clock
+  Widget error mapping:
+    non-2xx / timeout (10 s connect and read) / transport error / unparsable JSON
+      -> offline (never retried, never a stale healthy)
+```
+
+### Channel contracts
+
+```text
+cortex/launch   (Dart <-> native; MainActivity + SystemLaunchSource)
+  Dart -> native  initialTab() -> String?   // one of "chat" | "goals" | "status" | null;
+                                            // consumed once per activity instance
+  native -> Dart  openTab(tab: String)      // invoked from onNewIntent (singleTop);
+                                            // unknown ids are ignored by Dart
+  Errors: MissingPluginException / PlatformException -> seam returns null / drops the callback
+          (the app still opens on the default Chat tab)
+
+cortex/widget   (Dart -> native, fire-and-forget; WidgetChannel + SystemWidgetBridge)
+  setPairing({ "baseUrl": String? })        // null = unpair -> clearServerState()
+  setMascotState({ "state": String })       // "idle" | "thinking" | "acting" | "error"
+  setHealth({ "status": String,             // "healthy" | "unhealthy" | "offline"
+              "version": String?,           // null unless a 2xx answer carried one
+              "at": int })                  // epoch milliseconds of the app result
+  Returns: void. Native rejects an unknown method with notImplemented and an invalid
+  state/status value with PlatformException, leaving the stored snapshot unchanged; the Dart
+  seam catches PlatformException/MissingPluginException so the app never crashes.
+
+cortex/haptics  (existing, unchanged): isHapticsEnabled() -> bool
+```
+
+### Data model
+
+No server data model changes. One new device store, owned exclusively by the native widget
+module, plus the existing Dart pairing stores (unchanged):
+
+```text
+Android SharedPreferences file: cortex_widget (MODE_PRIVATE; owned by WidgetSnapshot)
+  key                       type      writer (single owning operation)   absent/default
+  base_url                  String?   WidgetChannel.setPairing           absent = unpaired
+  mascot_state              String    WidgetChannel.setMascotState       absent = "idle"
+  app_health_status         String?   WidgetChannel.setHealth            absent = no record
+  app_health_version        String?   WidgetChannel.setHealth            null unless 2xx
+  app_health_checked_at     Long?     WidgetChannel.setHealth            epoch ms
+  widget_health_status      String?   WidgetHealthClient refresh         absent = no record
+  widget_health_version     String?   WidgetHealthClient refresh         null unless 2xx
+  widget_health_checked_at  Long?     WidgetHealthClient refresh         epoch ms
+```
+
+Rules of the store (`WidgetSnapshot`, the only code that touches `cortex_widget`):
+
+- Two health records in disjoint namespaces (`app_health_*` from the Dart `setHealth` call,
+  `widget_health_*` from the native refresh). Each record is written as one whole
+  `{status, version?, checked_at}` in a single `SharedPreferences.edit().commit()`; a mascot or
+  pairing write never rewrites a health record (L-013).
+- `effectiveHealth()` returns the whole record with the greater `checked_at` (exact tie → the
+  widget refresh record wins); it never mixes fields from the two records.
+- `setPairing(null)` calls `clearServerState()`: in one commit it removes `base_url` and both
+  health records; `mascot_state` stays. Pairing stores remain Dart-owned and untouched.
+- The Dart value type `WidgetHealth` carries `status` (`WidgetHealthStatus`: `healthy`,
+  `unhealthy`, `offline`), `version?`, `at`; `WidgetBridge` only ever receives the base URL,
+  `MascotState` and `WidgetHealth` — never `Pairing` and never the token.
+- The widget never reads `FlutterSharedPreferences` or `FlutterSecureStorage`; the token stays
+  in the keystore under `cortex.token`.
+
+### System invariants
+
+| ID | Law | Negation → test | Verified in |
+|---|---|---|---|
+| L1 | Each module in the map is one area with one bounded context; the Dart areas under `mobile/lib/` match the map exactly (no undeclared top-level area). | a new area directory appears under `mobile/lib/`, or a map row has no directory | `mobile/test/architecture_boundaries_test.dart::module_map_matches_lib_layout` |
+| L2 | Mobile modules depend only on the published interfaces of the areas declared in the map; native seams (`Haptics`, `LaunchSource`, `WidgetBridge`) are the only way to the platform. | an import outside the allowed area edges, or a `MethodChannel` outside `lib/src/platform/` | `mobile/test/architecture_boundaries_test.dart::only_allowed_area_edges` |
+| L3 | Each stored datum has one owning module: `src/storage` owns the pairing stores, the native widget module alone reads and writes `cortex_widget`, and no other module touches either store. | a file outside the owner references `cortex_widget`, `FlutterSecureStorage`, `cortex.base_url`, or `cortex.token` | `mobile/test/widget_boundary_test.dart::cortex_widget_owned_by_native_widget` |
+| L4 | The mobile area dependency graph is a DAG with every edge declared in the module map. | any import cycle between areas, or an undeclared edge | `mobile/test/architecture_boundaries_test.dart::no_cyclic_area_imports` |
+| L5 | Cross-module interaction is call-for-answer over explicit contracts (`cortex/launch` request/response, `cortex/widget` writes, `openTab` activity callback, launcher Intents); no hidden state event and no cross-module transaction exists. | Dart writes native prefs directly, native reads Dart stores, or a second module writes widget state | `mobile/test/widget_boundary_test.dart::dart_never_touches_cortex_widget_prefs` |
+| L6 | The shared kernel `lib/design/` imports no module (Flutter only); no domain logic lives in it beyond presentation vocabulary. | `lib/design/**` imports `src/**`, `app.dart` or `main.dart` | `mobile/test/architecture_boundaries_test.dart::design_imports_no_module` |
+| L7 | Feature behaviour is tested through the published seams: launch/widget tests inject fake `LaunchSource`, `WidgetBridge`, `PairingStore`, `CortexApi`; no feature test constructs a real `MethodChannel`. | a feature test constructs `SystemLaunchSource`, `SystemWidgetBridge` or a `MethodChannel` | `mobile/test/architecture_boundaries_test.dart::feature_tests_inject_platform_seams` |
+| D1 | Security — the pairing token never leaves keystore-backed storage for the widget surface: no token key or value in `cortex_widget` prefs, `cortex/widget` payloads, widget resources or Kotlin widget code; the widget sends no `Authorization` header. | a payload carries a token field/value, or Kotlin references `FlutterSecureStorage`, `cortex.token` or `Authorization` | `mobile/test/widget_boundary_test.dart::no_token_in_widget_snapshot` |
+| D2 | Snapshot ownership — `app_health_*` and `widget_health_*` are disjoint key namespaces, each written as one whole record; a mascot or pairing write never rewrites a health record. | a key prefix is written by both paths, or a health write spans records | `mobile/test/widget_boundary_test.dart::snapshot_keys_are_disjoint_by_writer` |
+| D3 | Display health is one whole latest record: the rendered `healthy` / `unhealthy` / `offline` status, version and time come from the record with the greater `checked_at` (tie → widget refresh wins); no field mixing; no record → `Not checked`. | the renderer mixes fields from two records, or shows an older record over a newer one | `mobile/test/widget_boundary_test.dart::effective_health_is_latest_whole_record` |
+| D4 | Pairing gates the widget: with no `base_url` it renders `Not paired`, hides the refresh control and makes no request; unpair clears `base_url` and both health records in one commit while keeping `mascot_state`. | an unpaired widget issues `GET /health`, shows a health value, or leaves a health key after unpair | `mobile/test/widget_controller_test.dart::unpair_clears_widget_server_state_without_token` |
+| D5 | Refresh is bounded and idempotent: one `GET <baseUrl>/health` per trigger (10 s connect/read timeout, no retry/backoff), single-flight (overlapping trigger ignored), no periodic wakeup (`updatePeriodMillis = 0`), path prefix preserved, no `Authorization`; any failure stores `offline` with the attempt time and never a stale value. | a retry or second request per trigger, overlapping requests, a timed poll, or a failure leaves the previous status | `mobile/test/widget_boundary_test.dart::widget_refresh_is_bounded_single_flight_and_unauthenticated` |
+| D6 | Only the existing unauthenticated `GET /health` is consumed; no server route, schema or migration changes; the widget reads only `status` and `version` from `HealthResponse`. | the widget calls another path or sends auth, or `src/cortex/api` gains a route or field for the widget | `mobile/test/widget_boundary_test.dart::health_route_is_unauthenticated` |
+| D7 | Widget rendering is total over its states: every visible state (`Not paired`, `Not checked`, `Checking…`, `healthy`, `unhealthy`, `offline`) has a resource label and a token colour; `Checking…` appears while a refresh is in flight and resolves to a result; the 48 dp target and ellipsis rule never change state. | a state has no label/colour, a refresh leaves `Checking…` forever, or text wraps/pushes the layout | `mobile/test/widget_resources_test.dart::every_widget_state_has_label_and_colour` |
+| D8 | Widget visuals mirror the app design tokens: XML colour, spacing, radius and type values equal `CortexColors.dark` / `CortexSpace` / `CortexRadius` / `CortexType`; mascot pose and ring mapping equals `MascotState`. | any XML token differs from `tokens.dart`, or a mascot state maps to another pose/ring | `mobile/test/widget_resources_test.dart::widget_tokens_match_dart_tokens` |
+| D9 | Shortcut mapping is total and side-effect-free: the three declared shortcuts (`new_chat`, `goals`, `status`) map to `chat` / `goals` / `status`; unknown or missing ids leave the tab unchanged; `New chat` never creates a session or clears the conversation. | a shortcut id or URI is missing or maps to another tab, an unknown id switches tabs, or the shortcut calls `POST /sessions` / `clear()` | `mobile/test/widget_controller_test.dart::launch_routes_every_shortcut_to_its_tab` |
+| D10 | Launch routing covers cold, warm and unpaired starts: `initialTab` is answered and consumed once, warm `onNewIntent` calls `openTab`, and an unpaired start holds the pending tab and applies it once after pairing. | initial tab applied twice, warm intent ignored, or pending tab lost or duplicated after pairing | `mobile/test/widget_controller_test.dart::unpaired_launch_waits_then_lands_on_requested_tab` |
+| D11 | The widget snapshot mirrors the app: every change of pairing base URL, `presenceState(chatProvider)` and `healthProvider` result is pushed to `cortex/widget` (`setPairing`, `setMascotState`, `setHealth`); startup publishes current values. | a provider change leaves the pushed snapshot stale, or startup/pairing save misses a call | `mobile/test/widget_controller_test.dart::publisher_syncs_pairing_mascot_and_health` |
+| D12 | Widget resources respect the touch, asset and declaration rules: both widget PNG copies exist with PNG signature and 256 px long edge, the refresh target is 48 dp, `shortcuts.xml` declares exactly the three entries, and the manifest carries the shortcuts meta-data and widget receiver. | missing or wrong PNG, target below 48 dp, or missing resource declaration | `mobile/test/widget_resources_test.dart::widget_assets_and_touch_target` |
+
+### Architecture notes
+
+- **No server module, contract or migration.** The Python module map and its `pyproject.toml`
+  import-linter fitness contracts are unchanged; `src/cortex/api/routes/health.py` and
+  `schemas.py` are only read. No new dependency is added (`pubspec.yaml` and
+  `android/app/build.gradle.kts` unchanged).
+- **Mobile fitness function.** The new declarations are pinned by plain Dart source-scan tests
+  (same technique as `design_system_test.dart` / `consent_options_test.dart`), run by the
+  existing `flutter test` CI job: `mobile/test/architecture_boundaries_test.dart` checks the
+  module map, allowed edges, acyclicity, the thin shared kernel, channels only in `src/platform`,
+  and that feature tests inject fakes; `widget_boundary_test.dart` and
+  `widget_resources_test.dart` pin the Kotlin boundary and the XML/resources. The implement-loop
+  writes these guards first and proves each new fitness contract red with a control violation in
+  a scratch change (then discards it) before landing the real code.
+- **Two health records, not one shared key (L-013).** Dart's `healthProvider` push and the
+  native widget's own `/health` fetch would otherwise write the same keys and race; they write
+  disjoint `app_health_*` and `widget_health_*` records and the renderer picks the newer whole
+  record by `checked_at`. This refines the key layout of D8 without changing the `setHealth`
+  method signature or the phase-1 UI contract.
+- **Presence mapping moves down one layer.** `presenceState` leaves the UI file for
+  `lib/src/state/presence.dart` so the publisher and `PresenceMascot` share the same function and
+  the dependency graph stays downward (`ui → state`, no `state → ui`). Only the import in
+  `presence_mascot.dart` and `mascot_test.dart` changes.
+- **Concurrency and lifecycle.** `cortex/launch` and `cortex/widget` handlers run on the Android
+  main thread; `WidgetSnapshot` serializes its commits with a single lock and one
+  `edit().commit()` per operation; `CortexWidgetProvider` performs refresh on a
+  `goAsync()` background worker with a single-flight flag, a 10 s connect/read timeout and
+  `finish()` in a `finally`, never retrying. App-side pushes update RemoteViews directly through
+  `CortexWidgetProvider.updateAll(context)`; the explicit, package-scoped, immutable
+  `PendingIntent` refresh broadcast is only for the widget's refresh control.
+- **Base URL handling.** The widget uses the normalized base URL published by the pairing store
+  (scheme present, no trailing slash, path prefix preserved) and appends `/health`, matching
+  `HttpCortexApi._uri` so a server under a path prefix works from both surfaces.
+- **Launch intents.** Static shortcuts and the widget body use explicit intents to
+  `MainActivity` (`cortex://tab/<id>` for shortcuts, plain launcher intent for the widget body);
+  there is no exported deep-link scheme for other apps. `MainActivity` stays `singleTop`; a warm
+  `onNewIntent` invokes `openTab` on Dart, a cold start answers `initialTab` once.
+- **No ADR / no CONTEXT.md change.** The architecture stays inside ADR-0032 (consume the API,
+  one design system, injected seams) and this spec; widget snapshot and health records are
+  feature contracts, not new domain glossary terms.
 
 ## Testing decisions
 
