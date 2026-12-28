@@ -4,10 +4,8 @@
 library;
 
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/widgets.dart';
-import 'package:unifiedpush/unifiedpush.dart';
 
 import '../platform/notifications.dart';
 import '../platform/unified_push.dart';
@@ -18,7 +16,10 @@ bool isUnifiedPushBackground(List<String> args) =>
     args.contains('--unifiedpush-bg');
 
 /// The notification a push payload describes, or null when it is unknown.
-AppNotification? backgroundNotificationFromPayload(String payload) {
+///
+/// The one payload-to-notification mapping: the app's notification center and
+/// the headless background entry point both route through it.
+AppNotification? appNotificationFromPayload(String payload) {
   final incoming = decodeNotificationPayload(payload);
   if (incoming == null) return null;
   final text = notificationText(incoming);
@@ -38,47 +39,27 @@ AppNotification? backgroundNotificationFromPayload(String payload) {
   };
 }
 
-/// Initialize the UnifiedPush callbacks in the background and show each
-/// delivered payload through the local notification gateway; never run the UI.
+/// Start the UnifiedPush registrar in the background and show each delivered
+/// payload through the local notification gateway; never run the UI.
 Future<void> runUnifiedPushBackground({
   PushEndpointRegistrar? registrar,
   NotificationGateway? gateway,
 }) async {
   WidgetsFlutterBinding.ensureInitialized();
   final notifications = gateway ?? LocalNotificationGateway();
-
-  void show(String payload) {
-    final notification = backgroundNotificationFromPayload(payload);
+  final push = registrar ?? UnifiedPushRegistrar();
+  push.onMessage = (payload) {
+    final notification = appNotificationFromPayload(payload);
     if (notification == null) return;
     unawaited(
       notifications.show(notification).catchError((Object _) {
         // Notifications are hints: a failed post ends the background process.
       }),
     );
-  }
-
-  if (registrar != null) {
-    registrar.onMessage = show;
-    try {
-      await registrar.start();
-    } catch (_) {
-      // Best effort: no registrar means nothing to receive.
-    }
-    return;
-  }
-
+  };
   try {
-    await UnifiedPush.initialize(
-      onNewEndpoint: (_, _) {},
-      onRegistrationFailed: (_, _) {},
-      onUnregistered: (_) {},
-      onMessage: (message, _) {
-        if (!message.decrypted) return;
-        show(utf8.decode(message.content, allowMalformed: true));
-      },
-      onTempUnavailable: (_) {},
-    );
+    await push.start();
   } catch (_) {
-    // No distributor or no plugin: the background process exits quietly.
+    // Best effort: no distributor or no plugin means nothing to receive.
   }
 }

@@ -51,8 +51,8 @@ void main() {
     expect(isUnifiedPushBackground(const <String>['--other']), isFalse);
   });
 
-  test('backgroundNotificationFromPayload maps a goal_terminal to an exact AppNotification', () {
-    final notification = backgroundNotificationFromPayload(
+  test('appNotificationFromPayload maps a goal_terminal to an exact AppNotification', () {
+    final notification = appNotificationFromPayload(
       _goalPayload(
         goalId: 'goal-7',
         status: 'failed',
@@ -69,8 +69,8 @@ void main() {
     expect((notification.target as GoalTarget).goalId, 'goal-7');
   });
 
-  test('backgroundNotificationFromPayload maps a consent_pending to an exact AppNotification', () {
-    final notification = backgroundNotificationFromPayload(
+  test('appNotificationFromPayload maps a consent_pending to an exact AppNotification', () {
+    final notification = appNotificationFromPayload(
       _consentPayload(sessionId: 'session-3', toolCallId: 'call-4'),
     );
 
@@ -82,11 +82,11 @@ void main() {
     expect((notification.target as SessionTarget).sessionId, 'session-3');
   });
 
-  test('backgroundNotificationFromPayload ignores unknown and malformed payloads', () {
-    expect(backgroundNotificationFromPayload('{"kind": "goal_progress", "goal_id": "g1"}'), isNull);
-    expect(backgroundNotificationFromPayload('not json'), isNull);
-    expect(backgroundNotificationFromPayload('{"kind": "goal_terminal", "status": "completed"}'), isNull);
-    expect(backgroundNotificationFromPayload('{"kind": "consent_pending", "session_id": "s1"}'), isNull);
+  test('appNotificationFromPayload ignores unknown and malformed payloads', () {
+    expect(appNotificationFromPayload('{"kind": "goal_progress", "goal_id": "g1"}'), isNull);
+    expect(appNotificationFromPayload('not json'), isNull);
+    expect(appNotificationFromPayload('{"kind": "goal_terminal", "status": "completed"}'), isNull);
+    expect(appNotificationFromPayload('{"kind": "consent_pending", "session_id": "s1"}'), isNull);
   });
 
   test('runUnifiedPushBackground wires the injected registrar to the gateway', () async {

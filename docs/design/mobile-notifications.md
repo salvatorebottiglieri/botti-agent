@@ -126,7 +126,7 @@ Client (Dart, `mobile/`):
       404 / error -> leave history as text, composer active; checkingConsent = false
 
  HomeShell.didChangeAppLifecycleState(state) — MODIFIED
-+  presence.set(state) for every state (not only resumed)
++  presence.update(state) for every state (not only resumed)
 +  ref.listen(notificationCenterProvider) -> navigate on a pending tap target
 ```
 
@@ -658,7 +658,7 @@ class NotificationCenter extends Notifier<NotificationCenterState> {
   void onConsentHalted({required String sessionId, required String toolCallId,
       required String question});               // consent:<session>:<tool_call_id>, same key as push
   void onGoalTerminal(Goal goal);
-  void onPushMessage(String payload);            // decode -> gateway; unknown kind ignored
+  void onPushMessage(String payload);            // appNotificationFromPayload -> _notify; unknown kind ignored
   void handleTap(NotificationTarget target);     // sets pendingGoalId / opens the session
   Future<void> consumeLaunchTarget();           // routes the cold-start launch target once
   void clearPendingGoal();                       // HomeShell consumed the goal navigation intent
@@ -670,7 +670,7 @@ final FutureProvider<NotificationPermissionState> notificationPermissionProvider
 
 // mobile/lib/src/notifications/background.dart — UnifiedPush background entrypoint
 bool isUnifiedPushBackground(List<String> args);  // args.contains('--unifiedpush-bg')
-AppNotification? backgroundNotificationFromPayload(String payload);
+AppNotification? appNotificationFromPayload(String payload); // decode + compose -> AppNotification
 Future<void> runUnifiedPushBackground({PushEndpointRegistrar? registrar, NotificationGateway? gateway});
 
 // Modified signatures

@@ -229,10 +229,22 @@ def test_mobile_suite_pins_consent_notification_and_card_witnesses() -> None:
 def test_notifications_tests_enter_through_the_published_interface() -> None:
     """N-19: notification tests use the door, never private modules or internals."""
     tests_dir = ROOT / "tests"
+    scanner = Path(__file__).resolve()
+    private_module_paths = (
+        "cortex.notifications.repository.",
+        "cortex.notifications.publisher.",
+    )
     violations: list[str] = []
     for path in sorted(tests_dir.rglob("*.py")):
         relative = path.relative_to(ROOT).as_posix()
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        source = path.read_text(encoding="utf-8")
+        # A string-path mock such as patch("cortex.notifications.repository.X") evades
+        # the import AST, so scan the raw text too; the scanner itself names the paths.
+        if path.resolve() != scanner:
+            for needle in private_module_paths:
+                if needle in source:
+                    violations.append(f"{relative} references private module path {needle!r}")
+        tree = ast.parse(source, filename=str(path))
         imports_notifications = False
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):

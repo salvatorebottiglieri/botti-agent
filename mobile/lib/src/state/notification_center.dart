@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/cortex_api.dart';
 import '../api/models.dart';
+import '../notifications/background.dart';
 import '../notifications/payload.dart';
 import '../platform/notifications.dart';
 import '../platform/presence.dart';
@@ -274,29 +275,8 @@ class NotificationCenter extends Notifier<NotificationCenterState> {
 
   /// A push payload arrived (from the UnifiedPush registrar).
   void onPushMessage(String payload) {
-    final incoming = decodeNotificationPayload(payload);
-    if (incoming == null) return;
-    final text = notificationText(incoming);
-    switch (incoming) {
-      case GoalTerminalNotification(:final goalId):
-        _notify(
-          AppNotification(
-            key: incoming.key,
-            target: GoalTarget(goalId),
-            title: text.title,
-            body: text.body,
-          ),
-        );
-      case ConsentPendingNotification(:final sessionId):
-        _notify(
-          AppNotification(
-            key: incoming.key,
-            target: SessionTarget(sessionId),
-            title: text.title,
-            body: text.body,
-          ),
-        );
-    }
+    final notification = appNotificationFromPayload(payload);
+    if (notification != null) _notify(notification);
   }
 
   /// A notification was tapped: route it to the session or the goal.

@@ -320,6 +320,7 @@ Fitness-function deltas the implementation carries (all under CI's `uv run lint-
 |---|---|---|
 | `api/cortex_api.dart`, `api/models.dart` | `registerPushSubscription(endpoint, deviceLabel)`, `removePushSubscription(id)`, `pendingConsent(sessionId)` (404 → null); `PushSubscription` and `PendingConsent` parsed leniently | API client |
 | `notifications/payload.dart` | the `NotificationKind` constants, `decodeNotificationPayload(String)` (unknown kind or missing field → null, never throws), `notificationText(...)` composing title and clamped body | pure Dart |
+| `notifications/background.dart` | the `--unifiedpush-bg` headless entrypoint: `isUnifiedPushBackground`, `appNotificationFromPayload` (decoded payload → `AppNotification`, the one mapping the notification center shares), `runUnifiedPushBackground` (starts the UnifiedPush registrar and posts each payload through the gateway) | entry point |
 | `platform/notifications.dart` | `AppNotification`, `NotificationTarget`, `NotificationGateway` interface, `LocalNotificationGateway` (plugin behind the seam), permission read/request/open-system-settings | platform seam |
 | `platform/unified_push.dart` | `PushEndpointRegistrar` interface and `UnifiedPushRegistrar` (UnifiedPush SDK behind the seam) | platform seam |
 | `platform/presence.dart` | `AppPresence` — the `resumed` flag fed by `HomeShell.didChangeAppLifecycleState` | app state |
@@ -515,7 +516,10 @@ introduces; no test needs a device, a server or an ntfy process.
   no approve/deny action; unknown payload kinds and missing fields are ignored; permission
   rationale is shown before the OS request and denied state is shown in Status; pairing
   registers and Unpair removes the subscription; endpoint rotation registers the new endpoint
-  and removes the old subscription so one row remains. One contract
+  and removes the old subscription so one row remains. The background suite
+  (`test/notifications_background_test.dart`) pins the `--unifiedpush-bg` flag check, the shared
+  `appNotificationFromPayload` mapping for both kinds and malformed payloads, and the injected
+  registrar wiring of `runUnifiedPushBackground`. One contract
   test reads the Python payload kinds/fields and `CONSENT_OPTIONS` from source, like
   `test/consent_options_test.dart`.
 - **Server (`pytest`).** Publisher tests with a fake HTTP transport: one POST per endpoint per
