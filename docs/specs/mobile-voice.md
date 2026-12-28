@@ -34,6 +34,26 @@ Approved: 2026-12-28, owner in chat — "Approva piani, review suggerito (Recomm
 | Decision | med |
 | Approved | 2026-12-28, owner in chat — "Approva piani, review suggerito (Recommended)" |
 
+## Product review
+
+Decision: **run** — the feature changes the composer and adds read-aloud controls on completed
+answers, so the user-facing states need a visual review before tickets and program design.
+
+Mockup: `.scratch/product-review/mobile-voice/index.html` — standalone HTML with inline CSS,
+no JavaScript and no external assets. Palette derived from `mobile/lib/design/tokens.dart`
+(`CortexColors.dark`, the app default); layout follows the existing chat screen and 375 dp
+phone width, with a 320 dp / text-scale-2.0 panel for the small-viewport case.
+
+The mockup carries the problem card, success criteria grouped for every persona in the user
+stories (phone user dictating, phone user reading aloud, locale/permission/missing-device user,
+edge-case/accessibility user and developer) and wireframes for: the idle composer with a
+completed-turn Read aloud control; listening with live partial text and a Stop dictation
+control preserving an existing prefix; stopped transcript ready for explicit Send; speaking
+with Stop reading aloud; unavailable/no-recognizer/permission-denied/unsupported-locale/TTS-
+unavailable/loading notices; the empty session and a streaming turn with no read-aloud control;
+and long content at 320 dp with text scale 2.0. The success-criteria checklist also covers the
+empty, loading, error, long-content and small-viewport states explicitly.
+
 ## Problem Statement
 
 The Android client is keyboard-only. On a phone, dictating a message and hearing an answer
