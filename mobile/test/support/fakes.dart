@@ -13,6 +13,7 @@ import 'package:cortex_mobile/src/notifications/payload.dart';
 import 'package:cortex_mobile/src/platform/haptics.dart';
 import 'package:cortex_mobile/src/platform/notifications.dart';
 import 'package:cortex_mobile/src/platform/presence.dart';
+import 'package:cortex_mobile/src/platform/share_intent.dart';
 import 'package:cortex_mobile/src/platform/unified_push.dart';
 import 'package:cortex_mobile/src/storage/pairing_store.dart';
 import 'package:cortex_mobile/src/storage/push_subscription_store.dart';
@@ -70,6 +71,11 @@ class FakeCortexApi implements CortexApi {
 
   /// Set to fail the next session creation, to test the error path.
   CortexApiException? createSessionError;
+
+  /// How many times each session call was made.
+  int createSessionCalls = 0;
+  int endSessionCalls = 0;
+  int resumeSessionCalls = 0;
 
   /// The push registrations seen, in order (upsert by endpoint keeps one row).
   final Map<String, PushSubscription> subscriptionsByEndpoint = <String, PushSubscription>{};
@@ -131,6 +137,7 @@ class FakeCortexApi implements CortexApi {
 
   @override
   Future<Session> createSession() async {
+    createSessionCalls++;
     final error = createSessionError;
     if (error != null) {
       createSessionError = null;
@@ -151,12 +158,16 @@ class FakeCortexApi implements CortexApi {
   }
 
   @override
-  Future<Session> endSession(String sessionId) async =>
-      session = Session(id: sessionId, state: 'ended');
+  Future<Session> endSession(String sessionId) async {
+    endSessionCalls++;
+    return session = Session(id: sessionId, state: 'ended');
+  }
 
   @override
-  Future<Session> resumeSession(String sessionId) async =>
-      session = Session(id: sessionId, state: 'active');
+  Future<Session> resumeSession(String sessionId) async {
+    resumeSessionCalls++;
+    return session = Session(id: sessionId, state: 'active');
+  }
 
   @override
   Future<List<Goal>> listGoals() async => goals;
@@ -389,6 +400,20 @@ AppPresence presenceOf({required bool resumed}) {
   final presence = AppPresence();
   presence.update(resumed ? AppLifecycleState.resumed : AppLifecycleState.paused);
   return presence;
+}
+
+/// A share platform whose pending payload the test sets; one read clears it.
+class FakeSharePlatform implements SharePlatform {
+  FakeSharePlatform({this.payload});
+
+  Map<Object?, Object?>? payload;
+
+  @override
+  Future<Map<Object?, Object?>?> takeSharedContent() async {
+    final next = payload;
+    payload = null;
+    return next;
+  }
 }
 
 /// A haptics platform whose answer the test sets.
