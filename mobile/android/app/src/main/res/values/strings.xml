@@ -3,4 +3,19 @@
     <string name="shortcut_new_chat">New chat</string>
     <string name="shortcut_goals">Goals</string>
     <string name="shortcut_status">Status</string>
+
+    <string name="widget_description">Cortex presence and last health, on your home screen</string>
+    <string name="widget_status_not_paired">Not paired</string>
+    <string name="widget_status_not_checked">Not checked</string>
+    <string name="widget_status_not_checked_hint">tap ↻ to check</string>
+    <string name="widget_status_healthy">healthy</string>
+    <string name="widget_status_unhealthy">unhealthy</string>
+    <string name="widget_status_offline">offline</string>
+    <string name="widget_secondary_format">v%1$s · %2$s</string>
+    <string name="widget_time_format">HH:mm</string>
+    <string name="widget_semantics_idle">Cortex is idle</string>
+    <string name="widget_semantics_thinking">Cortex is thinking</string>
+    <string name="widget_semantics_acting">Cortex is using a tool</string>
+    <string name="widget_semantics_error">Cortex hit an error</string>
+    <string name="widget_content_description">%1$s · %2$s</string>
 </resources>

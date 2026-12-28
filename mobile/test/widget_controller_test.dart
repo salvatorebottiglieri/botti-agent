@@ -3,8 +3,14 @@
 /// The launch source is a fake: these tests never construct a real channel.
 library;
 
+import 'dart:async';
+
 import 'package:cortex_mobile/app.dart';
+import 'package:cortex_mobile/design/mascot.dart';
+import 'package:cortex_mobile/src/api/models.dart';
+import 'package:cortex_mobile/src/api/turn_event.dart';
 import 'package:cortex_mobile/src/platform/launch_source.dart';
+import 'package:cortex_mobile/src/platform/widget_bridge.dart';
 import 'package:cortex_mobile/src/state/chat_controller.dart';
 import 'package:cortex_mobile/src/state/launch_controller.dart';
 import 'package:cortex_mobile/src/state/providers.dart';
@@ -53,6 +59,50 @@ class FakeLaunchSource implements LaunchSource {
   void emitOpenTab(String tabId) => _handler?.call(tabId);
 }
 
+/// A widget bridge the test drives: every push the publisher makes.
+class FakeWidgetBridge implements WidgetBridge {
+  final List<String> calls = <String>[];
+  final List<String?> pairings = <String?>[];
+  final List<MascotState> mascots = <MascotState>[];
+  final List<WidgetHealth> healths = <WidgetHealth>[];
+
+  @override
+  Future<void> setPairing(String? baseUrl) async {
+    calls.add('setPairing');
+    pairings.add(baseUrl);
+  }
+
+  @override
+  Future<void> setMascotState(MascotState state) async {
+    calls.add('setMascotState');
+    mascots.add(state);
+  }
+
+  @override
+  Future<void> setHealth(WidgetHealth health) async {
+    calls.add('setHealth');
+    healths.add(health);
+  }
+}
+
+/// An API whose health answer can be held open or failed on demand.
+class _GatedHealthApi extends FakeCortexApi {
+  Completer<Health>? pending;
+  Object? failure;
+
+  @override
+  Future<Health> health() async {
+    final error = failure;
+    if (error != null) throw error;
+    final gate = pending;
+    if (gate != null) {
+      pending = null;
+      return gate.future;
+    }
+    return super.health();
+  }
+}
+
 /// The app under test, with its container and fakes in hand.
 class _App {
   _App({
@@ -61,6 +111,7 @@ class _App {
     required this.launch,
     required this.api,
     required this.store,
+    required this.bridge,
   });
 
   final WidgetTester tester;
@@ -68,6 +119,7 @@ class _App {
   final FakeLaunchSource launch;
   final FakeCortexApi api;
   final MemoryPairingStore store;
+  final FakeWidgetBridge bridge;
 
   static Future<_App> pump(
     WidgetTester tester, {
@@ -75,15 +127,18 @@ class _App {
     Pairing? pairing,
     FakeCortexApi? api,
     MemoryPairingStore? store,
+    FakeWidgetBridge? bridge,
   }) async {
     final launch = FakeLaunchSource(initial: initialTab);
     final pairingStore = store ?? MemoryPairingStore(pairing);
     final fakeApi = api ?? FakeCortexApi();
+    final widgetBridge = bridge ?? FakeWidgetBridge();
     final container = ProviderContainer(
       overrides: <Override>[
         pairingStoreProvider.overrideWithValue(pairingStore),
         cortexApiProvider.overrideWithValue(fakeApi),
         launchSourceProvider.overrideWithValue(launch),
+        widgetBridgeProvider.overrideWithValue(widgetBridge),
       ],
     );
     addTearDown(container.dispose);
@@ -104,6 +159,7 @@ class _App {
       launch: launch,
       api: fakeApi,
       store: pairingStore,
+      bridge: widgetBridge,
     );
   }
 
@@ -302,6 +358,158 @@ void main() {
       ),
       findsOneWidget,
       reason: 'the conversation is still on screen',
+    );
+  });
+
+  testWidgets('publisher_syncs_pairing_mascot_and_health', (tester) async {
+    final api = FakeCortexApi();
+    final app = await _App.pump(tester, pairing: _pairing, api: api);
+    final bridge = app.bridge;
+
+    // Startup publishes the current pairing, mascot and health.
+    expect(bridge.pairings, isNotEmpty);
+    expect(bridge.pairings.last, _pairing.baseUrl);
+    expect(bridge.mascots, isNotEmpty);
+    expect(bridge.mascots.first, MascotState.idle);
+    expect(bridge.healths, hasLength(1));
+    final startupHealth = bridge.healths.single;
+    expect(startupHealth.status, WidgetHealthStatus.healthy);
+    expect(startupHealth.version, '0.1.0');
+    expect(
+      startupHealth.at.difference(DateTime.now()).abs(),
+      lessThan(const Duration(minutes: 1)),
+    );
+
+    // Mascot transitions follow presenceState(chatProvider).
+    await app.container.read(chatProvider.notifier).send('hello');
+    await pumpFrames(tester, frames: 4);
+    expect(bridge.mascots.last, MascotState.thinking);
+
+    api.emit(const ToolStartEvent(toolName: 'file_read', toolCallId: 'c1'));
+    await pumpFrames(tester);
+    expect(bridge.mascots.last, MascotState.acting);
+
+    api.emit(const TurnErrorEvent(error: 'boom'));
+    await pumpFrames(tester);
+    expect(bridge.mascots.last, MascotState.error);
+    expect(
+      bridge.mascots,
+      containsAllInOrder(<MascotState>[
+        MascotState.idle,
+        MascotState.thinking,
+        MascotState.acting,
+        MascotState.error,
+      ]),
+    );
+
+    // A health refresh pushes the new answer and its version.
+    api.healthResponse = const Health(
+      status: 'unhealthy',
+      components: <String, HealthComponent>{},
+      version: '0.2.0',
+    );
+    await app.container.read(healthProvider.notifier).refresh();
+    await pumpFrames(tester);
+    expect(bridge.healths.last.status, WidgetHealthStatus.unhealthy);
+    expect(bridge.healths.last.version, '0.2.0');
+
+    // Saving a pairing pushes the new base URL.
+    await app.savePairing(
+      const Pairing(baseUrl: 'http://10.0.2.2:9000', token: 'ctx_other'),
+    );
+    expect(bridge.pairings.last, 'http://10.0.2.2:9000');
+
+    // Nothing the bridge saw carries the pairing token.
+    final recorded = <String>[
+      for (final pairing in bridge.pairings) pairing ?? '',
+      for (final health in bridge.healths) '${health.status.name} ${health.version ?? ''}',
+    ];
+    expect(recorded.any((value) => value.contains(_pairing.token)), isFalse);
+    expect(recorded.any((value) => value.toLowerCase().contains('token')), isFalse);
+    expect(recorded.any((value) => value.contains('Authorization')), isFalse);
+  });
+
+  testWidgets('unpair_clears_widget_server_state_without_token', (tester) async {
+    final app = await _App.pump(tester, pairing: _pairing);
+    final bridge = app.bridge;
+    expect(bridge.pairings.last, _pairing.baseUrl);
+    expect(bridge.healths, hasLength(1));
+    final healthCount = bridge.healths.length;
+
+    await app.container.read(pairingProvider.notifier).unpair();
+    await pumpFrames(tester, frames: 4);
+
+    expect(app.store.pairing, isNull);
+    expect(bridge.pairings.length, greaterThanOrEqualTo(2));
+    expect(bridge.pairings.last, isNull, reason: 'unpair pushes a null base URL');
+    expect(
+      bridge.healths.length,
+      healthCount,
+      reason: 'unpair adds no health record after clearing',
+    );
+
+    final recorded = <String>[
+      for (final pairing in bridge.pairings) pairing ?? '',
+      for (final health in bridge.healths) '${health.status.name} ${health.version ?? ''}',
+    ];
+    expect(recorded.any((value) => value.contains(_pairing.token)), isFalse);
+    expect(recorded.any((value) => value.toLowerCase().contains('token')), isFalse);
+    expect(recorded.any((value) => value.contains('Authorization')), isFalse);
+  });
+
+  testWidgets('publisher_keeps_previous_health_while_loading_and_reports_offline_on_error',
+      (tester) async {
+    final api = _GatedHealthApi();
+    final app = await _App.pump(tester, pairing: _pairing, api: api);
+    final bridge = app.bridge;
+
+    expect(bridge.healths, hasLength(1));
+    expect(bridge.healths.single.status, WidgetHealthStatus.healthy);
+
+    final gate = Completer<Health>();
+    api.pending = gate;
+    final refresh = app.container.read(healthProvider.notifier).refresh();
+    await pumpFrames(tester, frames: 3);
+    expect(
+      bridge.healths,
+      hasLength(1),
+      reason: 'loading keeps the previous health record',
+    );
+
+    gate.complete(
+      const Health(
+        status: 'unhealthy',
+        components: <String, HealthComponent>{},
+        version: '0.3.0',
+      ),
+    );
+    await refresh;
+    await pumpFrames(tester, frames: 3);
+    expect(bridge.healths, hasLength(2));
+    expect(bridge.healths.last.status, WidgetHealthStatus.unhealthy);
+    expect(bridge.healths.last.version, '0.3.0');
+
+    api.failure = Exception('health unreachable');
+    await app.container.read(healthProvider.notifier).refresh();
+    await pumpFrames(tester, frames: 3);
+    expect(bridge.healths, hasLength(3));
+    final offline = bridge.healths.last;
+    expect(offline.status, WidgetHealthStatus.offline);
+    expect(offline.version, isNull);
+    expect(
+      offline.at.difference(DateTime.now()).abs(),
+      lessThan(const Duration(minutes: 1)),
+    );
+  });
+
+  testWidgets('unpaired_start_publishes_no_health_record', (tester) async {
+    final app = await _App.pump(tester);
+    expect(app.bridge.pairings, isNotEmpty);
+    expect(app.bridge.pairings.last, isNull);
+    expect(
+      app.bridge.healths,
+      isEmpty,
+      reason: 'an unpaired start has no health record to publish',
     );
   });
 }

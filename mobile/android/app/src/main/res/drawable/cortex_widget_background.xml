@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <corners android:radius="@dimen/cortex_widget_radius_lg" />
+    <solid android:color="@color/cortex_widget_surface" />
+    <stroke
+        android:width="@dimen/cortex_widget_hairline"
+        android:color="@color/cortex_widget_outline" />
+</shape>

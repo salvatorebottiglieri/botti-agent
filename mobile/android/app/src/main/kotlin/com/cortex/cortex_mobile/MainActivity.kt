@@ -8,6 +8,7 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private var pendingTab: String? = null
     private var launchChannel: MethodChannel? = null
+    private var widgetChannel: WidgetChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -40,6 +41,12 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        // Home widget presence mirror (see lib/src/platform/widget_bridge.dart):
+        // one-way writes the native snapshot stores and re-renders.
+        val widget = WidgetChannel(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
+        widgetChannel = widget
+        widget.attach()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -55,6 +62,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        widgetChannel?.detach()
+        widgetChannel = null
         launchChannel?.setMethodCallHandler(null)
         launchChannel = null
         super.cleanUpFlutterEngine(flutterEngine)
