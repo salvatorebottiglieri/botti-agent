@@ -207,7 +207,16 @@ bad token: 401 {'detail': {'error': 'unauthorized', 'detail': 'Invalid API token
 
 - Falsified premise P4: with the server composed as it is today, the list will be empty on a fresh deployment until minion registration writes the Postgres `minions` table. The screen is still correct against the shipped contract and shows the empty state; the wiring gap is reported to the orchestrator as a separate issue and is outside this feature's Review level paths.
 - The server `MinionState` enum has `connecting` / `online` / `away` / `offline`, but the route only ever emits `online` / `offline` (schema default `unknown`); the UI treats `state` as an opaque string with known mappings.
-- `mobile-app.md` § "Not done" lists the minions admin surface as deferred for #236; this feature supersedes that line. The parent spec is not edited in this ticket (its path is outside this feature's Review level paths); a follow-up can move the entry to delivered.
+- `mobile-app.md` § "Not done" lists the minions admin surface as deferred for #236; this feature supersedes that line. The implementation ticket (#270) updates that line as part of delivery (the parent spec is outside this feature's Phase 1 write scope, not outside the implementation).
+
+## Tickets
+
+One tracer-bullet ticket, matching the approved review level (`Tickets: 1`): the surface is one
+vertical slice — API reads, model, providers, Status entry, list, detail, read-only guard and tests —
+and fits one fresh context window. Published as sub-issue #270 of #256 on the GitHub tracker,
+labelled `ready-for-agent`.
+
+- #270 — Android: read-only minions list and detail (Status entry, API reads, read-only guard). Blocked by: none. Delivers the lenient `Minion` model, `listMinions()` / `getMinion(id)` on `CortexApi` and `HttpCortexApi` (plus the test fake), `minionsProvider` / `minionDetailProvider`, the passive Status "Registered minions" entry, the list screen (loading, empty, error, refresh, rows with id/type/version/state/last seen), the detail screen (identity, timeline, IP, metadata, null fallbacks, 404 "Minion not found", refresh), the read-only guard (GET-only recording-transport test, no write controls), the `docs/specs/mobile-app.md` "Not done" line update, and the client/widget/design-system tests. No server change; #257 (server `minions`-table wiring) is separate.
 
 ## Model
 
