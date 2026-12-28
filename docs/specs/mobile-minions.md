@@ -34,6 +34,35 @@ Approved: 2026-12-28, owner in chat — "Approva piani, review suggerito (Recomm
 | Decision | med |
 | Approved | 2026-12-28, owner in chat — "Approva piani, review suggerito (Recommended)" |
 
+## Product review
+
+Phase 2 — product review: run.
+
+Decision: **run** — the feature adds phone UI (a Status entry, the minions list, the minion detail
+and their empty, loading, error and 404 states).
+
+Mockup: `.scratch/product-review/mobile-minions/index.html` (self-contained HTML, no JS, no images,
+no SVG; palette from `mobile/lib/design/tokens.dart` dark ramp and the app's spacing/radii).
+
+The mockup renders the problem card, the success criteria — one or more for each persona in the user
+stories (owner, developer) and one for each edge-case state (empty, loading, error, long content,
+small 320 dp viewport at text scale 2.0) — and ten wireframe panels: (1) the Status screen with the
+new passive Minions entry between Components and Appearance, (2) the populated list in server order
+(id, type, version, state + dot, last seen), (3) the detail with identity, timeline, last known IP
+and metadata, (4) the detail for a partially registered minion (null version / heartbeat / IP, no
+metadata block), (5) the empty state, (6) the error state (401 / 500 / transport) with Try again,
+(7) the loading state, (8) the 404 detail state, (9) the long-content / 320 dp / text-scale-2.0 edge,
+and (10) the read-only boundary table (the two GETs used; token and config routes never called).
+
+Product decisions taken here (copy and placement, within the approved plan): the Status entry is a
+passive "Registered minions" card placed after Components and before Appearance; the list is one card
+per minion with the mono id, "type · version" (or "version unknown"), a dot plus the state word and
+last seen; detail shows the state banner, Identity, Timeline and (only when non-empty) Metadata
+key/value cards; empty copy is "No minions registered" with "A minion appears here once Cortex has a
+registration for it" and Try again; 404 copy is "Minion not found / This minion is no longer
+registered with Cortex" with Back; error shows the server's message and Try again; the read-only
+sentence on the list ("Tokens and config stay in the CLI / admin page") is part of the surface.
+
 ## Problem Statement
 
 The owner carries the phone, and the Android app shows four surfaces — Chat, Sessions, Goals, Status — but nothing about the minions (the laptop/phone/card sensor agents) that feed Cortex. `docs/specs/mobile-app.md` § "Not done" explicitly deferred "the minions admin surface". Today the only way to see which minions are registered, with their type, version, reported state and last heartbeat, is a manual `curl` against `GET /admin/minions` with the API token or the web admin statistics section.

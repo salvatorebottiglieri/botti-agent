@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Product review — mobile-minions (#256)</title>
+<style>
+  :root {
+    /* Page chrome (neutral paper, not the app) */
+    --paper: #f3efec;
+    --paper-card: #ffffff;
+    --ink: #221b18;
+    --ink-soft: #5b4c45;
+    --ink-muted: #726259;
+    --rule: #e0d2c9;
+    /* App dark ramp — mobile/lib/design/tokens.dart (CortexColors.dark) */
+    --canvas: #12100F;
+    --surface: #1B1817;
+    --raised: #241F1E;
+    --outline: #3A3230;
+    --text: #F5EFEA;
+    --text-2: #C4B7B0;
+    --text-3: #9A8E86;
+    --accent: #E0867B;
+    --accent-strong: #F0A197;
+    --accent-soft: #38221F;
+    --on-accent: #1A1010;
+    --success: #6DC79A;
+    --warning: #E7B75B;
+    --danger: #EC7A72;
+    --neutral: #9A8E86;
+    /* App spacing / radii — CortexSpace / CortexRadius */
+    --s-xs: 4px;
+    --s-sm: 8px;
+    --s-md: 12px;
+    --s-lg: 16px;
+    --s-xl: 24px;
+    --r-sm: 8px;
+    --r-md: 12px;
+    --r-lg: 16px;
+    --r-pill: 999px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  .page { max-width: 1120px; margin: 0 auto; padding: 32px 20px 80px; }
+  header.doc { border-bottom: 2px solid var(--ink); padding-bottom: 16px; margin-bottom: 28px; }
+  header.doc h1 { margin: 0 0 6px; font-size: 26px; letter-spacing: -0.01em; }
+  header.doc p { margin: 4px 0 0; color: var(--ink-soft); font-size: 14px; }
+  h2 { font-size: 19px; margin: 34px 0 12px; }
+  h3 { font-size: 15px; margin: 0 0 4px; }
+  .card {
+    background: var(--paper-card);
+    border: 1px solid var(--rule);
+    border-radius: 14px;
+    padding: 20px 22px;
+    margin-bottom: 20px;
+  }
+  .card.problem { border-left: 6px solid var(--accent); }
+  .card.problem p { margin: 8px 0 0; max-width: 82ch; }
+  .caption { color: var(--ink-muted); font-size: 13px; margin: 2px 0 14px; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.92em; background: #f6efe9; padding: 1px 4px; border-radius: 4px; }
+  /* Success criteria */
+  .criteria-group { margin: 0 0 16px; }
+  .criteria-group h4 { margin: 0 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-muted); }
+  ul.checklist { list-style: none; margin: 0; padding: 0; }
+  ul.checklist li { display: flex; gap: 10px; align-items: flex-start; padding: 5px 0; max-width: 94ch; }
+  ul.checklist input { margin-top: 3px; accent-color: var(--ink); }
+  li.met { color: var(--ink-soft); }
+  .tag { display: inline-block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; border: 1px solid var(--rule); border-radius: var(--r-pill); padding: 1px 7px; margin-left: 6px; color: var(--ink-muted); vertical-align: 1px; }
+  /* Panel grid */
+  .panels { display: flex; flex-wrap: wrap; gap: 22px; align-items: flex-start; }
+  .panel { background: var(--paper-card); border: 1px solid var(--rule); border-radius: 14px; padding: 16px; }
+  .panel.wide { flex: 1 1 100%; }
+  .panel .note { color: var(--ink-muted); font-size: 12.5px; margin-top: 10px; max-width: 46ch; }
+  .panel.wide .note { max-width: 96ch; }
+  /* Phone frame — the app's dark ramp */
+  .phone { width: 340px; background: var(--canvas); border: 1px solid var(--outline); border-radius: 30px; padding: 8px; }
+  .phone.small { width: 300px; }
+  .screen { background: var(--canvas); color: var(--text); border-radius: 22px; overflow: hidden; display: flex; flex-direction: column; min-height: 560px; position: relative; }
+  .screen.dense { font-size: 19px; }
+  .statusbar { display: flex; justify-content: space-between; padding: 8px 16px 2px; font-size: 10.5px; color: var(--text-3); letter-spacing: 0.03em; }
+  .appbar { display: flex; align-items: center; gap: 10px; padding: 8px 14px 10px; }
+  .appbar .back { color: var(--text-2); font-size: 16px; }
+  .appbar .title { font-weight: 600; font-size: 15px; }
+  .appbar .sub { font-size: 11px; color: var(--text-3); }
+  .appbar .spacer { flex: 1; }
+  .appbar .action { color: var(--text-2); font-size: 15px; }
+  .content { flex: 1; padding: 4px 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+  .app-surface { background: var(--surface); border: 1px solid var(--outline); border-radius: var(--r-lg); padding: 12px 14px; }
+  .label { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-3); margin-bottom: 6px; }
+  .row { display: flex; align-items: center; gap: 10px; }
+  .row + .row { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--outline); }
+  .row .grow { flex: 1; min-width: 0; }
+  .row .name { font-size: 13.5px; }
+  .row .meta { font-size: 11px; color: var(--text-3); }
+  .row .chev { color: var(--text-3); font-size: 14px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+  .dot.ok { background: var(--success); }
+  .dot.warn { background: var(--warning); }
+  .dot.bad { background: var(--danger); }
+  .dot.off { background: var(--neutral); }
+  .chip { display: inline-block; font-size: 12px; padding: 4px 10px; border-radius: var(--r-pill); border: 1px solid var(--outline); background: var(--raised); color: var(--text); }
+  .chip.ok { border-color: var(--success); color: var(--success); }
+  .chip.off { border-color: var(--neutral); color: var(--text-2); }
+  .btn { display: inline-block; font-size: 13px; padding: 9px 14px; border-radius: var(--r-pill); }
+  .btn.ghost { border: 1px solid var(--outline); color: var(--text-2); }
+  .nav { display: flex; border-top: 1px solid var(--outline); background: var(--canvas); }
+  .nav div { flex: 1; text-align: center; font-size: 10.5px; color: var(--text-3); padding: 9px 0 10px; }
+  .nav div.on { color: var(--accent-strong); }
+  .nav .ic { display: block; width: 16px; height: 16px; border: 1.5px solid currentColor; border-radius: 4px; margin: 0 auto 3px; }
+  .new { outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: 10px; position: relative; }
+  .new-tag { display: inline-block; font-size: 10px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--on-accent); background: var(--accent); border-radius: var(--r-pill); padding: 2px 8px; margin-bottom: 6px; }
+  /* Minions specifics */
+  .minion-id { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; color: var(--text); overflow-wrap: anywhere; }
+  .minion-type { font-size: 11px; color: var(--text-3); }
+  .seen { font-size: 10.5px; color: var(--text-3); text-align: right; flex: none; }
+  .state { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+  .state .word { font-size: 11px; letter-spacing: 0.02em; }
+  .word.online { color: var(--success); }
+  .word.offline { color: var(--text-2); }
+  .state.offline .dot { background: var(--neutral); }
+  .kv { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--outline); font-size: 12.5px; }
+  .kv:last-child { border-bottom: 0; }
+  .kv .k { color: var(--text-3); flex: none; }
+  .kv .v { color: var(--text); text-align: right; overflow-wrap: anywhere; }
+  .kv .v.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+  .kv .v.dim { color: var(--text-2); }
+  .meta-line { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; color: var(--text-2); overflow-wrap: anywhere; }
+  .meta-line + .meta-line { margin-top: 5px; }
+  .spinner { width: 26px; height: 26px; border: 3px solid var(--outline); border-top-color: var(--accent); border-radius: 50%; margin: 0 auto 10px; }
+  .state-box { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 34px 14px; gap: 4px; }
+  .mascot-orb { width: 72px; height: 72px; border-radius: 50%; border: 2px solid var(--outline); display: flex; align-items: center; justify-content: center; color: var(--text-3); font-size: 12px; margin-bottom: 10px; }
+  .mascot-orb.err { border-color: var(--danger); color: var(--danger); }
+  .state-box .headline { font-size: 14px; font-weight: 600; }
+  .state-box .body { font-size: 12px; color: var(--text-2); line-height: 1.45; max-width: 30ch; }
+  .state-box .cta { margin-top: 8px; }
+  .note-line { font-size: 11px; color: var(--text-3); line-height: 1.4; }
+  .banner { border: 1px solid var(--outline); border-left: 4px solid var(--warning); background: var(--raised); border-radius: var(--r-md); padding: 10px 12px; font-size: 12px; color: var(--text-2); }
+  .table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .table th, .table td { text-align: left; border-bottom: 1px solid var(--rule); padding: 6px 8px; vertical-align: top; }
+  .table th { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-muted); }
+  .absent { display: inline-block; border: 1px dashed #c9b8ad; border-radius: 8px; padding: 8px 10px; font-size: 12.5px; color: var(--ink-soft); background: #faf7f4; margin: 4px 6px 4px 0; }
+  .legend { display: flex; gap: 18px; flex-wrap: wrap; font-size: 12.5px; color: var(--ink-muted); margin: 6px 0 14px; }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header class="doc">
+    <h1>Product review — mobile-minions</h1>
+    <p>Issue #256 · Android client (<code>mobile/</code>, ADR-0032) · spec <code>docs/specs/mobile-minions.md</code> · 2026-12-28</p>
+    <p>Palette and geometry: <code>mobile/lib/design/tokens.dart</code> (dark ramp, default theme) and the app's spacing/radii. New pieces carry a dashed accent border and a <strong>NEW</strong> tag. All copy is real copy proposed for the app.</p>
+  </header>
+
+  <!-- ============================== PROBLEM ============================== -->
+  <div class="card problem">
+    <h2>Problem</h2>
+    <p>The Android client shows Chat, Sessions, Goals and Status, but nothing about the minions that feed
+    Cortex. From the phone the owner cannot see which sensor agents are registered, their type or
+    version, whether the server calls them <code>online</code> or <code>offline</code>, or when each
+    was last heard from. Today that means curling <code>GET /admin/minions</code> with the API token
+    from a laptop, or reading the web admin statistics page.</p>
+    <p>The pairing token already reaches both read routes (same flat bearer token as the rest of the
+    API), so no token widening is needed. Two server facts constrain the presentation: the route's
+    <code>state</code> is <code>online</code> whenever any heartbeat exists (no recency window), and
+    <code>minion_version</code> is nullable — the shipped registration path leaves it empty. The phone
+    surface must read the contract as shipped, show the state and last heartbeat verbatim, and stay
+    strictly read-only: no minion token generation or revocation, no config push.</p>
+  </div>
+
+  <!-- ============================== CRITERIA ============================== -->
+  <div class="card criteria">
+    <h2>Success Criteria</h2>
+    <p class="caption">Derived from the 14 user stories and the testing decisions. Every criterion can fail. Only the "holds today" ones are already true and must stay true.</p>
+
+    <div class="criteria-group">
+      <h4>Persona: owner (the person carrying the phone)</h4>
+      <ul class="checklist">
+        <li><input type="checkbox" disabled> <span>Opening Status and tapping <strong>Minions</strong> shows the registered minions from <code>GET /admin/minions</code> with id, type, version and state in the server's order (<code>registered_at DESC</code>).</span></li>
+        <li><input type="checkbox" disabled> <span>Each row shows the server's state word next to a coloured dot (<code>online</code> success, anything else neutral) and a semantics label; state is never conveyed by colour alone.</span></li>
+        <li><input type="checkbox" disabled> <span>Each row shows when the minion was last seen (relative time from <code>last_heartbeat_at</code>, or "never" when null).</span></li>
+        <li><input type="checkbox" disabled> <span>Tapping a row opens the detail for that <code>minion_id</code> with id, type, version, state, registered time, last heartbeat, last known IP and metadata when non-empty.</span></li>
+        <li><input type="checkbox" disabled> <span>Null fields render as "unknown" (version, IP, registered) or "never" (heartbeat); the app never crashes on a missing field and omits the metadata block when empty.</span></li>
+        <li><input type="checkbox" disabled> <span>An empty answer from the server shows "No minions registered" with the explanation and Try again — distinguishable from an error — and the screen says plainly it is read-only with no token/config actions.</span></li>
+        <li><input type="checkbox" disabled> <span>An invalid/revoked token (401), a transport failure or a 500 shows the server's message and Try again; tapping Try again re-fetches and recovers when the server recovers.</span></li>
+        <li><input type="checkbox" disabled> <span>A detail request for a minion removed since the list (404) shows "Minion not found" and a Back action, without a broken screen.</span></li>
+        <li><input type="checkbox" disabled> <span>Pull-to-refresh (list and detail) and the app-bar refresh action re-read the route; nothing polls in the background and opening Status does not fetch minions.</span></li>
+        <li><input type="checkbox" disabled> <span>Building Status makes no minions request (<code>/health</code> stays the only call the app makes on its own).</span></li>
+        <li><input type="checkbox" disabled> <span>Long ids and metadata values wrap without overflow at 320 dp and text scale 2.0; the surface stays readable and every row is at least 48 dp.</span></li>
+      </ul>
+    </div>
+
+    <div class="criteria-group">
+      <h4>Persona: developer</h4>
+      <ul class="checklist">
+        <li><input type="checkbox" disabled> <span>The client adds only <code>listMinions()</code> and <code>getMinion(id)</code>, both GET; a recording-transport test proves no POST/DELETE and no <code>/token</code> or <code>/config</code> path is ever requested.</span></li>
+        <li><input type="checkbox" disabled> <span>Requests hit <code>{base}/admin/minions</code> and <code>{base}/admin/minions/&lt;encoded id&gt;</code> with the existing bearer header and preserve the base-path prefix; a server envelope <code>{"detail":{"error","detail"}}</code> maps to <code>CortexApiException</code> with status, code and message.</span></li>
+        <li><input type="checkbox" disabled> <span>Widget tests cover Status entry, list, detail, empty, loading, error/retry and 404 against the fake API with no device and no server; the new widget files pass the design-system scans (tokens, contrast, no raw numbers).</span></li>
+        <li class="met"><input type="checkbox" disabled checked> <span>No server route, server change, new dependency or database migration enters this feature. <span class="tag">holds today — must stay true</span></span></li>
+      </ul>
+    </div>
+
+    <div class="criteria-group">
+      <h4>Edge-case states</h4>
+      <ul class="checklist">
+        <li><input type="checkbox" disabled> <span><strong>Empty:</strong> a fresh deployment (today the composed server writes the in-memory registry while the route reads Postgres) shows the empty state, not an error and not a spinner forever.</span></li>
+        <li><input type="checkbox" disabled> <span><strong>Loading:</strong> while the list or the detail is in flight the screen shows a loading indicator, never an empty state or stale rows.</span></li>
+        <li><input type="checkbox" disabled> <span><strong>Error:</strong> 401, 500 and transport failures show their message; 404 on detail shows "Minion not found"; all offer a recovery action.</span></li>
+        <li><input type="checkbox" disabled> <span><strong>Long content:</strong> a 64-character minion id and a 200-character metadata value wrap at 320 dp, text scale 2.0, with no horizontal overflow.</span></li>
+        <li><input type="checkbox" disabled> <span><strong>Small viewport:</strong> the Status entry, the list rows, the detail key/value table and the states fit a 320 dp screen without clipping.</span></li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- ============================== WIREFRAMES ============================== -->
+  <h2>Wireframe</h2>
+  <div class="legend">
+    <span><strong>Read-only:</strong> list + detail are GETs; no token or config button exists anywhere.</span>
+    <span><strong>Source of truth:</strong> <code>GET /admin/minions</code> and <code>GET /admin/minions/{minion_id}</code> as shipped.</span>
+  </div>
+
+  <div class="panels">
+
+    <!-- 1. Status entry -->
+    <div class="panel">
+      <h3>1 · Status — Minions entry (NEW)</h3>
+      <p class="caption">A passive card after Components, before Appearance; it makes no request until tapped.</p>
+      <div class="phone">
+        <div class="screen">
+          <div class="statusbar"><span>9:41</span><span>Cortex</span></div>
+          <div class="appbar">
+            <div class="title">Status</div><div class="spacer"></div><div class="action">&#8635;</div>
+          </div>
+          <div class="content">
+            <div class="app-surface">
+              <div class="label">Paired with</div>
+              <div style="font-family:monospace;font-size:12.5px;color:var(--text-2);">http://100.64.0.12:8000</div>
+            </div>
+            <div class="label" style="margin:4px 0 0;">Components</div>
+            <div class="app-surface">
+              <div class="row"><span class="dot ok"></span><div class="grow"><div class="name">database</div><div class="meta">healthy · 3 ms</div></div></div>
+              <div class="row"><span class="dot ok"></span><div class="grow"><div class="name">mqtt</div><div class="meta">healthy · 8 ms</div></div></div>
+              <div class="row"><span class="dot ok"></span><div class="grow"><div class="name">llm</div><div class="meta">healthy · 120 ms</div></div></div>
+            </div>
+            <div class="label" style="margin:4px 0 0;">Minions</div>
+            <div class="app-surface new">
+              <div class="row" style="margin-top:0;padding-top:0;border-top:0;">
+                <div class="grow">
+                  <div class="name">Registered minions</div>
+                  <div class="meta">Which sensors are up, and when they were last seen.</div>
+                </div>
+                <span class="chev">&#8250;</span>
+              </div>
+            </div>
+            <div class="label" style="margin:4px 0 0;">Appearance</div>
+            <div class="app-surface">
+              <div class="row" style="margin-top:0;padding-top:0;border-top:0;">
+                <div class="grow"><div class="name">Light theme</div><div class="meta">Dark is the default.</div></div>
+                <span class="chip off">off</span>
+              </div>
+            </div>
+            <div class="note-line">No analytics and no background traffic: this app calls your Cortex, and /health is the only call it makes on its own.</div>
+          </div>
+          <div class="nav">
+            <div><span class="ic"></span>Chat</div><div><span class="ic"></span>Sessions</div><div><span class="ic"></span>Goals</div><div class="on"><span class="ic"></span>Status</div>
+          </div>
+        </div>
+      </div>
+      <p class="note">The shell keeps its four tabs. The entry is a card, not a fetch: the list loads only when the user taps it.</p>
+    </div>
+
+    <!-- 2. Minions list -->
+    <div class="panel">
+      <h3>2 · Minions list — populated</h3>
+      <p class="caption">Server rows in server order (registered_at DESC). No create/revoke/config controls.</p>
+      <div class="phone">
+        <div class="screen">
+          <div class="statusbar"><span>9:41</span><span>Cortex</span></div>
+          <div class="appbar">
+            <div class="back">&#8249;</div>
+            <div class="title">Minions</div><div class="spacer"></div><div class="action">&#8635;</div>
+          </div>
+          <div class="content">
+            <div class="app-surface">
+              <div class="row" style="margin-top:0;padding-top:0;border-top:0;">
+                <span class="dot ok"></span>
+                <div class="grow">
+                  <div class="minion-id">laptop-minion</div>
+                  <div class="minion-type">laptop · v0.2.0</div>
+                </div>
+                <div class="state">
+                  <span class="word online">online</span>
+                  <div class="seen">2 min ago</div>
+                </div>
+              </div>
+            </div>
+            <div class="app-surface">
+              <div class="row" style="margin-top:0;padding-top:0;border-top:0;">
+                <span class="dot off"></span>
+                <div class="grow">
+                  <div class="minion-id">phone-minion</div>
+                  <div class="minion-type">phone · version unknown</div>
+                </div>
+                <div class="state offline">
+                  <span class="word offline">offline</span>
+                  <div class="seen">never</div>
+                </div>
+              </div>
+            </div>
+            <div class="app-surface">
+              <div class="row" style="margin-top:0;padding-top:0;border-top:0;">
+                <span class="dot ok"></span>
+                <div class="grow">
+                  <div class="minion-id">card-minion</div>
+                  <div class="minion-type">card · v0.1.0</div>
+                </div>
+                <div class="state">
+                  <span class="word online">online</span>
+                  <div class="seen">just now</div>
+                </div>
+              </div>
+            </div>
+            <div class="note-line">Read-only: this screen lists minions and opens their detail. Tokens and config stay in the CLI / admin page.</div>
+          </div>
+        </div>
+      </div>
+      <p class="note">Each row is a 48 dp+ tap target with a semantics label: id, type, version, state, last seen. The list is read-only; there is no FAB.</p>
+    </div>
+
+    <!-- 3. Minion detail -->
+    <div class="panel">
+      <h3>3 · Minion detail — full fields</h3>
+      <p class="caption">Loaded with <code>GET /admin/minions/laptop-minion</code>; refresh action and pull-to-refresh.</p>
+      <div class="phone">
+        <div class="screen">
+          <div class="statusbar"><span>9:41</span><span>Cortex</span></div>
+          <div class="appbar">
+            <div class="back">&#8249;</div>
+            <div class="title" style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:14px;">laptop-minion</div>
+            <div class="spacer"></div><div class="action">&#8635;</div>
+          </div>
+          <div class="content">
+            <div class="app-surface">
+              <div class="row" style="margin-top:0;padding-top:0;border-top:0;">
+                <span class="dot ok"></span>
+                <div class="grow"><div class="name">online</div><div class="meta">reported by the server for this minion</div></div>
+              </div>
+            </div>
+            <div class="label" style="margin:4px 0 0;">Identity</div>
+            <div class="app-surface">
+              <div class="kv"><span class="k">minion_id</span><span class="v mono">laptop-minion</span></div>
+              <div class="kv"><span class="k">type</span><span class="v">laptop</span></div>
+              <div class="kv"><span class="k">version</span><span class="v">0.2.0</span></div>
+              <div class="kv"><span class="k">state</span><span class="v">online</span></div>
+            </div>
+            <div class="label" style="margin:4px 0 0;">Timeline</div>
+            <div class="app-surface">
+              <div class="kv"><span class="k">registered</span><span class="v">3 d ago</span></div>
+              <div class="kv"><span class="k">last heartbeat</span><span class="v">2 min ago</span></div>
+              <div class="kv"><span class="k">last known IP</span><span class="v mono">192.168.1.5</span></div>
+            </div>
+            <div class="label" style="margin:4px 0 0;">Metadata</div>
+            <div class="app-surface">
+              <div class="meta-line">host: laptop</div>
+              <div class="meta-line">sensors: ["screen","keyboard","network","battery"]</div>
+            </div>
+            <div class="note-line">Timestamps are relative, like session activity; the raw value is not required on the phone. The section is omitted when metadata is empty.</div>
+          </div>
+        </div>
+      </div>
+      <p class="note">No "Generate token", "Revoke" or "Push config" buttons: those routes stay on the CLI / admin page.</p>
+    </div>
+
+    <!-- 4. Detail null fallbacks -->
+    <div class="panel">
+      <h3>4 · Detail — null fields and empty metadata</h3>
+      <p class="caption">The same screen for a partially registered minion: null version / heartbeat / IP, no metadata block.</p>
+      <div class="phone">
+        <div class="screen">
+          <div class="statusbar"><span>9:41</span><span>Cortex</span></div>
+          <div class="appbar">
+            <div class="back">&#8249;</div>
+            <div class="title" style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:14px;">phone-minion</div>
+            <div class="spacer"></div><div class="action">&#8635;</div>
+          </div>
+          <div class="content">
+            <div class="app-surface">
+              <div class="row" style="margin-top:0;padding-top:0;border-top:0;">
+                <span class="dot off"></span>
+                <div class="grow"><div class="name">offline</div><div class="meta">no heartbeat recorded yet</div></div>
+              </div>
+            </div>
+            <div class="label" style="margin:4px 0 0;">Identity</div>
+            <div class="app-surface">
+              <div class="kv"><span class="k">minion_id</span><span class="v mono">phone-minion</span></div>
+              <div class="kv"><span class="k">type</span><span class="v">phone</span></div>
+              <div class="kv"><span class="k">version</span><span class="v dim">unknown</span></div>
+              <div class="kv"><span class="k">state</span><span class="v">offline</span></div>
+            </div>
+            <div class="label" style="margin:4px 0 0;">Timeline</div>
+            <div class="app-surface">
+              <div class="kv"><span class="k">registered</span><span class="v">just now</span></div>
+              <div class="kv"><span class="k">last heartbeat</span><span class="v dim">never</span></div>
+              <div class="kv"><span class="k">last known IP</span><span class="v dim">unknown</span></div>
+            </div>
+            <div class="note-line">No Metadata section when the object is empty.</div>
+          </div>
+        </div>
+      </div>
+      <p class="note">Null fallbacks: "unknown" for version / IP / registered, "never" for heartbeat. No blank gaps and no crash.</p>
+    </div>
+
+    <!-- 5. Empty -->
+    <div class="panel">
+      <h3>5 · Minions list — empty (also today's fresh deployment)</h3>
+      <p class="caption">Appears when <code>GET /admin/minions</code> answers <code>[]</code>; honest about what the route reads.</p>
+      <div class="phone">
+        <div class="screen">
+          <div class="statusbar"><span>9:41</span><span>Cortex</span></div>
+          <div class="appbar">
+            <div class="back">&#8249;</div>
+            <div class="title">Minions</div><div class="spacer"></div><div class="action">&#8635;</div>
+          </div>
+          <div class="content">
+            <div class="state-box">
+              <div class="mascot-orb">C</div>
+              <div class="headline">No minions registered</div>
+              <div class="body">A minion appears here once Cortex has a registration for it. Refresh when one has reported in.</div>
+              <div class="cta"><span class="btn ghost">Try again</span></div>
+            </div>
+            <div class="note-line" style="text-align:center;">Read-only: nothing on this screen writes to the server.</div>
+          </div>
+        </div>
+      </div>
+      <p class="note">The empty state is distinct from the error state and offers Try again. It does not claim a minion is "not online" when the table is simply empty.</p>
+    </div>
+
+    <!-- 6. Error -->
+    <div class="panel">
+      <h3>6 · Minions list — error (401 / 500 / transport)</h3>
+      <p class="caption">The server's message, a recovery action, and the mascot's error state.</p>
+      <div class="phone">
+        <div class="screen">
+          <div class="statusbar"><span>9:41</span><span>Cortex</span></div>
+          <div class="appbar">
+            <div class="back">&#8249;</div>
+            <div class="title">Minions</div><div class="spacer"></div><div class="action">&#8635;</div>
+          </div>
+          <div class="content">
+            <div class="state-box">
+              <div class="mascot-orb err">C</div>
+              <div class="headline">The minion list did not load</div>
+              <div class="body">Invalid API token</div>
+              <div class="cta"><span class="btn ghost">Try again</span></div>
+            </div>
+            <div class="banner">The token comes from your pairing settings. If it was revoked, pair the phone again with a valid token.</div>
+          </div>
+        </div>
+      </div>
+      <p class="note">Messages come from <code>CortexApiException.message</code> (<code>detail.detail</code> / <code>detail.error</code> are already unwrapped by the client). No silent failure.</p>
+    </div>
+
+    <!-- 7. Loading -->
+    <div class="panel">
+      <h3>7 · Loading — list and detail</h3>
+      <p class="caption">While the first response is in flight; never an empty state or stale rows.</p>
+      <div class="phone">
+        <div class="screen">
+          <div class="statusbar"><span>9:41</span><span>Cortex</span></div>
+          <div class="appbar">
+            <div class="back">&#8249;</div>
+            <div class="title">Minions</div><div class="spacer"></div><div class="action">&#8635;</div>
+          </div>
+          <div class="content">
+            <div class="state-box">
+              <div class="spinner"></div>
+              <div class="headline">Reading minions…</div>
+              <div class="body">Asking your Cortex for the registered minion list.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="note">Detail uses the same centred indicator until the first response arrives; refresh keeps the current content visible, like the goal detail refresh.</p>
+    </div>
+
+    <!-- 8. Detail 404 -->
+    <div class="panel">
+      <h3>8 · Minion detail — 404 not found</h3>
+      <p class="caption">The minion disappeared between the list and the tap: “Minion not found” plus Back.</p>
+      <div class="phone">
+        <div class="screen">
+          <div class="statusbar"><span>9:41</span><span>Cortex</span></div>
+          <div class="appbar">
+            <div class="back">&#8249;</div>
+            <div class="title" style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:14px;">gone-minion</div>
+            <div class="spacer"></div><div class="action">&#8635;</div>
+          </div>
+          <div class="content">
+            <div class="state-box">
+              <div class="mascot-orb err">C</div>
+              <div class="headline">Minion not found</div>
+              <div class="body">This minion is no longer registered with Cortex.</div>
+              <div class="cta"><span class="btn ghost">Back to the list</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="note">The 404 envelope from the route is <code>{"detail":{"error":"not_found","detail":"Minion not found"}}</code>; the client maps it to <code>CortexApiException(404, code: not_found)</code>.</p>
+    </div>
+
+    <!-- 9. Edge states -->
+    <div class="panel">
+      <h3>9 · Edge — long content at 320 dp, text scale 2.0</h3>
+      <p class="caption">A long id and a long metadata value wrap inside the card; nothing overflows horizontally.</p>
+      <div class="phone small">
+        <div class="screen dense">
+          <div class="statusbar"><span>9:41</span><span>Cortex</span></div>
+          <div class="appbar">
+            <div class="back">&#8249;</div>
+            <div class="title">Minions</div><div class="spacer"></div><div class="action">&#8635;</div>
+          </div>
+          <div class="content">
+            <div class="app-surface">
+              <div class="row" style="margin-top:0;padding-top:0;border-top:0;align-items:flex-start;">
+                <span class="dot ok" style="margin-top:6px;"></span>
+                <div class="grow">
+                  <div class="minion-id">laptop-minion-living-room-desk-with-a-very-long-name</div>
+                  <div class="minion-type">laptop · v0.2.0</div>
+                  <div class="seen" style="text-align:left;margin-top:4px;">online · 2 min ago</div>
+                </div>
+                <span class="chev">&#8250;</span>
+              </div>
+            </div>
+            <div class="label" style="margin:4px 0 0;">Metadata</div>
+            <div class="app-surface">
+              <div class="meta-line">note: a very long free-form value that must wrap inside the card instead of spilling past the right edge at text scale 2.0</div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="note">Text wraps or ellipsizes; both list and detail keep 48 dp touch targets and the design-token spacing.</p>
+    </div>
+
+    <!-- 10. Read-only boundary -->
+    <div class="panel wide">
+      <h3>10 · Read-only boundary — what the surface deliberately does not show</h3>
+      <p class="caption">The client's contract with the shipped routes; nothing here is a UI control.</p>
+      <table class="table">
+        <thead><tr><th>Route</th><th>Used by this surface?</th><th>Why</th></tr></thead>
+        <tbody>
+          <tr><td><code>GET /admin/minions</code></td><td>yes — list</td><td>registered minions with type, version, state, timestamps</td></tr>
+          <tr><td><code>GET /admin/minions/{minion_id}</code></td><td>yes — detail</td><td>full row for one minion, 404 when gone</td></tr>
+          <tr><td><code>POST /admin/minions/{id}/token</code></td><td>no</td><td>token issuance is a write path and stays in the CLI / admin page</td></tr>
+          <tr><td><code>DELETE /admin/minions/{id}/token</code></td><td>no</td><td>revocation is destructive and stays off the phone</td></tr>
+          <tr><td><code>POST /admin/minions/{id}/config</code></td><td>no</td><td>config push is a policy surface the phone does not need to hold</td></tr>
+        </tbody>
+      </table>
+      <div style="margin-top:12px;">
+        <span class="absent">No “New token” button</span>
+        <span class="absent">No “Revoke” action</span>
+        <span class="absent">No config editor</span>
+        <span class="absent">No background poll</span>
+      </div>
+      <p class="note">The pairing token is the same flat bearer token as every other route; no scoping change and no widening from the client. The surface consumes the two GETs as shipped and nothing else.</p>
+    </div>
+
+  </div>
+</div>
+</body>
+</html>
