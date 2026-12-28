@@ -397,3 +397,8 @@ only opens the app on the session and never approves from it (ADR-0032). Scope i
 - Phase 3 must pin: the exact payload field names and the Dart/Python contract test, the ntfy
   service configuration and port on the tailnet, the UnifiedPush Flutter integration seam and
   the subscription route shapes.
+## Approvals
+
+| Target | Approved | Digest | Signature |
+|---|---|---|---|
+| Design answers | 2026-12-28, owner in chat — "ntfy self-hosted (Recommended)" | sha256:38cb0946020562552134bec0e5c28adfa3d0df2596b8360369eba95514b9dfb7 | sig:UlO8cr3BJqY4la7iBbbIS9fSe+LsZwMgOAGdwuMtbBzoeEZDC5cVkKSaqa7MkIVfdUi3uD7cy14khxVyjTW/Bw== |
