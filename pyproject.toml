@@ -219,6 +219,15 @@ protected_modules = [
 ]
 allowed_importers = ["cortex.trace", "cortex.main", "cortex.cli"]
 
+[[tool.importlinter.contracts]]
+name = "execution internals are private to execution"
+type = "protected"
+protected_modules = [
+    "cortex.execution.turns",
+    "cortex.execution.module",
+]
+allowed_importers = ["cortex.execution", "cortex.main", "cortex.cli"]
+
 # Law 6: `shared` holds technical vocabulary and nothing else, so it imports no
 # module at runtime. Its `Fact`/`Rule`/`UsageStats` annotations are type-only and
 # already dropped by `exclude_type_checking_imports` above.
