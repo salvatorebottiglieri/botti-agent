@@ -279,3 +279,8 @@ The states are documented outcomes in the checklist's results table, not code en
 |---|---|---|
 | Q1 | Physical-device verification: how do we handle it? | 2026-12-28, owner in chat — "Sessione prepara, tu provi (Recommended)" |
 
+## Approvals
+
+| Target | Approved | Digest | Signature |
+|---|---|---|---|
+| Design answers | 2026-12-28, owner in chat — "Sessione prepara, tu provi (Recommended)" | sha256:570c4d7e67b260208ffc330ff1001c686c4de3bb84d5f95c319b4f0c19dbf7e4 | sig:rmT7LEW6Uy4nl8IolUwbgIWYdmuwI4SwNEp3ILaO9nrHMgLhzNjiLeUQThizv6TCJTOAiRvHefS/SziZ1MeqDQ== |
