@@ -2,11 +2,15 @@
 /// that belongs to the app's lifecycle.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../design/theme.dart';
 import '../../design/tokens.dart';
+import '../state/chat_controller.dart';
+import '../state/chat_state.dart';
 import '../state/providers.dart';
 import '../state/tabs.dart';
 import 'chat/chat_screen.dart';
@@ -36,13 +40,20 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
   }
 
   /// Coming back to the app: re-read the health, forget the cached haptics
-  /// setting, and pick up a pairing the store may have changed.
+  /// setting, pick up a pairing the store may have changed, and try the resume
+  /// once for a cut or unfinished last turn. Offline leaves the banner.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) return;
     ref.read(hapticsProvider).refresh();
     if (ref.read(pairingProvider).value != null) {
       ref.read(healthProvider.notifier).refresh();
+      final chat = ref.read(chatProvider);
+      final last = chat.lastTurn;
+      if (last != null &&
+          (last.status == TurnStatus.disconnected || last.status == TurnStatus.streaming)) {
+        unawaited(ref.read(chatProvider.notifier).resumeTurn());
+      }
     }
   }
 

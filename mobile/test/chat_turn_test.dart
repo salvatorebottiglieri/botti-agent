@@ -2,13 +2,20 @@
 /// consent cards, the error frame, and the dropped connection.
 library;
 
+import 'dart:async';
+
+import 'package:cortex_mobile/app.dart';
 import 'package:cortex_mobile/design/components.dart';
 import 'package:cortex_mobile/design/mascot.dart';
 import 'package:cortex_mobile/design/theme.dart';
 import 'package:cortex_mobile/src/api/consent.dart';
 import 'package:cortex_mobile/src/api/cortex_api.dart';
+import 'package:cortex_mobile/src/api/models.dart';
 import 'package:cortex_mobile/src/api/turn_event.dart';
+import 'package:cortex_mobile/src/state/chat_controller.dart';
+import 'package:cortex_mobile/src/state/chat_state.dart';
 import 'package:cortex_mobile/src/state/providers.dart';
+import 'package:cortex_mobile/src/storage/history_cache.dart';
 import 'package:cortex_mobile/src/storage/pairing_store.dart';
 import 'package:cortex_mobile/src/ui/chat/chat_screen.dart';
 import 'package:cortex_mobile/src/ui/chat/parts.dart';
@@ -31,6 +38,7 @@ class ChatHarness {
   static Future<ChatHarness> pump(
     WidgetTester tester, {
     FakeCortexApi? api,
+    HistoryCache? historyCache,
     Size size = const Size(420, 880),
     double textScale = 1.0,
   }) async {
@@ -44,6 +52,7 @@ class ChatHarness {
         overrides: <Override>[
           pairingStoreProvider.overrideWithValue(MemoryPairingStore(_pairing)),
           cortexApiProvider.overrideWithValue(fake),
+          historyCacheProvider.overrideWithValue(historyCache ?? MemoryHistoryCache()),
         ],
         child: MaterialApp(
           theme: CortexTheme.dark(),
@@ -75,6 +84,46 @@ class ChatHarness {
   }
 
   String get lastSent => api.sentMessages.last;
+
+  ProviderContainer get container =>
+      ProviderScope.containerOf(tester.element(find.byType(ChatScreen)));
+
+  ChatState get chatState => container.read(chatProvider);
+}
+
+Future<FakeCortexApi> pumpShell(
+  WidgetTester tester,
+  FakeCortexApi api, {
+  HistoryCache? historyCache,
+}) async {
+  tester.view.physicalSize = const Size(420, 900);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: <Override>[
+        pairingStoreProvider.overrideWithValue(MemoryPairingStore(_pairing)),
+        cortexApiProvider.overrideWithValue(api),
+        historyCacheProvider.overrideWithValue(historyCache ?? MemoryHistoryCache()),
+      ],
+      child: const CortexApp(),
+    ),
+  );
+  await pumpFrames(tester, frames: 6);
+  return api;
+}
+
+CachedHistory cachedHistory({
+  required List<Session> sessions,
+  required Map<String, List<CachedTurn>> turns,
+  DateTime? cachedAt,
+}) {
+  return CachedHistory(
+    baseUrl: _pairing.baseUrl,
+    cachedAt: cachedAt ?? DateTime(2026, 12, 28, 14, 2),
+    sessions: sessions,
+    turns: turns,
+  );
 }
 
 /// The send button, which carries a tooltip and its own semantics label.
@@ -366,22 +415,342 @@ void main() {
         (tester) async {
       final chat = await ChatHarness.pump(tester);
       await chat.send('hello');
+      await chat.emit(const TurnOpenedEvent(turnId: 'srv-turn-1', sessionId: 'session-1'));
       await chat.emit(const TextDeltaEvent('Half an answer'));
 
       await chat.api.failStream(const CortexApiException(message: 'connection lost'));
       await pumpFrames(tester);
 
-      expect(find.byType(CortexBanner), findsOneWidget);
       expect(find.text('Reconnect'), findsOneWidget);
+      expect(
+        find.text('The connection dropped mid-turn. The turn is kept; reconnect to continue where it stopped.'),
+        findsOneWidget,
+      );
       expect(hasTextRun(tester, 'Half an answer'), isTrue);
 
       await tester.tap(find.text('Reconnect'));
+      await pumpFrames(tester, frames: 6);
+      expect(chat.api.resumeCalls, 1);
+      expect(chat.api.resumeRequests.single.turnId, 'srv-turn-1');
+      expect(chat.api.resumeRequests.single.after, 2);
+      expect(chat.api.sentMessages, <String>['hello']);
+    });
+
+    testWidgets('reconnect resumes and never resends', (tester) async {
+      final chat = await ChatHarness.pump(tester);
+      await chat.send('hello');
+      await chat.emit(const TurnOpenedEvent(turnId: 'srv-turn-2', sessionId: 'session-1'));
+      await chat.emit(const TextDeltaEvent('Half an answer'));
+
+      await chat.api.failStream(const CortexApiException(message: 'connection lost'));
+      await pumpFrames(tester);
+
+      final streamCalls = chat.api.streamChatCalls;
+      final createCalls = chat.api.createSessionCalls;
+      final sent = List<String>.from(chat.api.sentMessages);
+      chat.api.storedMessages = const <ChatMessage>[
+        ChatMessage(id: 'm1', role: 'user', content: 'hello'),
+        ChatMessage(id: 'm2', role: 'assistant', content: 'Half an answer complete'),
+      ];
+
+      await tester.tap(find.text('Reconnect'));
+      await pumpFrames(tester, frames: 6);
+
+      expect(chat.api.resumeCalls, 1);
+      expect(chat.api.resumeRequests.single.sessionId, 'session-1');
+      expect(chat.api.resumeRequests.single.turnId, 'srv-turn-2');
+      expect(chat.api.resumeRequests.single.after, 2);
+      expect(chat.api.streamChatCalls, streamCalls);
+      expect(chat.api.createSessionCalls, createCalls);
+      expect(chat.api.sentMessages, sent);
+
+      await chat.emit(const TextDeltaEvent(' complete'));
+      await chat.emit(
+        const TurnDoneEvent(
+          finalMessage: 'Half an answer complete',
+          toolCalls: <String>[],
+          iterations: 1,
+        ),
+      );
+      await pumpFrames(tester, frames: 10);
+      await chat.api.endStream();
       await pumpFrames(tester, frames: 4);
-      expect(chat.api.sentMessages, <String>['hello', 'hello']);
+
+      expect(find.text('hello'), findsOneWidget);
+      expect(tester.widgetList<TextRun>(find.byType(TextRun)).length, 1);
+      expect(hasTextRun(tester, 'Half an answer complete'), isTrue);
+      expect(chat.api.getSessionCalls, 1);
+    });
+
+    testWidgets('no_resumable_turn reconciles from history', (tester) async {
+      final cache = MemoryHistoryCache();
+      final chat = await ChatHarness.pump(tester, historyCache: cache);
+      await chat.send('hello');
+      await chat.emit(const TurnOpenedEvent(turnId: 'srv-gone', sessionId: 'session-1'));
+      await chat.emit(const TextDeltaEvent('Unconfirmed tail'));
+
+      await chat.api.failStream(const CortexApiException(message: 'connection lost'));
+      await pumpFrames(tester);
+
+      chat.api.storedMessages = const <ChatMessage>[
+        ChatMessage(id: 'm1', role: 'user', content: 'hello'),
+      ];
+      chat.api.resumeError = const CortexApiException(
+        message: 'The server no longer holds this turn',
+        statusCode: 404,
+        code: 'no_resumable_turn',
+      );
+
+      await tester.tap(find.text('Reconnect'));
+      await pumpFrames(tester, frames: 10);
+
+      expect(chat.api.resumeCalls, 1);
+      expect(chat.api.getSessionCalls, 1);
+      expect(chat.api.sentMessages, <String>['hello']);
+      expect(find.text('hello'), findsOneWidget);
+      expect(hasTextRun(tester, 'Unconfirmed tail'), isFalse);
+      expect(
+        find.text('Interrupted — the server no longer holds this turn'),
+        findsOneWidget,
+      );
+
+      final cached = cache.history!.turns['session-1']!;
+      expect(cached.last.status, TurnStatus.incomplete);
+      expect(cached.last.note, 'Interrupted — the server no longer holds this turn');
+      expect(cached.last.parts.whereType<TextPart>(), isEmpty);
+    });
+
+    testWidgets('resuming moves on the first replayed frame', (tester) async {
+      final chat = await ChatHarness.pump(tester);
+      await chat.send('hello');
+      await chat.emit(const TurnOpenedEvent(turnId: 'srv-turn-3', sessionId: 'session-1'));
+      await chat.emit(const TextDeltaEvent('Half'));
+      await chat.api.failStream(const CortexApiException(message: 'connection lost'));
+      await pumpFrames(tester);
+
+      await tester.tap(find.text('Reconnect'));
+      await pumpFrames(tester, frames: 4);
+
+      expect(find.textContaining('Resuming the turn'), findsOneWidget);
+      final field = tester.widget<TextField>(find.byType(TextField));
+      expect(field.enabled, isFalse);
+      expect(field.decoration?.hintText, 'Resuming…');
+      expect(tester.widget<IconButton>(sendButtonFinder()).onPressed, isNull);
+      expect(chat.chatState.lastTurn!.status, TurnStatus.resuming);
+
+      await chat.emit(const TextDeltaEvent(' answer'));
+      await pumpFrames(tester, frames: 4);
+
+      expect(find.textContaining('Resuming the turn'), findsNothing);
+      expect(chat.chatState.lastTurn!.status, TurnStatus.streaming);
+      expect(hasTextRun(tester, 'Half answer'), isTrue);
+    });
+
+    testWidgets('an immediate terminal replay moves resuming straight to complete',
+        (tester) async {
+      final chat = await ChatHarness.pump(tester);
+      await chat.send('hello');
+      await chat.emit(const TurnOpenedEvent(turnId: 'srv-turn-4', sessionId: 'session-1'));
+      await chat.emit(const TextDeltaEvent('Half'));
+      await chat.api.failStream(const CortexApiException(message: 'connection lost'));
+      await pumpFrames(tester);
+
+      await tester.tap(find.text('Reconnect'));
+      await pumpFrames(tester, frames: 4);
+      expect(chat.chatState.lastTurn!.status, TurnStatus.resuming);
+
+      await chat.emit(
+        const TurnDoneEvent(
+          finalMessage: 'Half complete',
+          toolCalls: <String>[],
+          iterations: 1,
+        ),
+      );
+      await pumpFrames(tester, frames: 8);
+
+      expect(find.textContaining('Resuming the turn'), findsNothing);
+      expect(chat.chatState.lastTurn!.status, TurnStatus.complete);
+      expect(find.textContaining('1 iteration · no tools'), findsOneWidget);
+    });
+
+    testWidgets('cached turns show the saved banner until the server answers',
+        (tester) async {
+      final gate = Completer<void>();
+      final api = FakeCortexApi(
+        session: const Session(id: 'session-1', state: 'active'),
+        storedMessages: const <ChatMessage>[
+          ChatMessage(id: 'm1', role: 'user', content: 'hello'),
+          ChatMessage(id: 'm2', role: 'assistant', content: 'server answer'),
+        ],
+      )..getSessionGate = gate;
+      final cache = MemoryHistoryCache(
+        cachedHistory(
+          cachedAt: DateTime(2026, 12, 28, 14, 2),
+          sessions: const <Session>[Session(id: 'session-1', state: 'active')],
+          turns: <String, List<CachedTurn>>{
+            'session-1': <CachedTurn>[
+              const CachedTurn(
+                turnId: 'turn-cached',
+                userMessage: 'hello',
+                status: TurnStatus.complete,
+                parts: <TurnPart>[TextPart(id: 'cached-text', text: 'cached answer')],
+              ),
+            ],
+          },
+        ),
+      );
+      final chat = await ChatHarness.pump(tester, api: api, historyCache: cache);
+
+      final opening = chat.container.read(chatProvider.notifier).openSession('session-1');
+      await pumpFrames(tester);
+      expect(find.textContaining('Saved state'), findsOneWidget);
+      expect(find.textContaining('last synced 14:02'), findsOneWidget);
+      expect(hasTextRun(tester, 'cached answer'), isTrue);
+
+      gate.complete();
+      await opening;
+      await pumpFrames(tester, frames: 6);
+
+      expect(find.textContaining('Saved state'), findsNothing);
+      expect(hasTextRun(tester, 'server answer'), isTrue);
+    });
+
+    testWidgets('an answered ask card survives a resume', (tester) async {
+      final api = FakeCortexApi(
+        session: const Session(id: 'session-1', state: 'active'),
+        storedMessages: const <ChatMessage>[
+          ChatMessage(id: 'm1', role: 'user', content: 'push the branch'),
+          ChatMessage(id: 'm2', role: 'assistant', content: 'pushed it'),
+        ],
+      );
+      final cache = MemoryHistoryCache(
+        cachedHistory(
+          sessions: const <Session>[Session(id: 'session-1', state: 'active')],
+          turns: <String, List<CachedTurn>>{
+            'session-1': <CachedTurn>[
+              const CachedTurn(
+                turnId: 'turn-card',
+                serverTurnId: 'srv-card',
+                lastSeq: 2,
+                userMessage: 'push the branch',
+                status: TurnStatus.disconnected,
+                parts: <TurnPart>[
+                  AskUserPart(
+                    id: 'ask-cached',
+                    question: 'Which day?',
+                    options: <String>['today', 'tomorrow'],
+                    answer: 'tomorrow',
+                  ),
+                  ConsentPart(
+                    id: 'consent-cached',
+                    toolName: 'shell',
+                    toolCallId: 'call-9',
+                    question: 'Run git push?',
+                    options: <String>['approve', 'approve for this session', 'deny'],
+                    answer: 'approve',
+                  ),
+                ],
+              ),
+            ],
+          },
+        ),
+      );
+      final chat = await ChatHarness.pump(tester, api: api, historyCache: cache);
+
+      await chat.container.read(chatProvider.notifier).openSession('session-1');
+      await pumpFrames(tester, frames: 6);
+      expect(api.resumeCalls, 1);
+      expect(api.resumeRequests.single.turnId, 'srv-card');
+
+      await chat.emit(const TextDeltaEvent('pushed it'));
+      await chat.emit(
+        const TurnDoneEvent(
+          finalMessage: 'pushed it',
+          toolCalls: <String>[],
+          iterations: 1,
+        ),
+      );
+      await pumpFrames(tester, frames: 10);
+
+      expect(find.byType(AskUserCard), findsOneWidget);
+      expect(find.byType(ConsentCardView), findsOneWidget);
+      expect(find.text('Answer sent: tomorrow'), findsOneWidget);
+      expect(find.text('Answer sent: approve'), findsOneWidget);
+    });
+
+    testWidgets('app resume attempts the resume once', (tester) async {
+      final api = FakeCortexApi();
+      await pumpShell(tester, api);
+      await tester.enterText(find.byType(TextField), 'hello');
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send message'));
+      await pumpFrames(tester, frames: 3);
+      api.emit(const TurnOpenedEvent(turnId: 'srv-turn-5', sessionId: 'session-1'));
+      await pumpFrames(tester);
+      api.emit(const TextDeltaEvent('Half'));
+      await pumpFrames(tester);
+      await api.failStream(const CortexApiException(message: 'connection lost'));
+      await pumpFrames(tester, frames: 4);
+      expect(find.text('Reconnect'), findsOneWidget);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await pumpFrames(tester, frames: 6);
+      expect(api.resumeCalls, 1);
+      expect(find.textContaining('Resuming the turn'), findsOneWidget);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await pumpFrames(tester, frames: 6);
+      expect(api.resumeCalls, 1);
+    });
+
+    testWidgets('app resume offline leaves the reconnect banner', (tester) async {
+      final api = FakeCortexApi();
+      await pumpShell(tester, api);
+      await tester.enterText(find.byType(TextField), 'hello');
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send message'));
+      await pumpFrames(tester, frames: 3);
+      api.emit(const TurnOpenedEvent(turnId: 'srv-turn-6', sessionId: 'session-1'));
+      await pumpFrames(tester);
+      api.emit(const TextDeltaEvent('Half'));
+      await pumpFrames(tester);
+      await api.failStream(const CortexApiException(message: 'connection lost'));
+      await pumpFrames(tester, frames: 4);
+      api.resumeError = const CortexApiException(message: 'connection refused');
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await pumpFrames(tester, frames: 8);
+
+      expect(api.resumeCalls, 1);
+      expect(find.text('Reconnect'), findsOneWidget);
+      expect(hasTextRun(tester, 'Half'), isTrue);
     });
   });
 
   group('layout', () {
+    testWidgets('banners wrap at 320 dp and text scale 2.0 without overflow',
+        (tester) async {
+      final chat = await ChatHarness.pump(
+        tester,
+        size: const Size(320, 640),
+        textScale: 2.0,
+      );
+      await chat.send('hello');
+      await chat.emit(const TurnOpenedEvent(turnId: 'srv-layout', sessionId: 'session-1'));
+      await chat.emit(const TextDeltaEvent('Half'));
+      await chat.api.failStream(const CortexApiException(message: 'connection lost'));
+      await pumpFrames(tester, frames: 6);
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Reconnect'), findsOneWidget);
+      await tester.ensureVisible(find.text('Reconnect'));
+      await tester.pump();
+      await tester.tap(find.text('Reconnect'));
+      await pumpFrames(tester, frames: 6);
+      expect(tester.takeException(), isNull);
+      expect(find.textContaining('Resuming the turn'), findsOneWidget);
+    });
+
     testWidgets('text scale 2.0 on a 320 dp screen does not overflow', (tester) async {
       final chat = await ChatHarness.pump(
         tester,

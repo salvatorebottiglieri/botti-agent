@@ -152,8 +152,8 @@ class StatusScreen extends ConsumerWidget {
         backgroundColor: context.cortex.surfaceRaised,
         title: const Text('Unpair this phone?'),
         content: const Text(
-          'The address and the token are deleted from this device. '
-          'You can pair again with the same token.',
+          'Unpairing removes the server address, the token and every saved '
+          'session and message on this device.',
         ),
         actions: [
           TextButton(

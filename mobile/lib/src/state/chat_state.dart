@@ -27,10 +27,14 @@ enum TurnStatus {
 
   /// The transport failed mid-stream. The turn is kept and the reconnect is
   /// explicit.
-  disconnected;
+  disconnected,
+
+  /// The resume stream is open, before its first replayed frame.
+  resuming;
 
   /// Whether the composer should offer to send.
-  bool get acceptsInput => this != TurnStatus.streaming;
+  bool get acceptsInput =>
+      this != TurnStatus.streaming && this != TurnStatus.resuming;
 }
 
 /// One visual part of an assistant turn.
@@ -191,10 +195,18 @@ class Turn {
     this.thinking = false,
     this.done,
     this.note,
+    this.serverTurnId,
+    this.lastSeq = 0,
   });
 
   final String id;
   final String userMessage;
+
+  /// The server's turn id from the opening `turn` frame, needed to resume.
+  final String? serverTurnId;
+
+  /// The highest SSE `id:` seq received for this turn.
+  final int lastSeq;
   final List<TurnPart> parts;
 
   /// The model's reasoning for this turn, stripped out of the text it streamed.
@@ -211,6 +223,8 @@ class Turn {
   final String? note;
 
   bool get streaming => status == TurnStatus.streaming;
+
+  bool get resuming => status == TurnStatus.resuming;
 
   bool get awaitingAnswer => status == TurnStatus.awaitingAnswer;
 
@@ -250,6 +264,9 @@ class Turn {
     bool? thinking,
     DoneInfo? done,
     String? note,
+    bool clearNote = false,
+    String? serverTurnId,
+    int? lastSeq,
   }) {
     return Turn(
       id: id,
@@ -259,7 +276,9 @@ class Turn {
       status: status ?? this.status,
       thinking: thinking ?? this.thinking,
       done: done ?? this.done,
-      note: note ?? this.note,
+      note: clearNote ? null : (note ?? this.note),
+      serverTurnId: serverTurnId ?? this.serverTurnId,
+      lastSeq: lastSeq ?? this.lastSeq,
     );
   }
 
@@ -280,6 +299,9 @@ class ChatState {
     this.turns = const <Turn>[],
     this.historyLoading = false,
     this.error,
+    this.stale = false,
+    this.cachedAt,
+    this.unauthorized = false,
   });
 
   /// Null until the first message creates one.
@@ -293,15 +315,27 @@ class ChatState {
   /// A session-level failure (could not open or create the session).
   final String? error;
 
+  /// Cached state rendered without a successful server answer.
+  final bool stale;
+
+  /// When the rendered cache was last written.
+  final DateTime? cachedAt;
+
+  /// The server answered 401: a pairing problem, never a cache wipe.
+  final bool unauthorized;
+
   Turn? get lastTurn => turns.isEmpty ? null : turns.last;
 
   bool get streaming => lastTurn?.streaming ?? false;
+
+  bool get resuming => lastTurn?.resuming ?? false;
 
   bool get awaitingAnswer => lastTurn?.awaitingAnswer ?? false;
 
   bool get ended => sessionState == 'ended';
 
-  bool get canSend => !streaming && !ended && !historyLoading;
+  bool get canSend =>
+      !streaming && !resuming && !ended && !historyLoading;
 
   String? get lastUserMessage => turns.isEmpty ? null : turns.last.userMessage;
 
@@ -312,6 +346,10 @@ class ChatState {
     bool? historyLoading,
     String? error,
     bool clearError = false,
+    bool? stale,
+    DateTime? cachedAt,
+    bool clearCachedAt = false,
+    bool? unauthorized,
   }) {
     return ChatState(
       sessionId: sessionId ?? this.sessionId,
@@ -319,6 +357,9 @@ class ChatState {
       turns: turns ?? this.turns,
       historyLoading: historyLoading ?? this.historyLoading,
       error: clearError ? null : (error ?? this.error),
+      stale: stale ?? this.stale,
+      cachedAt: clearCachedAt ? null : (cachedAt ?? this.cachedAt),
+      unauthorized: unauthorized ?? this.unauthorized,
     );
   }
 

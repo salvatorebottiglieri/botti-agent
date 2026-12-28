@@ -14,6 +14,14 @@ sealed class TurnEvent {
   const TurnEvent();
 }
 
+/// The turn opened: the server's turn id and the session it belongs to.
+final class TurnOpenedEvent extends TurnEvent {
+  const TurnOpenedEvent({required this.turnId, required this.sessionId});
+
+  final String turnId;
+  final String sessionId;
+}
+
 /// The loop is working on an iteration. It carries a placeholder, not the
 /// model's reasoning.
 final class ThinkingEvent extends TurnEvent {
@@ -125,6 +133,7 @@ TurnEvent? decodeTurnEvent(SseFrame frame) {
       : const <String>[];
 
   return switch (frame.event) {
+    'turn' => TurnOpenedEvent(turnId: str('turn_id'), sessionId: str('session_id')),
     'thinking' => ThinkingEvent(str('message')),
     'text' => TextDeltaEvent(str('delta')),
     'tool_start' => ToolStartEvent(

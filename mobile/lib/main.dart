@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app.dart';
 import 'src/state/providers.dart';
+import 'src/storage/history_cache.dart';
 import 'src/storage/pairing_store.dart';
 
 Future<void> main() async {
@@ -23,17 +24,27 @@ Future<void> main() async {
     ),
   );
 
-  PairingStore store;
+  SharedPreferences? preferences;
   try {
-    store = DevicePairingStore(preferences: await SharedPreferences.getInstance());
+    preferences = await SharedPreferences.getInstance();
   } catch (_) {
-    // Storage unavailable: the app still runs, unpaired, and says so.
-    store = DevicePairingStore();
+    // Storage unavailable: the app still runs, unpaired and without a cache.
+    preferences = null;
   }
+
+  final PairingStore store = preferences != null
+      ? DevicePairingStore(preferences: preferences)
+      : DevicePairingStore();
+  final HistoryCache historyCache = preferences != null
+      ? SharedPreferencesHistoryCache(preferences: preferences)
+      : SharedPreferencesHistoryCache();
 
   runApp(
     ProviderScope(
-      overrides: [pairingStoreProvider.overrideWithValue(store)],
+      overrides: [
+        pairingStoreProvider.overrideWithValue(store),
+        historyCacheProvider.overrideWithValue(historyCache),
+      ],
       child: const CortexApp(),
     ),
   );

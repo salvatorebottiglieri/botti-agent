@@ -1,6 +1,14 @@
 /// Small formatters shared by screens: durations, relative times, tool names.
 library;
 
+/// A wall-clock time as `HH:mm`, in the device's local timezone.
+String formatClock(DateTime? time) {
+  if (time == null) return '';
+  final local = time.toLocal();
+  String two(int value) => value.toString().padLeft(2, '0');
+  return '${two(local.hour)}:${two(local.minute)}';
+}
+
 /// A tool's execution time: milliseconds under a second, seconds above it.
 String formatDuration(double? milliseconds) {
   if (milliseconds == null) return '';

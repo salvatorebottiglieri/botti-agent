@@ -10,6 +10,7 @@ import 'package:cortex_mobile/src/api/cortex_api.dart';
 import 'package:cortex_mobile/src/api/models.dart';
 import 'package:cortex_mobile/src/api/turn_event.dart';
 import 'package:cortex_mobile/src/platform/haptics.dart';
+import 'package:cortex_mobile/src/storage/history_cache.dart';
 import 'package:cortex_mobile/src/storage/pairing_store.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -30,6 +31,32 @@ class MemoryPairingStore implements PairingStore {
 
   @override
   Future<void> clear() async => _pairing = null;
+}
+
+/// An in-memory `HistoryCache`.
+class MemoryHistoryCache implements HistoryCache {
+  MemoryHistoryCache([this._history]);
+
+  CachedHistory? _history;
+  int saves = 0;
+  int clears = 0;
+
+  CachedHistory? get history => _history;
+
+  @override
+  Future<CachedHistory?> load() async => _history;
+
+  @override
+  Future<void> save(CachedHistory history) async {
+    _history = history;
+    saves++;
+  }
+
+  @override
+  Future<void> clear() async {
+    _history = null;
+    clears++;
+  }
 }
 
 /// The API, answering from canned data and driven by the test for the stream.
@@ -65,30 +92,75 @@ class FakeCortexApi implements CortexApi {
   /// Set to fail the next session creation, to test the error path.
   CortexApiException? createSessionError;
 
-  StreamController<TurnEvent>? _stream;
+  /// Set to fail session reads, to simulate being offline.
+  CortexApiException? getSessionError;
 
-  /// The live turn stream, for the test to emit frames into.
-  StreamController<TurnEvent> get stream {
-    final controller = _stream;
-    if (controller == null) {
-      throw StateError('No turn was started: send a message first.');
-    }
-    return controller;
+  /// Set to fail the sessions list, to simulate being offline.
+  CortexApiException? listSessionsError;
+
+  /// Set to fail the resume request before any frame.
+  CortexApiException? resumeError;
+
+  /// When set, `getSession` waits for this gate before answering.
+  Completer<void>? getSessionGate;
+
+  /// Call counters for the re-wire assertions.
+  int createSessionCalls = 0;
+  int streamChatCalls = 0;
+  int resumeCalls = 0;
+  int getSessionCalls = 0;
+
+  /// The resume requests, in order.
+  final List<({String sessionId, String turnId, int after})> resumeRequests =
+      <({String sessionId, String turnId, int after})>[];
+
+  StreamController<TurnFrame>? _stream;
+  StreamController<TurnFrame>? _resumeStream;
+  int _seq = 0;
+
+  StreamController<TurnFrame> get _active {
+    final resume = _resumeStream;
+    if (resume != null && !resume.isClosed) return resume;
+    final stream = _stream;
+    if (stream != null && !stream.isClosed) return stream;
+    throw StateError('No turn was started: send a message first.');
   }
 
-  bool get streaming => _stream != null && !_stream!.isClosed;
+  /// The live turn stream, for the test to emit frames into.
+  StreamController<TurnFrame> get stream => _active;
+
+  bool get streaming {
+    final stream = _stream;
+    final resume = _resumeStream;
+    return (stream != null && !stream.isClosed) || (resume != null && !resume.isClosed);
+  }
 
   /// Emit one event of the current turn.
-  void emit(TurnEvent event) => stream.add(event);
+  void emit(TurnEvent event, {int? seq}) {
+    _active.add(TurnFrame(event: event, seq: seq ?? ++_seq));
+  }
 
   /// Close the current stream without a `done` frame.
   Future<void> endStream() async {
+    final resume = _resumeStream;
+    if (resume != null && !resume.isClosed) {
+      await resume.close();
+      _resumeStream = null;
+      return;
+    }
     await _stream?.close();
     _stream = null;
   }
 
   /// Fail the current stream as a transport error would.
   Future<void> failStream(Object error) async {
+    final resume = _resumeStream;
+    if (resume != null && !resume.isClosed) {
+      resume.addError(error);
+      await resume.close();
+      _resumeStream = null;
+      return;
+    }
     _stream?.addError(error);
     await _stream?.close();
     _stream = null;
@@ -99,6 +171,7 @@ class FakeCortexApi implements CortexApi {
 
   @override
   Future<Session> createSession() async {
+    createSessionCalls++;
     final error = createSessionError;
     if (error != null) {
       createSessionError = null;
@@ -108,10 +181,19 @@ class FakeCortexApi implements CortexApi {
   }
 
   @override
-  Future<List<Session>> listSessions({int limit = 20}) async => sessions;
+  Future<List<Session>> listSessions({int limit = 20}) async {
+    final error = listSessionsError;
+    if (error != null) throw error;
+    return sessions;
+  }
 
   @override
   Future<SessionConversation> getSession(String sessionId, {int limit = 50}) async {
+    getSessionCalls++;
+    final gate = getSessionGate;
+    if (gate != null) await gate.future;
+    final error = getSessionError;
+    if (error != null) throw error;
     return SessionConversation(
       session: session,
       messages: storedMessages,
@@ -145,11 +227,30 @@ class FakeCortexApi implements CortexApi {
   }
 
   @override
-  Stream<TurnEvent> streamChat({required String sessionId, required String message}) {
+  Stream<TurnFrame> streamChat({required String sessionId, required String message}) {
+    streamChatCalls++;
     sentMessages.add(message);
     sentSessions.add(sessionId);
-    final controller = StreamController<TurnEvent>();
+    _seq = 0;
+    final controller = StreamController<TurnFrame>();
     _stream = controller;
+    return controller.stream;
+  }
+
+  @override
+  Stream<TurnFrame> resumeTurn({
+    required String sessionId,
+    required String turnId,
+    required int after,
+  }) {
+    resumeCalls++;
+    resumeRequests.add((sessionId: sessionId, turnId: turnId, after: after));
+    final error = resumeError;
+    if (error != null) {
+      return Stream<TurnFrame>.error(error);
+    }
+    final controller = StreamController<TurnFrame>();
+    _resumeStream = controller;
     return controller.stream;
   }
 
