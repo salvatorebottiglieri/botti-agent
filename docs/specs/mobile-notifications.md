@@ -538,6 +538,17 @@ introduces; no test needs a device, a server or an ntfy process.
 - Rich notification features beyond one notification per event key (reply-from-notification,
   channels/categories, custom sounds); phase 2 may refine copy and layout only.
 
+## Tickets
+
+Published as five tracer-bullet sub-issues of #249 on the GitHub tracker, in dependency order
+(`ready-for-agent`). Work the frontier: a ticket can start as soon as its blockers are done.
+
+- #258 — Server: push subscriptions, notification publisher and the goal push path. Blocked by: none. Delivers `cortex.notifications` (door, models, interfaces, in-memory and Postgres repositories, publisher), migration `013_push_subscriptions.sql`, `POST /notifications/subscriptions` and `DELETE /notifications/subscriptions/{id}`, the `goal_terminal` push on `goal.completed` / `goal.failed` (with `description` added and the duplicate terminal emission removed so `ExecutionModule` is the sole emitter), the scheduled non-blocking delivery with dedupe and timeout, the self-hosted `ntfy` compose service, and the fitness-function deltas for the new module. Pins N-4, N-5, N-6, N-8, N-10, N-11, M-1 to M-7.
+- #259 — Server: the consent halt event, pending-consent read and the wired consent gate. Blocked by: #258. Delivers `EventTypes.CONSENT_REQUESTED` emitted once by `AgentLoop` on a consent halt, the `consent_pending` push payload (no answer/option/action), `GET /sessions/{session_id}/pending-consent` (200 with `CONSENT_OPTIONS`, 404 none/expired/disabled, read-only), and the `consent_gate` wiring in `main.py` (the `SidecarToolExecutor` passed to `AgentLoop` and exposed in app state). Pins N-1 (server), N-2 (server), N-3, N-7, N-12.
+- #260 — Android: local notifications for foreground turns and goals, permission and the Status section. Blocked by: none. Delivers `POST_NOTIFICATIONS`, the rationale bottom sheet after pairing, the notification gateway seam, the app presence flag and the notification center with key-derived ids, local notifications for a backgrounded turn ending/halting and a polled goal reaching terminal, suppression while resumed, and the Status Notifications section (permission row and push row) with the denied state supported. Pins N-4 (app), N-9.
+- #261 — Android: push — UnifiedPush subscription, payload decoding and goal notification navigation. Blocked by: #258, #260. Delivers the UnifiedPush endpoint seam and SDK, endpoint registration after pairing (best effort, independent of the permission), rotation and Unpair removal, the pure payload decoder and app-composed title/body (unknown kinds ignored), push messages through the same gateway/keys (local + push dedupe), tap opening the goal detail screen by id and opening Chat on a session for a consent payload, plus the `mobile-app.md` and ADR-0032 doc updates. Pins N-4, N-11.
+- #262 — Android: consent notification, tap-to-session and the frozen card on reopen. Blocked by: #259, #261. Delivers `pendingConsent(sessionId)` and the `PendingConsent` model, the session-open fetch with the loading state, the frozen consent card built from the server's tools, question and options, the 404/error fallback to the stored question text, the navigation-only consent notification, and the verbatim-label answer resolving the pending. Pins N-1 (app), N-2 (app).
+
 ## Model
 
 ### Lifecycle inventory
