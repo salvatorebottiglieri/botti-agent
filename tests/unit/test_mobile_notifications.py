@@ -1,0 +1,225 @@
+"""Cross-language contract tests bridging the Dart notification suite into Python.
+
+Issue #249 / #260-#262. The traceability guard resolves Python test nodeids only,
+so the Dart witnesses that pin the mobile behaviour are pinned here as text
+assertions over the app's source and test suite: a wire name, key template,
+consent label, manifest declaration or witness title drifting fails these tests.
+No Flutter import is involved.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from cortex.notifications import NotificationKind, notification_for_event
+from cortex.shared.access import CONSENT_OPTIONS
+
+ROOT = Path(__file__).parents[2]
+MOBILE = ROOT / "mobile"
+PAYLOAD_DART = MOBILE / "lib" / "src" / "notifications" / "payload.dart"
+CONSENT_DART = MOBILE / "lib" / "src" / "api" / "consent.dart"
+PLATFORM_NOTIFICATIONS_DART = MOBILE / "lib" / "src" / "platform" / "notifications.dart"
+NOTIFICATION_CENTER_DART = MOBILE / "lib" / "src" / "state" / "notification_center.dart"
+NOTIFICATIONS_TEST_DART = MOBILE / "test" / "notifications_test.dart"
+PAYLOAD_TEST_DART = MOBILE / "test" / "notifications_payload_test.dart"
+MANIFEST_XML = MOBILE / "android" / "app" / "src" / "main" / "AndroidManifest.xml"
+PUBSPEC_YAML = MOBILE / "pubspec.yaml"
+BUILD_GRADLE_KTS = MOBILE / "android" / "app" / "build.gradle.kts"
+
+
+def _read(path: Path) -> str:
+    assert path.is_file(), f"missing {path.relative_to(ROOT)}"
+    return path.read_text(encoding="utf-8")
+
+
+def _assert_titles_present(path: Path, titles: tuple[str, ...]) -> None:
+    source = _read(path)
+    for title in titles:
+        assert title in source, f"{path.name} is missing the witness {title!r}"
+
+
+def test_dart_wire_kind_constants_equal_python_source() -> None:
+    """N-11: the Dart wire kinds are the Python `NotificationKind` values."""
+    source = _read(PAYLOAD_DART)
+    goal = re.search(r"const String goalTerminalKind = '([^']*)'", source)
+    consent = re.search(r"const String consentPendingKind = '([^']*)'", source)
+
+    assert goal is not None, "payload.dart declares no goalTerminalKind constant"
+    assert consent is not None, "payload.dart declares no consentPendingKind constant"
+    assert goal.group(1) == NotificationKind.GOAL_TERMINAL.value
+    assert consent.group(1) == NotificationKind.CONSENT_PENDING.value
+
+
+def test_dart_payload_key_templates_match_python_keys() -> None:
+    """N-4: the Python keys fit the Dart templates and the id derives from the key."""
+    goal = notification_for_event(
+        "goal.completed",
+        {
+            "goal_id": "goal-1",
+            "description": "Ship the feature",
+            "message": "All done",
+            "iterations": 3,
+            "timestamp": 1234.5,
+        },
+    )
+    consent = notification_for_event(
+        "consent.requested",
+        {
+            "session_id": "session-1",
+            "tool_name": "shell",
+            "tool_call_id": "call-1",
+            "question": "Approve shell? rm -rf /tmp/x",
+        },
+    )
+
+    assert goal is not None
+    assert consent is not None
+    assert goal.key == "goal:goal-1:completed"
+    assert consent.key == "consent:session-1:call-1"
+
+    source = _read(PAYLOAD_DART)
+    assert "'goal:$goalId:$status'" in source
+    assert "'consent:$sessionId:$toolCallId'" in source
+    assert "int notificationIdFor(String key)" in source
+
+
+def test_dart_consent_options_equal_python_source() -> None:
+    """N-2: the app sends the server's consent labels in the same order."""
+    source = _read(CONSENT_DART)
+    match = re.search(
+        r"const List<String> consentOptions = <String>\[(.*?)\];", source, re.DOTALL
+    )
+
+    assert match is not None, "consent.dart declares no consentOptions list"
+    dart_options = re.findall(r"'([^']*)'", match.group(1))
+    assert dart_options == list(CONSENT_OPTIONS)
+
+
+def test_dart_consent_flow_has_no_notification_actions() -> None:
+    """N-1: no consent answer path lives in the notification files."""
+    notification_sources = {
+        "notifications/payload.dart": _read(PAYLOAD_DART),
+        "platform/notifications.dart": _read(PLATFORM_NOTIFICATIONS_DART),
+        "state/notification_center.dart": _read(NOTIFICATION_CENTER_DART),
+    }
+    forbidden_literals = ("'approve'", "'deny'", "'approve for this session'")
+    forbidden_markers = ("ConsentCard", "resolveConsent", "sendAnswer")
+
+    for name, source in notification_sources.items():
+        for literal in forbidden_literals:
+            assert literal not in source, f"{name} carries a consent answer literal {literal}"
+        for marker in forbidden_markers:
+            assert marker not in source, f"{name} carries the consent card answer path {marker}"
+
+    assert (
+        "answer/option/action fields sent along are ignored, never rendered"
+        in _read(PAYLOAD_TEST_DART)
+    )
+
+
+def test_mobile_manifest_and_pubspec_declare_notifications() -> None:
+    """#260/#261 dependencies and the Android 13 permission, with no Google services."""
+    manifest = _read(MANIFEST_XML)
+    assert "android.permission.POST_NOTIFICATIONS" in manifest
+
+    pubspec = _read(PUBSPEC_YAML)
+    assert "flutter_local_notifications:" in pubspec
+    assert "unifiedpush:" in pubspec
+
+    gradle = _read(BUILD_GRADLE_KTS)
+    for name, text in (("pubspec.yaml", pubspec), ("build.gradle.kts", gradle)):
+        lowered = text.lower()
+        assert "firebase" not in lowered, f"{name} mentions firebase"
+        assert "google-services" not in lowered, f"{name} mentions google-services"
+
+
+def test_mobile_suite_pins_local_notification_witnesses() -> None:
+    """N-4/N-9: the local-notification witnesses are pinned in the Dart suite."""
+    _assert_titles_present(
+        NOTIFICATIONS_TEST_DART,
+        (
+            "a backgrounded turn entering complete raises exactly one notification",
+            "a backgrounded turn failing raises one notification with the error",
+            "a backgrounded consent halt raises one notification with the question",
+            "resumed suppresses local notifications: the screen is the notification",
+            "a polled goal reaching terminal raises one notification only while backgrounded",
+            "the terminal notification fires only on the non-terminal -> terminal transition",
+            "reopening an already-terminal goal never notifies, even when backgrounded",
+            "a goal polled to terminal while resumed does not notify",
+            "the same key twice shows one notification",
+            "a goal notification tap opens GoalDetailScreen by id, every time",
+        ),
+    )
+
+
+def test_mobile_suite_pins_permission_and_status_witnesses() -> None:
+    """#260: the rationale, OS permission and Status witnesses are pinned."""
+    _assert_titles_present(
+        NOTIFICATIONS_TEST_DART,
+        (
+            "the rationale is never shown while unpaired",
+            "after pairing the rationale explains notifications and Not now is remembered",
+            "Not now saves the answer and the rationale never shows again",
+            "Turn on notifications asks the OS for permission and saves the answer",
+            "denied permission shows in Status and the app still works",
+            "shows the permission state, the push subscription and the footer truth",
+            "shows not registered when there is no subscription",
+        ),
+    )
+
+
+def test_mobile_suite_pins_push_subscription_and_payload_witnesses() -> None:
+    """#261: the UnifiedPush registration, decoder and key witnesses are pinned."""
+    _assert_titles_present(
+        NOTIFICATIONS_TEST_DART,
+        (
+            "the endpoint is registered and its id stored; failures degrade to unregistered",
+            "a failed registration never throws and records not registered",
+            "a rotated endpoint re-registers and replaces the stored id",
+            "unregister removes the stored subscription, clears it and stops the registrar",
+            "a failed removal still clears the store and never throws",
+            "pairing registers this device endpoint and stores the returned id",
+            "a rotated endpoint re-registers and keeps one row per endpoint",
+            "Unpair removes the subscription and clears the stored id",
+            "a failed removal never blocks unpair",
+            "a push message is rendered from facts, never from server text",
+            "unknown or malformed push payloads are ignored",
+            "push and local for the same key produce one notification",
+            "a cold-start launch target opens the goal detail once",
+        ),
+    )
+    _assert_titles_present(
+        PAYLOAD_TEST_DART,
+        (
+            "a goal_terminal payload decodes to its exact facts",
+            "a consent_pending payload decodes to its exact facts",
+            "unknown kind is ignored",
+            "missing required ids yield null, never a throw",
+            "the same key always maps to the same 31-bit id",
+            "keys that differ by one character map to different ids",
+            "the app kinds equal NotificationKind in models.py",
+            "the wire key sets pinned on both sides",
+        ),
+    )
+
+
+def test_mobile_suite_pins_consent_notification_and_card_witnesses() -> None:
+    """#262: the reopened-card, 404/error fallback and no-action witnesses are pinned."""
+    _assert_titles_present(
+        NOTIFICATIONS_TEST_DART,
+        (
+            "a consent tap opens Chat, shows the loading card then the frozen card, "
+            "and sends the label verbatim",
+            "a 404 pending-consent read leaves the stored question as text and no card",
+            "a failed pending-consent read leaves no card and the composer active",
+        ),
+    )
+    # The consent copy and no-action witnesses live on the payload suite.
+    _assert_titles_present(
+        PAYLOAD_TEST_DART,
+        (
+            "a consent request says what waits, or a sentence when the question is empty",
+            "answer/option/action fields sent along are ignored, never rendered",
+        ),
+    )
