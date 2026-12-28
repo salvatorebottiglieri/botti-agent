@@ -366,3 +366,8 @@ decided here with its rationale under L-007.
 - Demo surface is `lib` per the plan; real widget rendering and launcher long-press behaviour
   cannot be verified in CI (no Android device attached), so the demo records the limits the
   same way `mobile-app.md` did.
+## Approvals
+
+| Target | Approved | Digest | Signature |
+|---|---|---|---|
+| Design answers | 2026-12-28, owner in chat — "Approva piani, review suggerito (Recommended)" | sha256:339fdc0afc2ac55806fa45962a990882a86328473fcca637404afccf756d6e21 | sig:xchXb/m0N02xujntDYMGagpi5GgimmgrOXmBehUoR4d3A+mbCpa/KGlHiYY+IrvMMmrYXyicz2TD1rct6qmfCQ== |
