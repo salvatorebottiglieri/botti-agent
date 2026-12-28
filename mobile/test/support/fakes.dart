@@ -173,11 +173,9 @@ class FakeSharePlatform implements SharePlatform {
   FakeSharePlatform({this.payload});
 
   Map<Object?, Object?>? payload;
-  int reads = 0;
 
   @override
   Future<Map<Object?, Object?>?> takeSharedContent() async {
-    reads++;
     final next = payload;
     payload = null;
     return next;

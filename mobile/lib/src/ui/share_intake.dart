@@ -27,7 +27,6 @@ class _ShareIntakeState extends ConsumerState<ShareIntake>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
       _drain();
     });
   }
