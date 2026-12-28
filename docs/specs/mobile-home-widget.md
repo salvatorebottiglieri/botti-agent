@@ -366,6 +366,65 @@ decided here with its rationale under L-007.
 - Demo surface is `lib` per the plan; real widget rendering and launcher long-press behaviour
   cannot be verified in CI (no Android device attached), so the demo records the limits the
   same way `mobile-app.md` did.
+## Product review
+
+Decision: **run** — the feature adds home-screen UI (launcher shortcut menu and an App Widget,
+with loading/offline/empty states) that has not been shown to the user before.
+
+Mockup: `.scratch/product-review/mobile-home-widget/index.html` — self-contained HTML (inline
+CSS, no images, no SVG, no JavaScript); palette from `mobile/lib/design/tokens.dart` dark ramp,
+wireframe containers in dashed grey.
+
+The mockup renders the problem card, the success criteria checklist, and wireframe panels for:
+launcher long-press with the three shortcuts; shortcut routing (cold, warm, unpaired pending); the
+widget at its 110 × 110 dp minimum in `healthy` (idle and thinking mascot), `unhealthy`,
+`offline`, `Not paired`, `Not checked`, `Checking…` (loading) and long-content states; home-screen
+placement with the 48 dp refresh control and body tap; the 320 dp small viewport; and the mascot
+state vocabulary (ring + pose).
+
+Success criteria — every persona in the user stories:
+
+- **Cortex user (paired):** long-pressing the icon offers New chat / Goals / Status; each opens
+  its tab cold and warm; New chat only selects Chat (no session mutation, no discarding an open
+  conversation); the widget shows mascot pose + ring for idle/thinking/acting/error and the last
+  `/health` answer (`healthy`/`unhealthy` + version + time) or `offline`; the refresh control
+  runs one `GET /health` and updates in place; the body tap opens the app; no timed polling;
+  unpair clears to `Not paired` and stops requests.
+- **First-run / unpaired Cortex user:** a shortcut opens Pairing and still lands on the requested
+  tab after pairing; an unknown/missing tab id stays on default Chat; an unpaired widget shows
+  `Not paired` and a paired never-checked widget shows `Not checked`, neither with a fake value or
+  a request.
+- **Security-conscious owner:** the token stays keystore-backed; the widget path never reads,
+  stores or sends it (only base URL, mascot state and health summary in `cortex_widget` prefs,
+  no `Authorization` header); tests pin the payload has no token field/value and Kotlin sources
+  reference no secure storage or token key; unpair clears the server-derived fields.
+- **Accessibility user:** the widget carries a content description with mascot state and health;
+  shortcuts expose labels; tokens keep 4.5:1 contrast; the 48 dp refresh target and text
+  ellipsis survive small size and text scale.
+- **Maintainer:** resource guard tests pin the shortcut XML, manifest meta-data/widget receiver,
+  `updatePeriodMillis="0"`, widget XML token parity, and 256 px PNGs; Dart seam tests cover launch
+  routing (cold/warm/unknown/unpaired pending) and snapshot publishing/clearing; no new endpoint
+  or dependency; `flutter analyze`, `flutter test`, `flutter build apk --release` stay green.
+
+Edge-case states covered by criteria and mockup:
+
+- **Empty:** `Not paired` (no base URL, refresh hidden, no request) and `Not checked` (paired, no
+  answer yet).
+- **Loading:** an in-flight refresh renders `Checking…`, keeps the mascot, disables re-entry
+  (single-flight), and resolves to a result.
+- **Error:** timeout, transport failure, non-2xx or malformed JSON renders `offline` with the last
+  attempt time — never a stale `healthy`.
+- **Long content:** a long version/build string ellipsizes inside the status column without
+  wrapping or displacing the mascot or refresh control.
+- **Small viewport:** at 320 dp wide the 110 dp widget fits its 2×2 cells, the 48 dp target does
+  not shrink, and the three-row shortcut menu remains usable.
+
+Layout findings from wireframing (refine D4/D5 visuals, no requirement change): at the 110 dp
+minimum, mascot row (40 dp mascot + 48 dp refresh target) needs 8 dp horizontal padding
+(`CortexSpace.sm`); 12 dp (`CortexSpace.md`) applies when the widget is wider. Status text sits
+full width below the mascot row; `Checking…` is the transient loading label; status colours map
+healthy → success, unhealthy/offline → danger, Not paired / Not checked / Checking… → muted.
+
 ## Approvals
 
 | Target | Approved | Digest | Signature |
