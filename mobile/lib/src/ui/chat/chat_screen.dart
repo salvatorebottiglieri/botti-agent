@@ -167,6 +167,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   List<Widget> _banners(ChatState chat) {
+    final cachedAt = chat.cachedAt;
     return <Widget>[
       if (chat.unauthorized)
         CortexBanner(
@@ -186,9 +187,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         ),
       if (chat.stale)
         CortexBanner(
-          message: chat.cachedAt == null
+          message: cachedAt == null
               ? 'Saved state. Live answers may be newer.'
-              : 'Saved state · last synced ${formatClock(chat.cachedAt)}. '
+              : 'Saved state · last synced ${formatClock(cachedAt)}. '
                     'Live answers may be newer.',
           tone: BannerTone.warning,
         ),

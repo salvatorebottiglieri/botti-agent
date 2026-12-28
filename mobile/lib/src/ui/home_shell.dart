@@ -10,7 +10,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../design/theme.dart';
 import '../../design/tokens.dart';
 import '../state/chat_controller.dart';
-import '../state/chat_state.dart';
 import '../state/providers.dart';
 import '../state/tabs.dart';
 import 'chat/chat_screen.dart';
@@ -50,8 +49,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with WidgetsBindingObserv
       ref.read(healthProvider.notifier).refresh();
       final chat = ref.read(chatProvider);
       final last = chat.lastTurn;
-      if (last != null &&
-          (last.status == TurnStatus.disconnected || last.status == TurnStatus.streaming)) {
+      if (last != null && last.resumable) {
         unawaited(ref.read(chatProvider.notifier).resumeTurn());
       }
     }

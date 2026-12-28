@@ -2,8 +2,7 @@
 library;
 
 /// A wall-clock time as `HH:mm`, in the device's local timezone.
-String formatClock(DateTime? time) {
-  if (time == null) return '';
+String formatClock(DateTime time) {
   final local = time.toLocal();
   String two(int value) => value.toString().padLeft(2, '0');
   return '${two(local.hour)}:${two(local.minute)}';

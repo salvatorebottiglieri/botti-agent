@@ -104,8 +104,7 @@ class ChatController extends Notifier<ChatState> {
         cachedAt: cached.cachedAt,
       );
       final last = state.lastTurn;
-      if (last != null &&
-          (last.status == TurnStatus.disconnected || last.status == TurnStatus.streaming)) {
+      if (last != null && last.resumable) {
         await resumeTurn();
         return;
       }
@@ -220,13 +219,13 @@ class ChatController extends Notifier<ChatState> {
     final sessionId = state.sessionId;
     if (turn == null || sessionId == null) return;
     if (_resumeInFlight) return;
-    if (turn.status != TurnStatus.disconnected && turn.status != TurnStatus.streaming) return;
+    if (!turn.resumable) return;
     if (_subscription != null && _streamingTurnId == turn.id) return;
 
     final serverTurnId = turn.serverTurnId;
     if (serverTurnId == null || serverTurnId.isEmpty) {
       _resumeInFlight = true;
-      await _reconcileAfterNoResume(turn.id);
+      await _reconcile(turn.id, markIncomplete: true);
       return;
     }
 
@@ -471,7 +470,7 @@ class ChatController extends Notifier<ChatState> {
       // Any HTTP non-200 refusal — 404 no_resumable_turn, 401 or another
       // status — reconciles from server truth: the unconfirmed tail is dropped,
       // the saved history is kept, and the 401 banner shows in reconcile.
-      unawaited(_reconcileAfterNoResume(turnId));
+      unawaited(_reconcile(turnId, markIncomplete: true));
       return;
     }
 
@@ -528,26 +527,15 @@ class ChatController extends Notifier<ChatState> {
   void _afterResumeTerminal(String turnId) {
     if (!_resumedTurnIds.contains(turnId)) return;
     if (!_resumeEndHandled.add(turnId)) return;
-    unawaited(_refetchAfterResume(turnId));
+    unawaited(_reconcile(turnId, markIncomplete: false));
   }
 
-  Future<void> _refetchAfterResume(String turnId) async {
+  /// Reload server truth for the turn and release the resume attempt either way.
+  Future<void> _reconcile(String turnId, {required bool markIncomplete}) async {
     try {
-      await _reconcileFromServer(turnId: turnId, markIncomplete: false);
+      await _reconcileFromServer(turnId: turnId, markIncomplete: markIncomplete);
     } finally {
-      _resumedTurnIds.remove(turnId);
-      _resumeEndHandled.remove(turnId);
-      _resumeInFlight = false;
-    }
-  }
-
-  Future<void> _reconcileAfterNoResume(String turnId) async {
-    try {
-      await _reconcileFromServer(turnId: turnId, markIncomplete: true);
-    } finally {
-      _resumedTurnIds.remove(turnId);
-      _resumeEndHandled.remove(turnId);
-      _resumeInFlight = false;
+      _finishResumeAttempt(turnId);
     }
   }
 
@@ -799,18 +787,11 @@ class ChatController extends Notifier<ChatState> {
     return turn.withPart(resolved).copyWith(thinking: false);
   }
 
-  Turn? _turn(String turnId) {
-    for (var i = state.turns.length - 1; i >= 0; i--) {
-      if (state.turns[i].id == turnId) return state.turns[i];
-    }
-    return null;
-  }
+  Turn? _turn(String turnId) => _turnIn(state.turns, turnId);
 
-  static Turn? _turnIn(List<Turn> turns, String? turnId) {
-    if (turnId != null) {
-      for (var i = turns.length - 1; i >= 0; i--) {
-        if (turns[i].id == turnId) return turns[i];
-      }
+  static Turn? _turnIn(List<Turn> turns, String turnId) {
+    for (var i = turns.length - 1; i >= 0; i--) {
+      if (turns[i].id == turnId) return turns[i];
     }
     return null;
   }

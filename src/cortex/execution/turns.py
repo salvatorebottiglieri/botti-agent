@@ -264,11 +264,9 @@ class TurnBuffer:
         in-stream and the reader keeps receiving the old turn's live frames.
         """
         replayed = self.replay(session_id, turn_id, after)
-        turn = self._sessions.get(session_id)
-        if turn is None or turn.turn_id != turn_id:
-            raise NoResumableTurn(
-                f"No resumable turn {turn_id} for session {session_id}"
-            )
+        # ``replay`` already validated the buffer: present, matching turn_id,
+        # not superseded, not expired, not capped.
+        turn = self._sessions[session_id]
 
         # Completion is decided from the state before registering the follower:
         # a turn already terminal replays its suffix (ending with its terminal

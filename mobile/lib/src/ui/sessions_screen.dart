@@ -23,6 +23,7 @@ class SessionsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final sessions = ref.watch(sessionsProvider);
+    final cachedAt = sessions.value?.cachedAt;
 
     return Scaffold(
       appBar: AppBar(
@@ -40,9 +41,9 @@ class SessionsScreen extends ConsumerWidget {
           children: [
             if (sessions.value?.stale ?? false)
               CortexBanner(
-                message: sessions.value?.cachedAt == null
+                message: cachedAt == null
                     ? 'Saved state. Cortex is unreachable.'
-                    : 'Saved state · last synced ${formatClock(sessions.value?.cachedAt)}. '
+                    : 'Saved state · last synced ${formatClock(cachedAt)}. '
                           'Cortex is unreachable.',
                 tone: BannerTone.warning,
                 actionLabel: 'Retry',

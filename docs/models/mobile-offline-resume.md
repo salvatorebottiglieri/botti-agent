@@ -145,7 +145,7 @@ sequenceDiagram
   Phone->>HttpCortexApi: Reconnect with cached turn_id and lastSeq
   HttpCortexApi->>API: GET /chat/stream/resume?session_id=&turn_id=&after=N
   API->>Exec: ExecutionModule.resume_turn(session_id, turn_id, after=N)
-  Exec->>Buffer: replay(turn_id, after=N) — raises NoResumableTurn when not resumable
+  Exec->>Buffer: follow(session_id, turn_id, after=N) — replays internally, raises NoResumableTurn when not resumable
   Buffer-->>API: frames seq > N, then live tail until done or error
   API-->>HttpCortexApi: id: <seq> frames, one stream per turn
   HttpCortexApi-->>SseParser: replayed then live frames
@@ -171,7 +171,7 @@ sequenceDiagram
   Phone->>HttpCortexApi: Reconnect with turn_id and lastSeq
   HttpCortexApi->>API: GET /chat/stream/resume?session_id=&turn_id=&after=N
   API->>Exec: ExecutionModule.resume_turn(session_id, turn_id, after=N)
-  Exec->>Buffer: replay(turn_id, after=N)
+  Exec->>Buffer: follow(session_id, turn_id, after=N) — replays internally
   Buffer-->>API: NoResumableTurn (absent, expired, superseded, wrong turn_id, after past end)
   API-->>HttpCortexApi: 404 {"error": "no_resumable_turn"}
   HttpCortexApi-->>Phone: ChatController drops the unconfirmed tail

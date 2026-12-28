@@ -226,6 +226,11 @@ class Turn {
 
   bool get resuming => status == TurnStatus.resuming;
 
+  /// Cut or still streaming: the turn is worth reconnecting through the resume
+  /// route (or reconciling from history when it has no server turn id).
+  bool get resumable =>
+      status == TurnStatus.disconnected || status == TurnStatus.streaming;
+
   bool get awaitingAnswer => status == TurnStatus.awaitingAnswer;
 
   /// A turn is worth rendering even with no assistant parts yet: the user's
