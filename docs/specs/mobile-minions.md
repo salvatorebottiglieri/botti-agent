@@ -322,3 +322,7 @@ suites, and AC-6 by reading `docs/specs/mobile-app.md` — writing its transcrip
 `~/.local/state/agentic-workflow/demos/mobile-minions/run.txt`. No device or live Cortex server
 is attached, so the live Android rendering and a running server stay unverified as recorded in
 `mobile-app.md`.
+
+## Delivery
+
+- #270 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/278 · Model: docs/models/mobile-minions.md · Mutation: n/a — waived at review level med
