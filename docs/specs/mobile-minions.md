@@ -284,3 +284,41 @@ nessuna domanda aperta — every choice (entry point on Status, displayed fields
 | Target | Approved | Digest | Signature |
 |---|---|---|---|
 | Design answers | 2026-12-28, owner in chat — "Approva piani, review suggerito (Recommended)" | sha256:442d0d72e002b6cf35a5364f921488a7d84e1fade6b18a09392b43b441f3113c | sig:y5XVYkAipCcNLvblzdCwMRmUG3GBMpaqaGbH1I3SKmTfw2jpiQX75uzW7tdSP4a1Utn3+YwxgaItHTUHsR2xDw== |
+
+## Traceability
+
+The acceptance criteria above are pinned at the app seam by the Dart suite
+(`mobile/test/api_client_test.dart`, `mobile/test/minions_test.dart`, and the design-system scan in
+`mobile/test/design_system_test.dart`), which the `mobile` CI job runs with `flutter test`. The
+workflow harness's `check_traceability.py` guard resolves Python test nodeids only, so the
+resolvable check named in each row is the Python contract test in
+`tests/unit/test_mobile_minions_contract.py`: it reads the real Dart and repository files and
+asserts that every Dart test named in the Mobile test column exists, that the source carries the
+pinned contracts (the passive Status card, the detail and list states, the read-only boundary and
+no new dependency, route or migration), and that CI runs analyze, test and the release build.
+AC-5, AC-6 and AC-7 are verified in Python directly: the workflow is read from
+`.github/workflows/ci.yml`, the "Not done" section from `docs/specs/mobile-app.md`, and the demo
+script and demo test from `tests/app/demo/mobile-minions.py` and
+`mobile/test/minions_demo_test.dart`.
+
+| RF | Tests | Mobile test (Dart, run by the `mobile` CI job) | NFR |
+|---|---|---|---|
+| AC-1 | `tests/unit/test_mobile_minions_contract.py::test_ac1_status_entry_and_list_rows_are_pinned_by_the_dart_suite` | `mobile/test/minions_test.dart` — "Status shows Registered minions between Components and Appearance without fetching"; `mobile/test/minions_test.dart` — "tapping the Status card opens the list and fetches once"; `mobile/test/minions_test.dart` — "the list shows rows in server order with id, type, version, state dot and last seen" | — |
+| AC-2 | `tests/unit/test_mobile_minions_contract.py::test_ac2_detail_rendering_nulls_404_errors_and_refresh_are_pinned` | `mobile/test/minions_test.dart` — "tapping a tile opens the detail and calls getMinion with the id"; `mobile/test/minions_test.dart` — "renders state banner, identity, timeline, IP and metadata"; `mobile/test/minions_test.dart` — "null fields fall back to unknown and never, and empty metadata is omitted"; `mobile/test/minions_test.dart` — "a 404 shows Minion not found and Back returns to the list"; `mobile/test/minions_test.dart` — "refresh action and pull-to-refresh reload the detail"; `mobile/test/api_client_test.dart` — "getMinion GETs /admin/minions/<encoded id> and parses the detail"; `mobile/test/api_client_test.dart` — "minion error envelopes become CortexApiException with the server detail" | — |
+| AC-3 | `tests/unit/test_mobile_minions_contract.py::test_ac3_list_states_refresh_and_edge_layout_are_pinned` | `mobile/test/minions_test.dart` — "the list shows a spinner while loading and never the empty state"; `mobile/test/minions_test.dart` — "the empty list is honest and Try again re-fetches"; `mobile/test/minions_test.dart` — "app bar refresh and pull-to-refresh both re-fetch"; `mobile/test/minions_test.dart` — "minionsProvider lists minions in server order and refresh re-fetches"; `mobile/test/minions_test.dart` — "long list content fits a 320 dp screen at text scale 2.0"; `mobile/test/minions_test.dart` — "long detail content and metadata fit a 320 dp screen at text scale 2.0" | — |
+| AC-4 | `tests/unit/test_mobile_minions_contract.py::test_ac4_read_only_boundary_is_structural` | `mobile/test/api_client_test.dart` — "read-only guard: every minions request is a GET under /admin/minions with no token or config path"; `mobile/test/api_client_test.dart` — "CortexApi declares only the two read minion methods and no write minion path"; `mobile/test/minions_test.dart` — "neither screen renders a write affordance" | — |
+| AC-5 | `tests/unit/test_mobile_minions_contract.py::test_ac5_ci_runs_analyze_test_and_release_build_and_named_tests_exist` | `mobile/test/api_client_test.dart` — "Minion.fromJson parses a full row and null/missing fields leniently"; `mobile/test/api_client_test.dart` — "listMinions GETs /admin/minions with bearer and base path in server order"; `mobile/test/design_system_test.dart` — "no widget file carries a raw construction number"; `mobile/test/design_system_test.dart` — "the scanner is able to fail" | — |
+| AC-6 | `tests/unit/test_mobile_minions_contract.py::test_ac6_mobile_app_not_done_no_longer_lists_the_minions_surface` | - | — |
+| AC-7 | `tests/unit/test_mobile_minions_contract.py::test_ac7_demo_covers_all_acceptance_criteria_and_drives_only_the_two_gets` | `mobile/test/minions_demo_test.dart` — "AC-1 — Status shows the passive Registered minions card, then the list loads rows in order"; `mobile/test/minions_demo_test.dart` — "AC-2 — the detail renders fields, nulls and metadata, with 404, errors and refresh"; `mobile/test/minions_demo_test.dart` — "AC-3 — the list shows loading, empty, error and refresh, and 320 dp text scale 2 fits"; `mobile/test/minions_demo_test.dart` — "AC-4 — every minions request is a GET under /admin/minions and no write control exists"; `mobile/test/minions_demo_test.dart` — "AC-7 — the paired app flows Status to Minions to detail to refresh through two GET routes" | — |
+
+No `N-n` row is referenced: phase 3 is skipped by the approved plan, so the spec carries no
+`### System invariants` table; the design's contracts and their exits are the phase-5 artefact
+(`docs/design/mobile-minions.md`).
+
+**Demo** (`lib` surface): `tests/app/demo/mobile-minions.py` walks AC-1..AC-7 in order against the
+checkout — AC-1/2/3/4/7 through `mobile/test/minions_demo_test.dart` on the real `HttpCortexApi`
+recording transport, AC-5 through `flutter analyze` and the named client/widget/design-system
+suites, and AC-6 by reading `docs/specs/mobile-app.md` — writing its transcript outside git at
+`~/.local/state/agentic-workflow/demos/mobile-minions/run.txt`. No device or live Cortex server
+is attached, so the live Android rendering and a running server stay unverified as recorded in
+`mobile-app.md`.
