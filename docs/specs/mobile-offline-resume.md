@@ -434,3 +434,8 @@ stateDiagram-v2
 - The tracker allows splitting into two PRs; the phase plan carries one ticket. If the
   implementation splits, the server resume contract lands first (its contract is what the client
   tests fake) and each slice keeps the other's docs aligned.
+## Approvals
+
+| Target | Approved | Digest | Signature |
+|---|---|---|---|
+| Design answers | 2026-12-28, owner in chat — "Cache + resume server (Recommended)" | sha256:cf80ce80b4c6873f6a24a2f63fa9a310959124bfeef9d2b292a1960e02ce2828 | sig:OS5me/9uUVygnNtlUSLgeOBKPBLxd7c05VTHcCRFbSIjqBdUOV8ILWbp8NWcfmTOcdRoCNMoenQNc+SbTbR2CA== |
