@@ -8,10 +8,35 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app.dart';
+import 'design/theme.dart';
 import 'src/state/notifications_bootstrap.dart';
 import 'src/state/providers.dart';
 import 'src/storage/pairing_store.dart';
 import 'src/storage/theme_store.dart';
+
+/// The stores the app boots from: one `SharedPreferences` instance feeds both
+/// the pairing and theme stores; unavailable storage falls back to unpaired
+/// and the in-memory dark theme so the app still starts.
+Future<({PairingStore pairingStore, ThemeStore themeStore})> loadBootstrapStores({
+  Future<SharedPreferences> Function()? getPreferences,
+}) async {
+  try {
+    // One `SharedPreferences` instance feeds both stores: the pairing URL and
+    // the theme preference share the `cortex.*` namespace.
+    final preferences = getPreferences == null
+        ? await SharedPreferences.getInstance()
+        : await getPreferences();
+    return (
+      pairingStore: DevicePairingStore(preferences: preferences),
+      themeStore: DeviceThemeStore(preferences: preferences),
+    );
+  } catch (_) {
+    // Storage unavailable: the app still runs, unpaired, in dark, and says so.
+    final fallbackPairingStore = DevicePairingStore();
+    final fallbackThemeStore = MemoryThemeStore();
+    return (pairingStore: fallbackPairingStore, themeStore: fallbackThemeStore);
+  }
+}
 
 Future<void> main(List<String> args) async {
   if (isUnifiedPushBackground(args)) {
@@ -21,19 +46,9 @@ Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
 
-  PairingStore pairingStore;
-  ThemeStore themeStore;
-  try {
-    // One `SharedPreferences` instance feeds both stores: the pairing URL and
-    // the theme preference share the `cortex.*` namespace.
-    final preferences = await SharedPreferences.getInstance();
-    pairingStore = DevicePairingStore(preferences: preferences);
-    themeStore = DeviceThemeStore(preferences: preferences);
-  } catch (_) {
-    // Storage unavailable: the app still runs, unpaired, in dark, and says so.
-    pairingStore = DevicePairingStore();
-    themeStore = MemoryThemeStore();
-  }
+  final stores = await loadBootstrapStores();
+  final pairingStore = stores.pairingStore;
+  final themeStore = stores.themeStore;
 
   SystemChrome.setSystemUIOverlayStyle(
     CortexTheme.overlayStyle(

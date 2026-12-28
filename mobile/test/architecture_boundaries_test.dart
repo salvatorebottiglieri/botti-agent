@@ -9,7 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 /// The declared areas and the module edges each may import.
 const Map<String, Set<String>> allowedAreaEdges = <String, Set<String>>{
-  'main': <String>{'app', 'state', 'storage'},
+  'main': <String>{'app', 'design', 'state', 'storage'},
   'app': <String>{'design', 'state', 'ui'},
   'ui': <String>{'design', 'api', 'platform', 'state', 'storage'},
   'state': <String>{'api', 'platform', 'storage', 'design'},

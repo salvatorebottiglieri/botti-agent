@@ -381,7 +381,7 @@ from the repository files by `tests/unit/test_mobile_share_contract.py` and unve
 cd mobile
 flutter pub get
 flutter analyze          # no issues
-flutter test             # 334 tests
+flutter test             # 335 tests
 flutter build apk --release
 ```
 

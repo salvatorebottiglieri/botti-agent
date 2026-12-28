@@ -16,10 +16,6 @@ import 'src/ui/home_shell.dart';
 import 'src/ui/pairing_screen.dart';
 import 'src/ui/share_intake.dart';
 
-// `main` may only import app, state and storage; the launch overlay style comes
-// from the same design source through this export.
-export 'design/theme.dart' show CortexTheme;
-
 /// Cortex on a phone.
 class CortexApp extends ConsumerWidget {
   const CortexApp({super.key});

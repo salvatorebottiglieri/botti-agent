@@ -14,11 +14,15 @@ against the checkout:
   demo test is missing the suite fails to load or compile, so every step is
   reported FAILED.
 
+AC-6 additionally runs ``flutter analyze`` and ``flutter test
+test/theme_persistence_test.dart test/design_system_test.dart`` in
+``<root>/mobile`` and fails unless both exit 0.
+
 Limits: this is the hermetic ``lib`` demo. It runs no Android device and no
-live Cortex server. ``flutter analyze``, the full ``flutter test`` suite and
+live Cortex server. The full ``flutter test`` suite and
 ``flutter build apk --release`` are verified separately by the mobile CI job.
-It needs no Python virtualenv; with ``--root <copy>`` it runs ``flutter test``
-in ``<copy>/mobile``.
+It needs no Python virtualenv; with ``--root <copy>`` it runs the Flutter
+commands in ``<copy>/mobile``.
 
     python3 tests/app/demo/mobile-theme-health.py [--root DIR] [--out PATH]
                                                    [--transcript-label TEXT]
@@ -42,6 +46,12 @@ DEFAULT_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_OUT = Path.home() / ".local/state/agentic-workflow/demos/mobile-theme-health/run.txt"
 
 FLUTTER_COMMAND = ["flutter", "test", "test/theme_health_demo_test.dart", "--reporter", "expanded"]
+
+#: The AC-6 checks: static analysis and the named theme/design-system tests.
+AC6_COMMANDS = (
+    ["flutter", "analyze"],
+    ["flutter", "test", "test/theme_persistence_test.dart", "test/design_system_test.dart"],
+)
 
 #: What each step shows, printed as ``AC-<n> — <what the step shows> — ok|FAILED``.
 STEP_TEXT = {
@@ -94,17 +104,19 @@ def emit(transcript: Transcript, line: str) -> None:
     transcript.add(line)
 
 
-def run_flutter_test(root: Path, transcript: Transcript) -> tuple[str, int | None]:
-    """Run the demo test; return its output and exit code (None if flutter is missing)."""
+def run_flutter(
+    root: Path, command: list[str], transcript: Transcript
+) -> tuple[str, int | None]:
+    """Run *command* in ``<root>/mobile``; return output and exit code (None if flutter is missing)."""
     mobile = root / "mobile"
     if not mobile.is_dir():
         raise RuntimeError(f"{mobile} does not exist; pass --root with the repo checkout")
     transcript.add("")
-    transcript.add("$ " + " ".join(FLUTTER_COMMAND))
+    transcript.add("$ " + " ".join(command))
     transcript.add(f"cwd: {mobile}")
     try:
         completed = subprocess.run(
-            FLUTTER_COMMAND,
+            command,
             cwd=str(mobile),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -125,6 +137,11 @@ def run_flutter_test(root: Path, transcript: Transcript) -> tuple[str, int | Non
     transcript.add("--- end output ---")
     transcript.add(f"exit: {completed.returncode}")
     return output, completed.returncode
+
+
+def run_flutter_test(root: Path, transcript: Transcript) -> tuple[str, int | None]:
+    """Run the demo test; return its output and exit code (None if flutter is missing)."""
+    return run_flutter(root, FLUTTER_COMMAND, transcript)
 
 
 def names_criterion(output: str, criterion: int) -> bool:
@@ -168,9 +185,25 @@ def main(argv: list[str] | None = None) -> int:
     try:
         # AC-1..AC-12 are all driven by the Dart demo tests through flutter test.
         output, returncode = run_flutter_test(root, transcript)
+        # AC-6 additionally runs the named checks in mobile/.
+        ac6_checks = [
+            (command, *run_flutter(root, command, transcript))
+            for command in AC6_COMMANDS
+        ]
         for criterion in range(1, 13):
             named = names_criterion(output, criterion)
-            if returncode == 0 and named:
+            ac6_ok = True
+            ac6_detail = ""
+            if criterion == 6:
+                ac6_ok = all(code == 0 for _, _, code in ac6_checks)
+                if not ac6_ok:
+                    ac6_detail = "; ".join(
+                        f"`{' '.join(command)}` exited "
+                        f"{code if code is not None else 'missing flutter'}"
+                        for command, _, code in ac6_checks
+                        if code != 0
+                    )
+            if returncode == 0 and named and ac6_ok:
                 emit(transcript, ac_line(criterion, "ok"))
                 continue
             failed.append(f"AC-{criterion}")
@@ -185,6 +218,8 @@ def main(argv: list[str] | None = None) -> int:
                 detail = f"flutter test exited {returncode}"
             else:
                 detail = f"the output does not name AC-{criterion}"
+            if ac6_detail:
+                detail = f"{detail}; {ac6_detail}"
             emit(transcript, ac_line(criterion, "FAILED", detail))
 
         if failed:

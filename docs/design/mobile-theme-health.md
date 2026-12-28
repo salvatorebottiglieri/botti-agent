@@ -147,6 +147,7 @@ declared here and in the ticket sections.
  StatusScreen.build(context, ref)                              # MODIFIED — watches history, passes trend
    healthProvider
 ~  healthHistoryProvider
+~  if (health.hasError) -> error card                         # MODIFIED — failed refresh surfaces the error while history is preserved
 ~  for component in health.components: ComponentRow(component, roundTrip, trend: history.trendFor(name))
 ~  ComponentRow.build(context)                                 # MODIFIED — renders caption line
      StatusDot / latency text
@@ -170,6 +171,7 @@ declared here and in the ticket sections.
 ~  app.dart                                    # MODIFIED — AnnotatedRegion overlay style from themeMode
 +  lib/src/storage/theme_store.dart            # NEW — ThemeStore, DeviceThemeStore, MemoryThemeStore
 ~  lib/design/theme.dart                       # MODIFIED — CortexTheme.overlayStyle(brightness)
+~  lib/design/components.dart                  # MODIFIED — StatusDot LayoutBuilder + conditional Flexible (320 dp / 2.0x)
 +  lib/src/state/health_history.dart           # NEW — HealthSample, ComponentTrend, HealthHistory, constants
 ~  lib/src/state/providers.dart                # MODIFIED — themeStoreProvider, healthHistoryProvider, record/clear wiring
 ~  lib/src/state/tabs.dart                     # MODIFIED — ThemeModeController loads from store, saves on set/toggle
@@ -318,8 +320,10 @@ tests keep using the existing hand-written `FakeCortexApi` double and the in-mem
 
 No load-bearing choice: the persisted preference key `cortex.theme_mode` is a device-local UI
 preference read only by this app; the feature changes no agent behaviour, run cost, CLI, server
-config key, wire format or repository file layout, and adds no dependency or server change. The
-in-plan decisions D1–D7 are recorded in `docs/specs/mobile-theme-health.md` under `## Solution`.
+config key or wire format, and adds no dependency or server change. The only persistent datum is
+the device-local `cortex.theme_mode` UI preference; new files and additions stay inside `mobile/`
+and `docs/` and add no dependency. The in-plan decisions D1–D7 are recorded in
+`docs/specs/mobile-theme-health.md` under `## Solution`.
 
 ```json design
 {
@@ -343,6 +347,7 @@ in-plan decisions D1–D7 are recorded in `docs/specs/mobile-theme-health.md` un
     {"kind": "mod", "path": "mobile/lib/main.dart", "note": "one SharedPreferences for both stores, themeStoreProvider override, initial overlay style"},
     {"kind": "mod", "path": "mobile/lib/app.dart", "note": "AnnotatedRegion overlay style follows themeMode"},
     {"kind": "mod", "path": "mobile/lib/design/theme.dart", "note": "CortexTheme.overlayStyle(brightness) + appBarTheme.systemOverlayStyle"},
+    {"kind": "mod", "path": "mobile/lib/design/components.dart", "note": "StatusDot LayoutBuilder + conditional Flexible for 320 dp / 2.0x labels"},
     {"kind": "mod", "path": "mobile/lib/src/state/providers.dart", "note": "themeStoreProvider, healthHistoryProvider, HealthController records, PairingController clears"},
     {"kind": "mod", "path": "mobile/lib/src/state/tabs.dart", "note": "ThemeModeController loads from store and saves on set/toggle"},
     {"kind": "mod", "path": "mobile/lib/src/ui/status_screen.dart", "note": "watches history, ComponentRow trend param, caption line"},

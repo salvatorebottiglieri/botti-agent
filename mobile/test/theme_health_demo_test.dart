@@ -10,7 +10,8 @@ library;
 import 'dart:io';
 
 import 'package:cortex_mobile/app.dart';
-import 'package:cortex_mobile/src/api/cortex_api.dart';
+import 'package:cortex_mobile/design/theme.dart';
+import 'package:cortex_mobile/main.dart';
 import 'package:cortex_mobile/src/api/models.dart';
 import 'package:cortex_mobile/src/platform/notifications.dart';
 import 'package:cortex_mobile/src/platform/presence.dart';
@@ -24,7 +25,6 @@ import 'package:cortex_mobile/src/storage/theme_store.dart';
 import 'package:cortex_mobile/src/ui/format.dart';
 import 'package:cortex_mobile/src/ui/status_screen.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -32,24 +32,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fakes.dart';
-
-const Pairing _pairing = Pairing(baseUrl: 'http://10.0.2.2:8000', token: 'ctx_test');
-final DateTime _at = DateTime.utc(2026, 12, 28, 12, 30);
-
-/// A health API whose answer can be failed on demand.
-class _FlakyHealthApi extends FakeCortexApi {
-  _FlakyHealthApi({super.healthResponse});
-
-  bool failHealth = false;
-
-  @override
-  Future<Health> health() async {
-    if (failHealth) {
-      throw const CortexApiException(message: 'health unreachable');
-    }
-    return super.health();
-  }
-}
 
 /// A theme store whose save always fails, to prove the in-memory choice stands.
 class _FailingThemeStore implements ThemeStore {
@@ -60,18 +42,6 @@ class _FailingThemeStore implements ThemeStore {
   Future<void> save(ThemeMode mode) async {
     throw StateError('storage unavailable');
   }
-}
-
-Health _healthOf(Map<String, HealthComponent> components) {
-  return Health(status: 'healthy', components: components, version: '0.1.0');
-}
-
-HealthComponent _component(String name, String status, [double? latencyMs]) {
-  return HealthComponent(name: name, status: status, latencyMs: latencyMs);
-}
-
-HealthSample _sample(String status, {double? latencyMs}) {
-  return HealthSample(status: status, latencyMs: latencyMs, observedAt: _at);
 }
 
 Future<void> _pumpApp(
@@ -101,52 +71,6 @@ Future<void> _pumpApp(
       child: const CortexApp(),
     ),
   );
-}
-
-Future<void> _pumpStatusScreen(
-  WidgetTester tester, {
-  required FakeCortexApi api,
-  ThemeMode mode = ThemeMode.dark,
-  Size size = const Size(420, 1400),
-  double textScale = 1.0,
-}) async {
-  tester.view.physicalSize = size;
-  tester.view.devicePixelRatio = 1.0;
-  addTearDown(tester.view.reset);
-  await tester.pumpWidget(
-    ProviderScope(
-      overrides: <Override>[
-        pairingStoreProvider.overrideWithValue(MemoryPairingStore(_pairing)),
-        cortexApiProvider.overrideWithValue(api),
-        notificationGatewayProvider.overrideWithValue(FakeNotificationGateway()),
-        pushSubscriptionStoreProvider.overrideWithValue(
-          MemoryPushSubscriptionStore(rationaleShown: true),
-        ),
-      ],
-      child: MaterialApp(
-        theme: CortexTheme.light(),
-        darkTheme: CortexTheme.dark(),
-        themeMode: mode,
-        builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
-          child: child!,
-        ),
-        home: const StatusScreen(),
-      ),
-    ),
-  );
-  await pumpFrames(tester, frames: 8);
-}
-
-final Finder _overlayRegions = find.byWidgetPredicate(
-  (Widget widget) => widget is AnnotatedRegion<SystemUiOverlayStyle>,
-);
-
-SystemUiOverlayStyle _appOverlayStyle(WidgetTester tester) {
-  final region = tester.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
-    find.ancestor(of: find.byType(MaterialApp), matching: _overlayRegions),
-  );
-  return region.value;
 }
 
 /// Evidence that the design-system scanner and its raw-number regression test exist.
@@ -182,7 +106,7 @@ void main() {
     expect(app.themeMode, ThemeMode.light);
     final scaffold = tester.element(find.byType(Scaffold).first);
     expect(Theme.of(scaffold).brightness, Brightness.light);
-    final overlay = _appOverlayStyle(tester);
+    final overlay = appOverlayStyle(tester);
     expect(overlay.statusBarIconBrightness, Brightness.dark);
     expect(overlay.systemNavigationBarIconBrightness, Brightness.dark);
   });
@@ -225,9 +149,16 @@ void main() {
     expect(tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode, ThemeMode.dark);
     expect(tester.takeException(), isNull);
 
-    // Unavailable storage falls back to the in-memory dark store; a failing
-    // write keeps the choice made for this process.
-    expect(MemoryThemeStore().load(), ThemeMode.dark);
+    // Unavailable storage falls back to the in-memory dark store through the
+    // bootstrap loader; a failing write keeps the choice made for this process.
+    final fallback = await loadBootstrapStores(
+      getPreferences: () async => throw StateError('unavailable'),
+    );
+    expect(fallback.pairingStore, isA<DevicePairingStore>());
+    expect(fallback.themeStore, isA<MemoryThemeStore>());
+    expect(fallback.themeStore.load(), ThemeMode.dark);
+    await fallback.themeStore.save(ThemeMode.light);
+    expect(fallback.themeStore.load(), ThemeMode.light);
     final container = ProviderContainer(
       overrides: <Override>[
         themeStoreProvider.overrideWithValue(_FailingThemeStore()),
@@ -272,23 +203,23 @@ void main() {
     expect(dark.systemNavigationBarIconBrightness, Brightness.light);
 
     await _pumpApp(tester, themeStore: MemoryThemeStore(initial: ThemeMode.light));
-    expect(_appOverlayStyle(tester).statusBarIconBrightness, Brightness.dark);
-    expect(_appOverlayStyle(tester).systemNavigationBarIconBrightness, Brightness.dark);
+    expect(appOverlayStyle(tester).statusBarIconBrightness, Brightness.dark);
+    expect(appOverlayStyle(tester).systemNavigationBarIconBrightness, Brightness.dark);
 
     final container = ProviderScope.containerOf(tester.element(find.byType(CortexApp)));
     container.read(themeModeProvider.notifier).toggle();
     await tester.pump();
 
     expect(tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode, ThemeMode.dark);
-    expect(_appOverlayStyle(tester).statusBarIconBrightness, Brightness.light);
-    expect(_appOverlayStyle(tester).systemNavigationBarIconBrightness, Brightness.light);
+    expect(appOverlayStyle(tester).statusBarIconBrightness, Brightness.light);
+    expect(appOverlayStyle(tester).systemNavigationBarIconBrightness, Brightness.light);
   });
 
   testWidgets(
       'AC-6 — theme restore, toggle, fallback and unpair tests and the design-system scanner exist',
       (tester) async {
     final store = MemoryThemeStore();
-    await _pumpApp(tester, themeStore: store, pairing: _pairing);
+    await _pumpApp(tester, themeStore: store, pairing: testPairing);
     await pumpFrames(tester, frames: 8);
     await tester.tap(
       find.descendant(of: find.byType(NavigationBar), matching: find.text('Status')),
@@ -319,9 +250,9 @@ void main() {
 
   test('AC-7 — successful health answers record samples and a failure keeps history',
       () async {
-    final api = _FlakyHealthApi(
-      healthResponse: _healthOf(<String, HealthComponent>{
-        'database': _component('database', 'healthy', 3.0),
+    final api = FlakyHealthApi(
+      healthResponse: healthOf(<String, HealthComponent>{
+        'database': componentOf('database', 'healthy', 3.0),
       }),
     );
     final container = ProviderContainer.test(
@@ -331,8 +262,8 @@ void main() {
     await container.read(healthProvider.future);
     expect(container.read(healthHistoryProvider).samplesFor('database'), hasLength(1));
 
-    api.healthResponse = _healthOf(<String, HealthComponent>{
-      'database': _component('database', 'healthy', 4.0),
+    api.healthResponse = healthOf(<String, HealthComponent>{
+      'database': componentOf('database', 'healthy', 4.0),
     });
     await container.read(healthProvider.notifier).refresh();
     expect(container.read(healthHistoryProvider).samplesFor('database'), hasLength(2));
@@ -348,10 +279,10 @@ void main() {
     var history = const HealthHistory();
     for (var i = 0; i < 13; i++) {
       history = history.record(
-        _healthOf(<String, HealthComponent>{
-          'database': _component('database', 'healthy', i.toDouble()),
+        healthOf(<String, HealthComponent>{
+          'database': componentOf('database', 'healthy', i.toDouble()),
         }),
-        observedAt: _at.add(Duration(minutes: i)),
+        observedAt: testObservedAt.add(Duration(minutes: i)),
       );
     }
 
@@ -364,11 +295,11 @@ void main() {
   testWidgets('AC-9 — no caption is drawn under a component row before two samples',
       (tester) async {
     final api = FakeCortexApi(
-      healthResponse: _healthOf(<String, HealthComponent>{
-        'database': _component('database', 'healthy', 2.5),
+      healthResponse: healthOf(<String, HealthComponent>{
+        'database': componentOf('database', 'healthy', 2.5),
       }),
     );
-    await _pumpStatusScreen(tester, api: api);
+    await pumpStatusScreen(tester, api: api);
 
     expect(find.byType(ComponentRow), findsOneWidget);
     expect(
@@ -461,8 +392,8 @@ void main() {
 
     final history = HealthHistory(<String, List<HealthSample>>{
       'database': <HealthSample>[
-        _sample('healthy', latencyMs: 10),
-        _sample('healthy', latencyMs: 10.2),
+        sampleAt('healthy', latencyMs: 10),
+        sampleAt('healthy', latencyMs: 10.2),
       ],
     });
     expect(history.trendFor('database')!.latencyTrend, LatencyTrend.unchanged);
@@ -484,21 +415,21 @@ void main() {
     );
 
     container.read(healthHistoryProvider.notifier).record(
-          _healthOf(<String, HealthComponent>{
-            'database': _component('database', 'healthy', 3.0),
+          healthOf(<String, HealthComponent>{
+            'database': componentOf('database', 'healthy', 3.0),
           }),
-          observedAt: _at,
+          observedAt: testObservedAt,
         );
     expect(container.read(healthHistoryProvider).samplesFor('database'), hasLength(1));
 
-    await container.read(pairingProvider.notifier).save(_pairing);
+    await container.read(pairingProvider.notifier).save(testPairing);
     expect(container.read(healthHistoryProvider).samplesFor('database'), isEmpty);
 
     container.read(healthHistoryProvider.notifier).record(
-          _healthOf(<String, HealthComponent>{
-            'database': _component('database', 'healthy', 5.0),
+          healthOf(<String, HealthComponent>{
+            'database': componentOf('database', 'healthy', 5.0),
           }),
-          observedAt: _at.add(const Duration(minutes: 1)),
+          observedAt: testObservedAt.add(const Duration(minutes: 1)),
         );
     expect(container.read(healthHistoryProvider).samplesFor('database'), hasLength(1));
 
@@ -511,25 +442,25 @@ void main() {
       (tester) async {
     const String longName = 'host_access_sidecar_gateway';
     final api = FakeCortexApi(
-      healthResponse: _healthOf(<String, HealthComponent>{
-        longName: _component(longName, 'unhealthy', 1320),
+      healthResponse: healthOf(<String, HealthComponent>{
+        longName: componentOf(longName, 'unhealthy', 1320),
       }),
     );
-    await _pumpStatusScreen(
+    await pumpStatusScreen(
       tester,
       api: api,
       size: const Size(320, 3000),
       textScale: 2.0,
     );
 
-    api.healthResponse = _healthOf(<String, HealthComponent>{
-      longName: _component(longName, 'healthy', 1320),
+    api.healthResponse = healthOf(<String, HealthComponent>{
+      longName: componentOf(longName, 'healthy', 1320),
     });
     await tester.tap(find.byTooltip('Refresh health'));
     await pumpFrames(tester, frames: 8);
 
-    api.healthResponse = _healthOf(<String, HealthComponent>{
-      longName: _component(longName, 'healthy', 1200),
+    api.healthResponse = healthOf(<String, HealthComponent>{
+      longName: componentOf(longName, 'healthy', 1200),
     });
     await tester.tap(find.byTooltip('Refresh health'));
     await pumpFrames(tester, frames: 8);

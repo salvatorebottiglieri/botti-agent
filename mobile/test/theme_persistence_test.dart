@@ -3,6 +3,8 @@
 library;
 
 import 'package:cortex_mobile/app.dart';
+import 'package:cortex_mobile/design/theme.dart';
+import 'package:cortex_mobile/main.dart';
 import 'package:cortex_mobile/src/platform/notifications.dart';
 import 'package:cortex_mobile/src/platform/presence.dart';
 import 'package:cortex_mobile/src/platform/unified_push.dart';
@@ -20,8 +22,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fakes.dart';
-
-const Pairing _pairing = Pairing(baseUrl: 'http://10.0.2.2:8000', token: 'ctx_test');
 
 /// A theme store whose save fails asynchronously: the in-memory choice stands
 /// and no error leaks.
@@ -96,17 +96,6 @@ Future<void> _pumpCortexApp(
   );
 }
 
-final Finder _overlayRegions = find.byWidgetPredicate(
-  (Widget widget) => widget is AnnotatedRegion<SystemUiOverlayStyle>,
-);
-
-SystemUiOverlayStyle _appOverlayStyle(WidgetTester tester) {
-  final region = tester.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
-    find.ancestor(of: find.byType(MaterialApp), matching: _overlayRegions),
-  );
-  return region.value;
-}
-
 void main() {
   setUpAll(serveTestAssets);
 
@@ -178,6 +167,21 @@ void main() {
 
       await store.save(ThemeMode.dark);
       expect(store.load(), ThemeMode.dark);
+    });
+  });
+
+  group('bootstrap stores', () {
+    test('loadBootstrapStores falls back to the in-memory dark theme when storage is unavailable',
+        () async {
+      final stores = await loadBootstrapStores(
+        getPreferences: () async => throw StateError('unavailable'),
+      );
+
+      expect(stores.pairingStore, isA<DevicePairingStore>());
+      expect(stores.themeStore, isA<MemoryThemeStore>());
+      expect(stores.themeStore.load(), ThemeMode.dark);
+      await stores.themeStore.save(ThemeMode.light);
+      expect(stores.themeStore.load(), ThemeMode.light);
     });
   });
 
@@ -362,10 +366,10 @@ void main() {
       );
 
       expect(
-        find.ancestor(of: find.byType(MaterialApp), matching: _overlayRegions),
+        find.ancestor(of: find.byType(MaterialApp), matching: overlayRegions),
         findsOneWidget,
       );
-      final light = _appOverlayStyle(tester);
+      final light = appOverlayStyle(tester);
       expect(light.statusBarColor, Colors.transparent);
       expect(light.systemNavigationBarColor, Colors.transparent);
       expect(light.statusBarIconBrightness, Brightness.dark);
@@ -375,7 +379,7 @@ void main() {
       container.read(themeModeProvider.notifier).toggle();
       await tester.pump();
 
-      final dark = _appOverlayStyle(tester);
+      final dark = appOverlayStyle(tester);
       expect(dark.statusBarIconBrightness, Brightness.light);
       expect(dark.systemNavigationBarIconBrightness, Brightness.light);
     });
@@ -384,10 +388,10 @@ void main() {
       await _pumpCortexApp(tester, themeStore: MemoryThemeStore());
 
       expect(
-        find.ancestor(of: find.byType(MaterialApp), matching: _overlayRegions),
+        find.ancestor(of: find.byType(MaterialApp), matching: overlayRegions),
         findsOneWidget,
       );
-      final style = _appOverlayStyle(tester);
+      final style = appOverlayStyle(tester);
       expect(style.statusBarIconBrightness, Brightness.light);
       expect(style.systemNavigationBarIconBrightness, Brightness.light);
     });
@@ -396,7 +400,7 @@ void main() {
   group('Status theme switch', () {
     testWidgets('toggling Light theme updates the mode and writes the store', (tester) async {
       final themeStore = MemoryThemeStore();
-      await _pumpCortexApp(tester, themeStore: themeStore, pairing: _pairing);
+      await _pumpCortexApp(tester, themeStore: themeStore, pairing: testPairing);
       await pumpFrames(tester, frames: 8);
 
       await tester.tap(

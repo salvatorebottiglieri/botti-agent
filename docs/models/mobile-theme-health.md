@@ -28,7 +28,7 @@ Status, as built through tickets #266 and #267. Spec:
 | Main | external | `mobile/lib/main.dart` | `mobile/lib/main.dart:16` |
 | SharedPreferences | external | `mobile/pubspec.yaml` | `mobile/pubspec.yaml:39` |
 | ThemeStore | external | `mobile/lib/src/storage/theme_store.dart` | `mobile/lib/src/storage/theme_store.dart:10` |
-| ThemeMode | external | `mobile/lib/src/storage/theme_store.dart` | `mobile/lib/src/storage/theme_store.dart:21` |
+| ThemeMode | external | `mobile/lib/src/storage/theme_store.dart` | `mobile/lib/src/storage/theme_store.dart:13` |
 | ThemeModeController | external | `mobile/lib/src/state/tabs.dart` | `mobile/lib/src/state/tabs.dart:44` |
 | CortexApp | external | `mobile/lib/app.dart` | `mobile/lib/app.dart:24` |
 | CortexTheme | external | `mobile/lib/design/theme.dart` | `mobile/lib/design/theme.dart:18` |
@@ -39,7 +39,7 @@ Status, as built through tickets #266 and #267. Spec:
 | HealthController | external | `mobile/lib/src/state/providers.dart` | `mobile/lib/src/state/providers.dart:142` |
 | PairingController | external | `mobile/lib/src/state/providers.dart` | `mobile/lib/src/state/providers.dart:76` |
 | HealthComponent | external | `mobile/lib/src/api/models.dart` | `mobile/lib/src/api/models.dart:18` |
-| CortexApi | external | `mobile/lib/src/api/cortex_api.dart` | `mobile/lib/src/api/cortex_api.dart:43` |
+| CortexApi | external | `mobile/lib/src/api/cortex_api.dart` | `mobile/lib/src/api/cortex_api.dart:40` |
 
 The rows carry kind `external` on purpose: the vendored model checker reads the **Python** facts
 adapter (`guards/model_facts_python.py`), and the Android client is Dart rather than Python. Each

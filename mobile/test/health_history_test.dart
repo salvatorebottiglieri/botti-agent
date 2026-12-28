@@ -2,7 +2,6 @@
 /// derivation, the Status captions and the provider wiring.
 library;
 
-import 'package:cortex_mobile/design/theme.dart';
 import 'package:cortex_mobile/src/api/cortex_api.dart';
 import 'package:cortex_mobile/src/api/models.dart';
 import 'package:cortex_mobile/src/platform/notifications.dart';
@@ -10,7 +9,6 @@ import 'package:cortex_mobile/src/platform/unified_push.dart';
 import 'package:cortex_mobile/src/state/health_history.dart';
 import 'package:cortex_mobile/src/state/notification_center.dart';
 import 'package:cortex_mobile/src/state/providers.dart';
-import 'package:cortex_mobile/src/storage/pairing_store.dart';
 import 'package:cortex_mobile/src/ui/format.dart';
 import 'package:cortex_mobile/src/ui/status_screen.dart';
 import 'package:flutter/material.dart';
@@ -20,79 +18,11 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
 
-final DateTime _at = DateTime.utc(2026, 12, 28, 12, 30);
-
-const Pairing _pairing = Pairing(baseUrl: 'http://10.0.2.2:8000', token: 'ctx_test');
-
-/// A fake API whose health route can be told to fail.
-class _FlakyHealthApi extends FakeCortexApi {
-  _FlakyHealthApi({super.healthResponse});
-
-  bool failHealth = false;
-
-  @override
-  Future<Health> health() async {
-    if (failHealth) {
-      throw const CortexApiException(message: 'health unreachable');
-    }
-    return super.health();
-  }
-}
-
-/// Pump the Status screen with fake seams and a chosen theme, viewport and
-/// text scale.
-Future<void> _pumpStatusScreen(
-  WidgetTester tester, {
-  required FakeCortexApi api,
-  ThemeMode mode = ThemeMode.dark,
-  Size size = const Size(420, 1400),
-  double textScale = 1.0,
-}) async {
-  tester.view.physicalSize = size;
-  tester.view.devicePixelRatio = 1.0;
-  addTearDown(tester.view.reset);
-  await tester.pumpWidget(
-    ProviderScope(
-      overrides: <Override>[
-        pairingStoreProvider.overrideWithValue(MemoryPairingStore(_pairing)),
-        cortexApiProvider.overrideWithValue(api),
-        notificationGatewayProvider.overrideWithValue(FakeNotificationGateway()),
-        pushSubscriptionStoreProvider.overrideWithValue(
-          MemoryPushSubscriptionStore(rationaleShown: true),
-        ),
-      ],
-      child: MaterialApp(
-        theme: CortexTheme.light(),
-        darkTheme: CortexTheme.dark(),
-        themeMode: mode,
-        builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
-          child: child!,
-        ),
-        home: const StatusScreen(),
-      ),
-    ),
-  );
-  await pumpFrames(tester, frames: 8);
-}
-
 const Health _emptyHealth = Health(
   status: 'healthy',
   components: <String, HealthComponent>{},
   version: '0.1.0',
 );
-
-Health _healthOf(Map<String, HealthComponent> components) {
-  return Health(status: 'healthy', components: components, version: '0.1.0');
-}
-
-HealthComponent _component(String name, String status, [double? latencyMs]) {
-  return HealthComponent(name: name, status: status, latencyMs: latencyMs);
-}
-
-HealthSample _sample(String status, {double? latencyMs}) {
-  return HealthSample(status: status, latencyMs: latencyMs, observedAt: _at);
-}
 
 HealthHistory _withSamples(List<HealthSample> samples, {String name = 'database'}) {
   return HealthHistory(<String, List<HealthSample>>{name: samples});
@@ -111,34 +41,34 @@ void main() {
   group('HealthHistory.record', () {
     test('appends one sample per named component with status, latency and time', () {
       final next = const HealthHistory().record(
-        _healthOf(<String, HealthComponent>{
-          'database': _component('database', 'healthy', 3.2),
-          'mqtt': _component('mqtt', 'unknown'),
+        healthOf(<String, HealthComponent>{
+          'database': componentOf('database', 'healthy', 3.2),
+          'mqtt': componentOf('mqtt', 'unknown'),
         }),
-        observedAt: _at,
+        observedAt: testObservedAt,
       );
 
       final database = next.samplesFor('database');
       expect(database, hasLength(1));
       expect(database.single.status, 'healthy');
       expect(database.single.latencyMs, 3.2);
-      expect(database.single.observedAt, _at);
+      expect(database.single.observedAt, testObservedAt);
 
       final mqtt = next.samplesFor('mqtt');
       expect(mqtt, hasLength(1));
       expect(mqtt.single.status, 'unknown');
       expect(mqtt.single.latencyMs, isNull);
-      expect(mqtt.single.observedAt, _at);
+      expect(mqtt.single.observedAt, testObservedAt);
 
       expect(next.samplesFor('missing'), isEmpty);
     });
 
     test('keys the sample by the component name, not the map key', () {
       final next = const HealthHistory().record(
-        _healthOf(<String, HealthComponent>{
-          'wire-key': _component('database', 'healthy', 1.0),
+        healthOf(<String, HealthComponent>{
+          'wire-key': componentOf('database', 'healthy', 1.0),
         }),
-        observedAt: _at,
+        observedAt: testObservedAt,
       );
 
       expect(next.samplesFor('database'), hasLength(1));
@@ -148,7 +78,7 @@ void main() {
     test('defaults observedAt to the clock when no time is passed', () {
       final before = DateTime.now();
       final next = const HealthHistory().record(
-        _healthOf(<String, HealthComponent>{'database': _component('database', 'healthy')}),
+        healthOf(<String, HealthComponent>{'database': componentOf('database', 'healthy')}),
       );
       final after = DateTime.now();
 
@@ -161,10 +91,10 @@ void main() {
       var history = const HealthHistory();
       for (var i = 0; i < 13; i++) {
         history = history.record(
-          _healthOf(<String, HealthComponent>{
-            'database': _component('database', 'healthy', i.toDouble()),
+          healthOf(<String, HealthComponent>{
+            'database': componentOf('database', 'healthy', i.toDouble()),
           }),
-          observedAt: _at.add(Duration(minutes: i)),
+          observedAt: testObservedAt.add(Duration(minutes: i)),
         );
       }
 
@@ -176,17 +106,17 @@ void main() {
 
     test('keeps a missing component list unchanged when the answer omits it', () {
       final first = const HealthHistory().record(
-        _healthOf(<String, HealthComponent>{
-          'database': _component('database', 'healthy', 3.0),
-          'llm': _component('llm', 'healthy', 1.0),
+        healthOf(<String, HealthComponent>{
+          'database': componentOf('database', 'healthy', 3.0),
+          'llm': componentOf('llm', 'healthy', 1.0),
         }),
-        observedAt: _at,
+        observedAt: testObservedAt,
       );
       final next = first.record(
-        _healthOf(<String, HealthComponent>{
-          'llm': _component('llm', 'healthy', 2.0),
+        healthOf(<String, HealthComponent>{
+          'llm': componentOf('llm', 'healthy', 2.0),
         }),
-        observedAt: _at.add(const Duration(minutes: 1)),
+        observedAt: testObservedAt.add(const Duration(minutes: 1)),
       );
 
       expect(next.samplesFor('database'), hasLength(1));
@@ -197,13 +127,13 @@ void main() {
 
     test('returns the same history when the answer has no components', () {
       final before = const HealthHistory().record(
-        _healthOf(<String, HealthComponent>{
-          'database': _component('database', 'healthy', 3.0),
+        healthOf(<String, HealthComponent>{
+          'database': componentOf('database', 'healthy', 3.0),
         }),
-        observedAt: _at,
+        observedAt: testObservedAt,
       );
 
-      final after = before.record(_emptyHealth, observedAt: _at);
+      final after = before.record(_emptyHealth, observedAt: testObservedAt);
 
       expect(identical(after, before), isTrue);
       expect(after.samplesFor('database'), hasLength(1));
@@ -211,19 +141,19 @@ void main() {
 
     test('never mutates the previous history or its lists', () {
       final first = const HealthHistory().record(
-        _healthOf(<String, HealthComponent>{
-          'database': _component('database', 'healthy', 3.0),
+        healthOf(<String, HealthComponent>{
+          'database': componentOf('database', 'healthy', 3.0),
         }),
-        observedAt: _at,
+        observedAt: testObservedAt,
       );
       final firstList = first.samplesFor('database');
       final firstSample = firstList.single;
 
       final second = first.record(
-        _healthOf(<String, HealthComponent>{
-          'database': _component('database', 'unhealthy', 4.0),
+        healthOf(<String, HealthComponent>{
+          'database': componentOf('database', 'unhealthy', 4.0),
         }),
-        observedAt: _at.add(const Duration(minutes: 1)),
+        observedAt: testObservedAt.add(const Duration(minutes: 1)),
       );
 
       expect(firstList, hasLength(1));
@@ -236,17 +166,17 @@ void main() {
     test('isolates each component name in its own list', () {
       var history = const HealthHistory();
       history = history.record(
-        _healthOf(<String, HealthComponent>{
-          'database': _component('database', 'healthy', 3.0),
-          'llm': _component('llm', 'healthy', 1.0),
+        healthOf(<String, HealthComponent>{
+          'database': componentOf('database', 'healthy', 3.0),
+          'llm': componentOf('llm', 'healthy', 1.0),
         }),
-        observedAt: _at,
+        observedAt: testObservedAt,
       );
       history = history.record(
-        _healthOf(<String, HealthComponent>{
-          'database': _component('database', 'unhealthy', 9.0),
+        healthOf(<String, HealthComponent>{
+          'database': componentOf('database', 'unhealthy', 9.0),
         }),
-        observedAt: _at.add(const Duration(minutes: 1)),
+        observedAt: testObservedAt.add(const Duration(minutes: 1)),
       );
 
       expect(history.samplesFor('database'), hasLength(2));
@@ -260,10 +190,10 @@ void main() {
   group('HealthHistory.clear', () {
     test('returns an empty history and leaves the original intact', () {
       final history = const HealthHistory().record(
-        _healthOf(<String, HealthComponent>{
-          'database': _component('database', 'healthy', 3.0),
+        healthOf(<String, HealthComponent>{
+          'database': componentOf('database', 'healthy', 3.0),
         }),
-        observedAt: _at,
+        observedAt: testObservedAt,
       );
 
       final cleared = history.clear();
@@ -288,18 +218,18 @@ void main() {
     test('returns null with fewer than two samples or an unknown name', () {
       expect(const HealthHistory().trendFor('database'), isNull);
 
-      final one = _withSamples(<HealthSample>[_sample('healthy', latencyMs: 3)]);
+      final one = _withSamples(<HealthSample>[sampleAt('healthy', latencyMs: 3)]);
       expect(one.trendFor('database'), isNull);
       expect(one.trendFor('other'), isNull);
     });
 
     test('reports the check count and latest status when all statuses match', () {
       final history = _withSamples(<HealthSample>[
-        _sample('healthy'),
-        _sample('healthy'),
-        _sample('healthy'),
-        _sample('healthy'),
-        _sample('healthy'),
+        sampleAt('healthy'),
+        sampleAt('healthy'),
+        sampleAt('healthy'),
+        sampleAt('healthy'),
+        sampleAt('healthy'),
       ]);
 
       final trend = history.trendFor('database')!;
@@ -313,8 +243,8 @@ void main() {
 
     test('finds a change against the previous check as one check ago', () {
       final history = _withSamples(<HealthSample>[
-        _sample('unhealthy'),
-        _sample('healthy'),
+        sampleAt('unhealthy'),
+        sampleAt('healthy'),
       ]);
 
       final trend = history.trendFor('database')!;
@@ -325,10 +255,10 @@ void main() {
 
     test('scans older transitions and reports how many checks ago it was', () {
       final history = _withSamples(<HealthSample>[
-        _sample('healthy'),
-        _sample('unhealthy'),
-        _sample('healthy'),
-        _sample('healthy'),
+        sampleAt('healthy'),
+        sampleAt('unhealthy'),
+        sampleAt('healthy'),
+        sampleAt('healthy'),
       ]);
 
       final trend = history.trendFor('database')!;
@@ -339,12 +269,12 @@ void main() {
 
     test('picks the latest transition when several are buffered', () {
       final history = _withSamples(<HealthSample>[
-        _sample('unhealthy'),
-        _sample('healthy'),
-        _sample('healthy'),
-        _sample('healthy'),
-        _sample('unhealthy'),
-        _sample('unhealthy'),
+        sampleAt('unhealthy'),
+        sampleAt('healthy'),
+        sampleAt('healthy'),
+        sampleAt('healthy'),
+        sampleAt('unhealthy'),
+        sampleAt('unhealthy'),
       ]);
 
       final trend = history.trendFor('database')!;
@@ -355,8 +285,8 @@ void main() {
 
     test('reports a faster latency delta against the previous check', () {
       final history = _withSamples(<HealthSample>[
-        _sample('healthy', latencyMs: 10),
-        _sample('healthy', latencyMs: 7),
+        sampleAt('healthy', latencyMs: 10),
+        sampleAt('healthy', latencyMs: 7),
       ]);
 
       final trend = history.trendFor('database')!;
@@ -366,8 +296,8 @@ void main() {
 
     test('reports a slower latency delta against the previous check', () {
       final history = _withSamples(<HealthSample>[
-        _sample('healthy', latencyMs: 7),
-        _sample('healthy', latencyMs: 10),
+        sampleAt('healthy', latencyMs: 7),
+        sampleAt('healthy', latencyMs: 10),
       ]);
 
       final trend = history.trendFor('database')!;
@@ -377,9 +307,9 @@ void main() {
 
     test('uses only the latest two samples for the latency delta', () {
       final history = _withSamples(<HealthSample>[
-        _sample('healthy', latencyMs: 100),
-        _sample('healthy', latencyMs: 10),
-        _sample('healthy', latencyMs: 7),
+        sampleAt('healthy', latencyMs: 100),
+        sampleAt('healthy', latencyMs: 10),
+        sampleAt('healthy', latencyMs: 7),
       ]);
 
       final trend = history.trendFor('database')!;
@@ -389,15 +319,15 @@ void main() {
 
     test('treats a sub-half-millisecond movement as unchanged', () {
       final slower = _withSamples(<HealthSample>[
-        _sample('healthy', latencyMs: 10),
-        _sample('healthy', latencyMs: 10.49),
+        sampleAt('healthy', latencyMs: 10),
+        sampleAt('healthy', latencyMs: 10.49),
       ]).trendFor('database')!;
       expect(slower.latencyDeltaMs, closeTo(0.49, 1e-9));
       expect(slower.latencyTrend, LatencyTrend.unchanged);
 
       final faster = _withSamples(<HealthSample>[
-        _sample('healthy', latencyMs: 10.49),
-        _sample('healthy', latencyMs: 10),
+        sampleAt('healthy', latencyMs: 10.49),
+        sampleAt('healthy', latencyMs: 10),
       ]).trendFor('database')!;
       expect(faster.latencyDeltaMs, closeTo(-0.49, 1e-9));
       expect(faster.latencyTrend, LatencyTrend.unchanged);
@@ -405,15 +335,15 @@ void main() {
 
     test('treats exactly half a millisecond as faster or slower, not unchanged', () {
       final faster = _withSamples(<HealthSample>[
-        _sample('healthy', latencyMs: 10.5),
-        _sample('healthy', latencyMs: 10),
+        sampleAt('healthy', latencyMs: 10.5),
+        sampleAt('healthy', latencyMs: 10),
       ]).trendFor('database')!;
       expect(faster.latencyDeltaMs, closeTo(-0.5, 1e-9));
       expect(faster.latencyTrend, LatencyTrend.faster);
 
       final slower = _withSamples(<HealthSample>[
-        _sample('healthy', latencyMs: 10),
-        _sample('healthy', latencyMs: 10.5),
+        sampleAt('healthy', latencyMs: 10),
+        sampleAt('healthy', latencyMs: 10.5),
       ]).trendFor('database')!;
       expect(slower.latencyDeltaMs, closeTo(0.5, 1e-9));
       expect(slower.latencyTrend, LatencyTrend.slower);
@@ -421,8 +351,8 @@ void main() {
 
     test('omits the latency trend when either of the last two samples lacks latency', () {
       final latestMissing = _withSamples(<HealthSample>[
-        _sample('healthy', latencyMs: 10),
-        _sample('healthy'),
+        sampleAt('healthy', latencyMs: 10),
+        sampleAt('healthy'),
       ]).trendFor('database')!;
       expect(latestMissing.latencyDeltaMs, isNull);
       expect(latestMissing.latencyTrend, isNull);
@@ -430,8 +360,8 @@ void main() {
       expect(latestMissing.status, 'healthy');
 
       final previousMissing = _withSamples(<HealthSample>[
-        _sample('healthy'),
-        _sample('healthy', latencyMs: 10),
+        sampleAt('healthy'),
+        sampleAt('healthy', latencyMs: 10),
       ]).trendFor('database')!;
       expect(previousMissing.latencyDeltaMs, isNull);
       expect(previousMissing.latencyTrend, isNull);
@@ -567,18 +497,18 @@ void main() {
       expect(container.read(healthHistoryProvider).samplesFor('database'), isEmpty);
 
       container.read(healthHistoryProvider.notifier).record(
-            _healthOf(<String, HealthComponent>{
-              'database': _component('database', 'healthy', 3.0),
+            healthOf(<String, HealthComponent>{
+              'database': componentOf('database', 'healthy', 3.0),
             }),
-            observedAt: _at,
+            observedAt: testObservedAt,
           );
       expect(container.read(healthHistoryProvider).samplesFor('database'), hasLength(1));
 
       container.read(healthHistoryProvider.notifier).record(
-            _healthOf(<String, HealthComponent>{
-              'database': _component('database', 'healthy', 5.0),
+            healthOf(<String, HealthComponent>{
+              'database': componentOf('database', 'healthy', 5.0),
             }),
-            observedAt: _at.add(const Duration(minutes: 1)),
+            observedAt: testObservedAt.add(const Duration(minutes: 1)),
           );
       final trend = container.read(healthHistoryProvider).trendFor('database');
       expect(trend, isNotNull);
@@ -592,10 +522,10 @@ void main() {
 
     test('HealthController.build records a sample for every component of a successful answer', () async {
       final api = FakeCortexApi(
-        healthResponse: _healthOf(<String, HealthComponent>{
-          'database': _component('database', 'healthy', 3.2),
-          'llm': _component('llm', 'healthy', 0.4),
-          'mqtt': _component('mqtt', 'unknown'),
+        healthResponse: healthOf(<String, HealthComponent>{
+          'database': componentOf('database', 'healthy', 3.2),
+          'llm': componentOf('llm', 'healthy', 0.4),
+          'mqtt': componentOf('mqtt', 'unknown'),
         }),
       );
       final container = ProviderContainer.test(
@@ -616,8 +546,8 @@ void main() {
 
     test('HealthController.refresh appends a sample on a successful answer', () async {
       final api = FakeCortexApi(
-        healthResponse: _healthOf(<String, HealthComponent>{
-          'database': _component('database', 'healthy', 3.2),
+        healthResponse: healthOf(<String, HealthComponent>{
+          'database': componentOf('database', 'healthy', 3.2),
         }),
       );
       final container = ProviderContainer.test(
@@ -627,8 +557,8 @@ void main() {
       await container.read(healthProvider.future);
       expect(container.read(healthHistoryProvider).samplesFor('database'), hasLength(1));
 
-      api.healthResponse = _healthOf(<String, HealthComponent>{
-        'database': _component('database', 'healthy', 4.2),
+      api.healthResponse = healthOf(<String, HealthComponent>{
+        'database': componentOf('database', 'healthy', 4.2),
       });
       await container.read(healthProvider.notifier).refresh();
 
@@ -642,9 +572,9 @@ void main() {
     });
 
     test('a failed refresh appends nothing and preserves the prior history', () async {
-      final api = _FlakyHealthApi(
-        healthResponse: _healthOf(<String, HealthComponent>{
-          'database': _component('database', 'healthy', 3.2),
+      final api = FlakyHealthApi(
+        healthResponse: healthOf(<String, HealthComponent>{
+          'database': componentOf('database', 'healthy', 3.2),
         }),
       );
       final container = ProviderContainer.test(
@@ -667,7 +597,7 @@ void main() {
     });
 
     test('a failed initial answer records no sample', () async {
-      final api = _FlakyHealthApi()..failHealth = true;
+      final api = FlakyHealthApi()..failHealth = true;
       final container = ProviderContainer.test(
         // The initial build failure must surface immediately instead of the
         // default Riverpod retry loop (refresh failures are guarded and do not
@@ -685,9 +615,9 @@ void main() {
     });
 
     test('a fail-then-recover refresh keeps the earlier sample and shows the trend', () async {
-      final api = _FlakyHealthApi(
-        healthResponse: _healthOf(<String, HealthComponent>{
-          'database': _component('database', 'unhealthy', 10.0),
+      final api = FlakyHealthApi(
+        healthResponse: healthOf(<String, HealthComponent>{
+          'database': componentOf('database', 'unhealthy', 10.0),
         }),
       );
       final container = ProviderContainer.test(
@@ -700,8 +630,8 @@ void main() {
       expect(container.read(healthHistoryProvider).samplesFor('database'), hasLength(1));
 
       api.failHealth = false;
-      api.healthResponse = _healthOf(<String, HealthComponent>{
-        'database': _component('database', 'healthy', 12.0),
+      api.healthResponse = healthOf(<String, HealthComponent>{
+        'database': componentOf('database', 'healthy', 12.0),
       });
       await container.read(healthProvider.notifier).refresh();
 
@@ -730,24 +660,24 @@ void main() {
       );
 
       container.read(healthHistoryProvider.notifier).record(
-            _healthOf(<String, HealthComponent>{
-              'database': _component('database', 'healthy', 3.0),
+            healthOf(<String, HealthComponent>{
+              'database': componentOf('database', 'healthy', 3.0),
             }),
-            observedAt: _at,
+            observedAt: testObservedAt,
           );
       expect(container.read(healthHistoryProvider).samplesFor('database'), hasLength(1));
 
-      await container.read(pairingProvider.notifier).save(_pairing);
+      await container.read(pairingProvider.notifier).save(testPairing);
 
       expect(container.read(healthHistoryProvider).samplesFor('database'), isEmpty);
       expect(container.read(healthHistoryProvider).trendFor('database'), isNull);
-      expect(pairingStore.pairing?.baseUrl, _pairing.baseUrl);
-      expect(pairingStore.pairing?.token, _pairing.token);
-      expect(container.read(pairingProvider).value?.baseUrl, _pairing.baseUrl);
+      expect(pairingStore.pairing?.baseUrl, testPairing.baseUrl);
+      expect(pairingStore.pairing?.token, testPairing.token);
+      expect(container.read(pairingProvider).value?.baseUrl, testPairing.baseUrl);
     });
 
     test('PairingController.unpair clears the component history and the pairing', () async {
-      final pairingStore = MemoryPairingStore(_pairing);
+      final pairingStore = MemoryPairingStore(testPairing);
       final registrar = FakePushEndpointRegistrar();
       addTearDown(registrar.dispose);
       final container = ProviderContainer.test(
@@ -763,10 +693,10 @@ void main() {
       await container.read(pairingProvider.future);
       expect(container.read(pairingProvider).value, isNotNull);
       container.read(healthHistoryProvider.notifier).record(
-            _healthOf(<String, HealthComponent>{
-              'database': _component('database', 'healthy', 3.0),
+            healthOf(<String, HealthComponent>{
+              'database': componentOf('database', 'healthy', 3.0),
             }),
-            observedAt: _at,
+            observedAt: testObservedAt,
           );
       expect(container.read(healthHistoryProvider).samplesFor('database'), hasLength(1));
 
@@ -782,12 +712,12 @@ void main() {
   group('Status history captions', () {
     testWidgets('no caption is shown with fewer than two samples', (tester) async {
       final api = FakeCortexApi(
-        healthResponse: _healthOf(<String, HealthComponent>{
-          'database': _component('database', 'healthy', 2.5),
+        healthResponse: healthOf(<String, HealthComponent>{
+          'database': componentOf('database', 'healthy', 2.5),
         }),
       );
 
-      await _pumpStatusScreen(tester, api: api);
+      await pumpStatusScreen(tester, api: api);
 
       expect(find.byType(ComponentRow), findsOneWidget);
       expect(
@@ -808,12 +738,12 @@ void main() {
 
     testWidgets('the caption appears after refresh with two samples', (tester) async {
       final api = FakeCortexApi(
-        healthResponse: _healthOf(<String, HealthComponent>{
-          'database': _component('database', 'healthy', 2.5),
+        healthResponse: healthOf(<String, HealthComponent>{
+          'database': componentOf('database', 'healthy', 2.5),
         }),
       );
 
-      await _pumpStatusScreen(tester, api: api);
+      await pumpStatusScreen(tester, api: api);
       expect(find.text('stable healthy for 2 checks · unchanged'), findsNothing);
 
       await tester.tap(find.byTooltip('Refresh health'));
@@ -823,13 +753,13 @@ void main() {
     });
 
     testWidgets('a failed refresh preserves history and recovery shows the trend', (tester) async {
-      final api = _FlakyHealthApi(
-        healthResponse: _healthOf(<String, HealthComponent>{
-          'database': _component('database', 'unhealthy', 10.0),
+      final api = FlakyHealthApi(
+        healthResponse: healthOf(<String, HealthComponent>{
+          'database': componentOf('database', 'unhealthy', 10.0),
         }),
       );
 
-      await _pumpStatusScreen(tester, api: api);
+      await pumpStatusScreen(tester, api: api);
       expect(
         find.descendant(
           of: find.byType(ComponentRow),
@@ -846,8 +776,8 @@ void main() {
       expect(container.read(healthHistoryProvider).samplesFor('database'), hasLength(1));
 
       api.failHealth = false;
-      api.healthResponse = _healthOf(<String, HealthComponent>{
-        'database': _component('database', 'healthy', 12.0),
+      api.healthResponse = healthOf(<String, HealthComponent>{
+        'database': componentOf('database', 'healthy', 12.0),
       });
       await tester.tap(find.text('Try again'));
       await pumpFrames(tester, frames: 8);
@@ -863,8 +793,8 @@ void main() {
           'long component name and caption wrap at 320 dp and 2.0x text in ${mode.name}',
           (tester) async {
         final api = FakeCortexApi(
-          healthResponse: _healthOf(<String, HealthComponent>{
-            'host_access_sidecar_gateway': _component(
+          healthResponse: healthOf(<String, HealthComponent>{
+            'host_access_sidecar_gateway': componentOf(
               'host_access_sidecar_gateway',
               'unhealthy',
               1320,
@@ -872,7 +802,7 @@ void main() {
           }),
         );
 
-        await _pumpStatusScreen(
+        await pumpStatusScreen(
           tester,
           api: api,
           mode: mode,
@@ -880,8 +810,8 @@ void main() {
           textScale: 2.0,
         );
 
-        api.healthResponse = _healthOf(<String, HealthComponent>{
-          'host_access_sidecar_gateway': _component(
+        api.healthResponse = healthOf(<String, HealthComponent>{
+          'host_access_sidecar_gateway': componentOf(
             'host_access_sidecar_gateway',
             'healthy',
             1320,
@@ -890,8 +820,8 @@ void main() {
         await tester.tap(find.byTooltip('Refresh health'));
         await pumpFrames(tester, frames: 8);
 
-        api.healthResponse = _healthOf(<String, HealthComponent>{
-          'host_access_sidecar_gateway': _component(
+        api.healthResponse = healthOf(<String, HealthComponent>{
+          'host_access_sidecar_gateway': componentOf(
             'host_access_sidecar_gateway',
             'healthy',
             1200,
