@@ -517,3 +517,7 @@ No `N-n` row is referenced: phase 3 is skipped by the approved plan, so the spec
 | Target | Approved | Digest | Signature |
 |---|---|---|---|
 | Design answers | 2026-12-28, owner in chat — "Approva piani, review suggerito (Recommended)" | sha256:fb661954575badf1ada0efa17fc140693bfe5ddf31501c7ecdf745ab4f731dda | sig:agjclDEHL+eFB4O40AvdrNtu3JDJNEl5pfSWzpq1ms1Ie2J9ZnEHmxiuHRaUXtwJW6+pejWrMt9oHagoOHqKAg== |
+
+## Delivery
+
+- #269 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/276 · Model: docs/models/mobile-voice.md · Mutation: n/a — waived at review level med
