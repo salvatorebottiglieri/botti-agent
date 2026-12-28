@@ -223,3 +223,8 @@ stateDiagram-v2
 ## Design answers
 
 nessuna domanda aperta — the plan was approved without a separate design answer; every open choice (theme store seam, bootstrap read, history capacity, caption shape, overlay style) sits inside the approved plan and is decided under `## Solution` → "Decisions taken inside the approved plan".
+## Approvals
+
+| Target | Approved | Digest | Signature |
+|---|---|---|---|
+| Design answers | 2026-12-28, owner in chat — "Approva piani, review suggerito (Recommended)" | sha256:bdaa84ca3e0bd0bdf4fe8b5d2e81379c64a315d0486949c3030f32d922e50477 | sig:ojyahq+JoFhno9Ozbgw75nMWMqOgygVPXmAxP0QXHK/37+SiBC9vwOd5RuOsWQlWXXQ16B2+ouqMfS643Ra6Dg== |
