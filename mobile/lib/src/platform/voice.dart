@@ -203,6 +203,72 @@ ReadAloudEvent? _mapReadAloudEvent(Object? raw) {
   }
 }
 
+/// Shared event-channel plumbing for the platform voice adapters: one lazy
+/// broadcast controller, mapped events, typed stream-error failures and close
+/// on dispose.
+class _EventChannelBridge<T> {
+  _EventChannelBridge({
+    required this.eventChannel,
+    required this.mapEvent,
+    required this.failureEvent,
+    required this.missingPluginReason,
+    required this.fallbackReason,
+  });
+
+  final EventChannel eventChannel;
+  final T? Function(Object? raw) mapEvent;
+  final T Function(VoiceFailureReason reason) failureEvent;
+  final VoiceFailureReason missingPluginReason;
+  final VoiceFailureReason fallbackReason;
+
+  StreamController<T>? _controller;
+  StreamSubscription<dynamic>? _subscription;
+
+  Stream<T> get stream => _controller?.stream ?? _open().stream;
+
+  StreamController<T> _open() {
+    final controller = StreamController<T>.broadcast();
+    _controller = controller;
+    try {
+      _subscription = eventChannel.receiveBroadcastStream().listen(
+        (Object? event) {
+          final mapped = mapEvent(event);
+          if (mapped != null && !controller.isClosed) controller.add(mapped);
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          if (controller.isClosed) return;
+          final reason = error is MissingPluginException
+              ? missingPluginReason
+              : (_reasonFromCode(error is PlatformException ? error.code : null) ??
+                  fallbackReason);
+          controller.add(failureEvent(reason));
+        },
+      );
+    } catch (_) {
+      scheduleMicrotask(() {
+        if (!controller.isClosed) {
+          controller.add(failureEvent(missingPluginReason));
+        }
+      });
+    }
+    return controller;
+  }
+
+  Future<void> dispose() async {
+    try {
+      await _subscription?.cancel();
+    } catch (_) {}
+    _subscription = null;
+    final controller = _controller;
+    _controller = null;
+    if (controller != null) {
+      try {
+        await controller.close();
+      } catch (_) {}
+    }
+  }
+}
+
 /// The real Android recognizer over `cortex/voice/recognizer`.
 class PlatformVoiceRecognizer implements VoiceRecognizer {
   PlatformVoiceRecognizer();
@@ -211,43 +277,18 @@ class PlatformVoiceRecognizer implements VoiceRecognizer {
   static const EventChannel _eventChannel =
       EventChannel('cortex/voice/recognizer/events');
 
-  StreamController<DictationEvent>? _eventsController;
-  StreamSubscription<dynamic>? _eventsSubscription;
+  late final _EventChannelBridge<DictationEvent> _events =
+      _EventChannelBridge<DictationEvent>(
+    eventChannel: _eventChannel,
+    mapEvent: _mapDictationEvent,
+    failureEvent: (VoiceFailureReason reason) =>
+        DictationFailed(VoiceFailure(reason)),
+    missingPluginReason: VoiceFailureReason.noRecognizer,
+    fallbackReason: VoiceFailureReason.recognizerError,
+  );
 
   @override
-  Stream<DictationEvent> get events {
-    return _eventsController?.stream ?? _openEvents().stream;
-  }
-
-  StreamController<DictationEvent> _openEvents() {
-    final controller = StreamController<DictationEvent>.broadcast();
-    _eventsController = controller;
-    try {
-      _eventsSubscription = _eventChannel.receiveBroadcastStream().listen(
-        (Object? event) {
-          final mapped = _mapDictationEvent(event);
-          if (mapped != null && !controller.isClosed) controller.add(mapped);
-        },
-        onError: (Object error, StackTrace stackTrace) {
-          if (controller.isClosed) return;
-          final reason = error is MissingPluginException
-              ? VoiceFailureReason.noRecognizer
-              : (_reasonFromCode(error is PlatformException ? error.code : null) ??
-                  VoiceFailureReason.recognizerError);
-          controller.add(DictationFailed(VoiceFailure(reason)));
-        },
-      );
-    } catch (_) {
-      scheduleMicrotask(() {
-        if (!controller.isClosed) {
-          controller.add(
-            const DictationFailed(VoiceFailure(VoiceFailureReason.noRecognizer)),
-          );
-        }
-      });
-    }
-    return controller;
-  }
+  Stream<DictationEvent> get events => _events.stream;
 
   @override
   Future<DictationStartResult> start(VoiceLanguage language) async {
@@ -298,17 +339,7 @@ class PlatformVoiceRecognizer implements VoiceRecognizer {
     try {
       await cancel();
     } catch (_) {}
-    try {
-      await _eventsSubscription?.cancel();
-    } catch (_) {}
-    _eventsSubscription = null;
-    final controller = _eventsController;
-    _eventsController = null;
-    if (controller != null) {
-      try {
-        await controller.close();
-      } catch (_) {}
-    }
+    await _events.dispose();
   }
 }
 
@@ -320,43 +351,18 @@ class PlatformSpeaker implements Speaker {
   static const EventChannel _eventChannel =
       EventChannel('cortex/voice/speaker/events');
 
-  StreamController<ReadAloudEvent>? _eventsController;
-  StreamSubscription<dynamic>? _eventsSubscription;
+  late final _EventChannelBridge<ReadAloudEvent> _events =
+      _EventChannelBridge<ReadAloudEvent>(
+    eventChannel: _eventChannel,
+    mapEvent: _mapReadAloudEvent,
+    failureEvent: (VoiceFailureReason reason) =>
+        ReadAloudFailed(VoiceFailure(reason)),
+    missingPluginReason: VoiceFailureReason.noEngine,
+    fallbackReason: VoiceFailureReason.engineInitFailed,
+  );
 
   @override
-  Stream<ReadAloudEvent> get events {
-    return _eventsController?.stream ?? _openEvents().stream;
-  }
-
-  StreamController<ReadAloudEvent> _openEvents() {
-    final controller = StreamController<ReadAloudEvent>.broadcast();
-    _eventsController = controller;
-    try {
-      _eventsSubscription = _eventChannel.receiveBroadcastStream().listen(
-        (Object? event) {
-          final mapped = _mapReadAloudEvent(event);
-          if (mapped != null && !controller.isClosed) controller.add(mapped);
-        },
-        onError: (Object error, StackTrace stackTrace) {
-          if (controller.isClosed) return;
-          final reason = error is MissingPluginException
-              ? VoiceFailureReason.noEngine
-              : (_reasonFromCode(error is PlatformException ? error.code : null) ??
-                  VoiceFailureReason.engineInitFailed);
-          controller.add(ReadAloudFailed(VoiceFailure(reason)));
-        },
-      );
-    } catch (_) {
-      scheduleMicrotask(() {
-        if (!controller.isClosed) {
-          controller.add(
-            const ReadAloudFailed(VoiceFailure(VoiceFailureReason.noEngine)),
-          );
-        }
-      });
-    }
-    return controller;
-  }
+  Stream<ReadAloudEvent> get events => _events.stream;
 
   @override
   Future<ReadAloudStartResult> speak(String text, VoiceLanguage language) async {
@@ -401,16 +407,6 @@ class PlatformSpeaker implements Speaker {
     try {
       await stop();
     } catch (_) {}
-    try {
-      await _eventsSubscription?.cancel();
-    } catch (_) {}
-    _eventsSubscription = null;
-    final controller = _eventsController;
-    _eventsController = null;
-    if (controller != null) {
-      try {
-        await controller.close();
-      } catch (_) {}
-    }
+    await _events.dispose();
   }
 }

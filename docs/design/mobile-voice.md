@@ -384,7 +384,7 @@ list.
       "call": "startDictation(prefix) / stopDictation() / cancelDictation(keepEditedField)",
       "exits": [
         {"kind": "returns", "type": "Future<void>", "handled_at": "mobile/lib/src/ui/chat/chat_screen.dart mic onPressed -> VoiceController"},
-        {"kind": "absent", "type": "no-op when already busy or session cannot send", "handled_at": "mobile/lib/src/state/voice_controller.dart:startDictation guard on state.dictation"},
+        {"kind": "absent", "type": "no-op when already busy", "handled_at": "mobile/lib/src/state/voice_controller.dart:startDictation guard on state.dictation"},
         {"kind": "raises", "type": "Object", "handled_at": "mobile/lib/src/state/voice_controller.dart:startDictation catch-all sets dictationNotice"},
         {"kind": "effect", "type": "stops any active read-aloud and updates composer via ComposerEdit", "handled_at": null}
       ],
@@ -408,7 +408,7 @@ list.
       "call": "MethodChannel('cortex/voice/recognizer') + EventChannel('cortex/voice/recognizer/events')",
       "exits": [
         {"kind": "returns", "type": "DictationPartial/Final/Done events", "handled_at": "mobile/lib/src/platform/voice.dart:PlatformVoiceRecognizer events stream"},
-        {"kind": "absent", "type": "DictationFailed for noRecognizer/permissionDenied/localeUnsupported/noMatch/recognizerError", "handled_at": "mobile/lib/src/platform/voice.dart:_mapDictationFailure -> VoiceController notice"},
+        {"kind": "absent", "type": "DictationFailed for noRecognizer/permissionDenied/localeUnsupported/noMatch/recognizerError", "handled_at": "mobile/lib/src/platform/voice.dart:_reasonFromCode/_mapDictationEvent and PlatformVoiceRecognizer events onError -> VoiceController notice"},
         {"kind": "raises", "type": "MissingPluginException", "handled_at": "mobile/lib/src/platform/voice.dart:PlatformVoiceRecognizer catch -> noRecognizer"},
         {"kind": "effect", "type": "RECORD_AUDIO permission request and SpeechRecognizer session", "handled_at": null}
       ],
@@ -456,7 +456,7 @@ list.
       "call": "markdownToPlainText(turn.answerMarkdown)",
       "exits": [
         {"kind": "returns", "type": "String", "handled_at": "mobile/lib/src/ui/chat/turn_view.dart read-aloud onPressed passes the string"},
-        {"kind": "absent", "type": "empty string -> control hidden", "handled_at": "mobile/lib/src/ui/chat/turn_view.dart condition answerText.trim().isNotEmpty"},
+        {"kind": "absent", "type": "empty string -> control hidden", "handled_at": "mobile/lib/src/ui/chat/turn_view.dart condition plainAnswer.trim().isNotEmpty"},
         {"kind": "raises", "type": "never", "handled_at": "mobile/lib/src/ui/chat/markdown.dart markdownToPlainText is total over parseMarkdown, which never throws"},
         {"kind": "effect", "type": "none", "handled_at": null}
       ],

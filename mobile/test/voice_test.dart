@@ -2,6 +2,8 @@
 /// degradation, and the accessibility of the controls.
 library;
 
+import 'dart:async';
+
 import 'package:cortex_mobile/design/components.dart';
 import 'package:cortex_mobile/design/theme.dart';
 import 'package:cortex_mobile/src/api/models.dart';
@@ -151,6 +153,18 @@ class VoiceHarness {
   Future<void> clearConversation() async {
     container.read(chatProvider.notifier).clear();
     await pumpFrames(tester);
+  }
+}
+
+/// A speaker whose `stop` waits on the test's gate.
+class _GatedStopSpeaker extends FakeSpeaker {
+  Completer<void>? stopGate;
+
+  @override
+  Future<void> stop() async {
+    stopCount++;
+    final gate = stopGate;
+    if (gate != null) await gate.future;
   }
 }
 
@@ -354,6 +368,31 @@ void main() {
       expect(h.voice.dictation, DictationPhase.idle);
       expect(find.byTooltip('Voice input'), findsOneWidget);
     });
+
+    testWidgets(
+      'stopping dictation finishes on the timeout when the recognizer never emits',
+      (tester) async {
+        final h = await VoiceHarness.pump(tester);
+        await h.enterComposer('Draft');
+        await h.tapMic();
+        await h.emitDictation(const DictationPartial('half'));
+        expect(h.composerText, 'Draft half');
+
+        await h.tapStopDictation();
+        expect(h.voice.dictation, DictationPhase.stopping);
+        expect(h.composerText, 'Draft half');
+
+        await tester.pump(
+          VoiceController.stopTimeout + const Duration(milliseconds: 1),
+        );
+        await pumpFrames(tester);
+
+        expect(h.voice.dictation, DictationPhase.idle);
+        expect(h.composerText, 'Draft half');
+        expect(find.byTooltip('Voice input'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
 
     testWidgets('a manual edit cancels dictation and keeps the edit', (tester) async {
       final h = await VoiceHarness.pump(tester);
@@ -913,6 +952,31 @@ void main() {
         findsOneWidget,
       );
     });
+
+    testWidgets(
+      'starting dictation waits for read aloud stop before the microphone opens',
+      (tester) async {
+        final speaker = _GatedStopSpeaker();
+        final h = await VoiceHarness.pump(tester, speaker: speaker);
+        await h.completeTurn('question', 'Answer text.');
+        await h.tapReadAloud();
+        expect(h.voice.speakingTurnId, isNotNull);
+
+        final gate = Completer<void>();
+        speaker.stopGate = gate;
+        await tester.tap(find.byTooltip('Voice input'));
+        await pumpFrames(tester);
+        expect(h.recognizer.startCalls, isEmpty);
+        expect(speaker.stopCount, 1);
+
+        gate.complete();
+        await pumpFrames(tester);
+
+        expect(h.recognizer.startCalls, <VoiceLanguage>[VoiceLanguage.english]);
+        expect(h.voice.dictation, DictationPhase.listening);
+        expect(find.byTooltip('Stop dictation'), findsOneWidget);
+      },
+    );
 
     testWidgets('dictation and read aloud stop each other', (tester) async {
       final h = await VoiceHarness.pump(tester);

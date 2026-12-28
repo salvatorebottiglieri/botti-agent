@@ -219,14 +219,12 @@ class FakeVoiceRecognizer implements VoiceRecognizer {
   final List<VoiceLanguage> startCalls = <VoiceLanguage>[];
   int stopCount = 0;
   int cancelCount = 0;
-  int disposeCount = 0;
 
   /// Per-language failures `start` answers with; unset means started.
   final Map<VoiceLanguage, VoiceFailureReason> startFailures =
       <VoiceLanguage, VoiceFailureReason>{};
   VoiceFailureReason? defaultStartFailure;
   bool throwOnStart = false;
-  bool throwOnStop = false;
 
   final StreamController<DictationEvent> _events =
       StreamController<DictationEvent>.broadcast();
@@ -248,7 +246,6 @@ class FakeVoiceRecognizer implements VoiceRecognizer {
   @override
   Future<void> stop() async {
     stopCount++;
-    if (throwOnStop) throw StateError('recognizer stop failed');
   }
 
   @override
@@ -258,22 +255,12 @@ class FakeVoiceRecognizer implements VoiceRecognizer {
 
   @override
   Future<void> dispose() async {
-    disposeCount++;
     if (!_events.isClosed) await _events.close();
   }
 
   void emit(DictationEvent event) {
     if (!_events.isClosed) _events.add(event);
   }
-
-  void emitPartial(String text) => emit(DictationPartial(text));
-
-  void emitFinal(String text) => emit(DictationFinal(text));
-
-  void emitDone() => emit(const DictationDone());
-
-  void emitFailed(VoiceFailureReason reason) =>
-      emit(DictationFailed(VoiceFailure(reason)));
 }
 
 /// A speaker whose utterances, stops and events the test drives.
@@ -286,14 +273,11 @@ class FakeSpeaker implements Speaker {
   /// The texts that actually started playing, in order.
   final List<String> spokenTexts = <String>[];
   int stopCount = 0;
-  int disposeCount = 0;
 
   /// Per-language failures `speak` answers with; unset means started.
   final Map<VoiceLanguage, VoiceFailureReason> speakFailures =
       <VoiceLanguage, VoiceFailureReason>{};
   VoiceFailureReason? defaultSpeakFailure;
-  bool throwOnSpeak = false;
-  bool throwOnStop = false;
 
   final StreamController<ReadAloudEvent> _events =
       StreamController<ReadAloudEvent>.broadcast();
@@ -304,7 +288,6 @@ class FakeSpeaker implements Speaker {
   @override
   Future<ReadAloudStartResult> speak(String text, VoiceLanguage language) async {
     speakCalls.add(language);
-    if (throwOnSpeak) throw StateError('speaker speak failed');
     final failure = speakFailures[language] ?? defaultSpeakFailure;
     if (failure != null) {
       return ReadAloudStartResult.failed(VoiceFailure(failure));
@@ -316,12 +299,10 @@ class FakeSpeaker implements Speaker {
   @override
   Future<void> stop() async {
     stopCount++;
-    if (throwOnStop) throw StateError('speaker stop failed');
   }
 
   @override
   Future<void> dispose() async {
-    disposeCount++;
     if (!_events.isClosed) await _events.close();
   }
 
@@ -330,9 +311,6 @@ class FakeSpeaker implements Speaker {
   }
 
   void emitDone() => emit(const ReadAloudDone());
-
-  void emitFailed(VoiceFailureReason reason) =>
-      emit(ReadAloudFailed(VoiceFailure(reason)));
 }
 
 /// Serve the real mascot files to `Image.asset` in a widget test.

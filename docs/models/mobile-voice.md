@@ -164,20 +164,25 @@ sequenceDiagram
 stateDiagram-v2
   %% Dictation
   [*] --> Idle
-  Idle --> Checking : tapMic()
-  Checking --> Listening : available and permission granted
-  Checking --> Unavailable : no recognizer or locale unsupported or permission denied
-  Listening --> Listening : partial(transcript) / field shows prefix + transcript
-  Listening --> Stopping : stopRequested()
-  Stopping --> Finished : final(transcript)
-  Listening --> Finished : final(transcript)
-  Listening --> Failed : error()
-  Stopping --> Failed : error()
-  Listening --> Idle : manualEdit() or cancel() / keep edit or restore prefix
-  Finished --> Idle : dismiss() or nextAction() / transcript stays in field
-  Failed --> Idle : dismiss() or nextTap() / restore prefix
-  Unavailable --> Idle : dismiss()
+  Idle --> Checking : startDictation(prefix)
+  Checking --> Listening : start -> started
+  Checking --> Idle : start failed or all locales unsupported / restore prefix + notice
+  Listening --> Listening : partial(transcript) / field = prefix + transcript
+  Listening --> Listening : final(transcript) / field = prefix + transcript
+  Stopping --> Stopping : final(transcript) / field = prefix + transcript
+  Listening --> Stopping : stopDictation()
+  Stopping --> Idle : done or stopTimeout / keep transcript or restore prefix
+  Listening --> Idle : done / keep transcript or restore prefix
+  Listening --> Idle : failed / restore prefix + notice
+  Stopping --> Idle : failed / restore prefix + notice
+  Listening --> Idle : manual edit or cancelDictation / keep edit or restore prefix
+  Stopping --> Idle : cancelDictation / keep edit or restore prefix
+  Checking --> Idle : cancelDictation / restore prefix
 ```
+
+The spec model's `Finished`, `Failed` and `Unavailable` are outcome labels, not phases: the
+shipped controller realises each as `Idle` with the transcript kept or the prefix restored and,
+for a failure, an inline notice.
 
 ### Read-aloud
 
@@ -195,17 +200,22 @@ stateDiagram-v2
   Unavailable --> Idle : dismiss()
 ```
 
+The spec model's `Unavailable` and `Failed` are outcome labels, not states: the shipped
+controller realises both as `speakingTurnId == null` plus an inline `readAloudNotice`.
+
 ## Model changes
 
 | # | Element | Change | Why | Approval |
 |---|---|---|---|---|
 
-No semantic delta from the design snapshot: every state, transition, flow step and element above
-matches `docs/specs/mobile-voice.md` § `## Model` and the implemented code. The two mechanical
-differences are the model's home (this as-built file) and the Elements kind (`external` with real
-file paths, forced by the Python-only facts adapter), plus `voiceProvider` living in
-`state/voice_controller.dart` as the design's file tree and type signatures fix it. No approval is
-needed for those because no behaviour, state name or transition changed.
+No semantic delta from the design snapshot: every transition, flow step and element above
+matches `docs/specs/mobile-voice.md` § `## Model` (now the as-built map, with every row filled by
+shipped code) and the implemented code. The mechanical differences are the model's home (this as-built
+file), the Elements kind (`external` with real file paths and line numbers, forced by the
+Python-only facts adapter), and `voiceProvider` living in `state/voice_controller.dart` as the
+design's file tree and type signatures fix it. No approval is needed for those because the
+behaviour and transitions are unchanged; the Dictation diagram uses the shipped `DictationPhase`
+values and notes the design's conceptual outcome labels below it.
 
 ## Notes
 

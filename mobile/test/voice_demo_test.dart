@@ -516,10 +516,11 @@ void main() {
           iterations: 1,
         ),
       );
+      // Only the earlier complete turn offers Read aloud; the empty-answer turn adds none.
       expect(
         find.byTooltip('Read aloud'),
         findsOneWidget,
-        reason: 'a complete turn with no answer text has no read aloud control',
+        reason: 'the empty-answer turn adds no Read aloud control',
       );
       expect(demo.channels.speakArgs, isEmpty);
     },

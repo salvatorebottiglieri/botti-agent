@@ -48,11 +48,14 @@ final NotifierProvider<VoiceController, VoiceState> voiceProvider =
     NotifierProvider<VoiceController, VoiceState>(VoiceController.new);
 
 class VoiceController extends Notifier<VoiceState> {
+  static const Duration stopTimeout = Duration(seconds: 3);
+
   late VoiceRecognizer _recognizer;
   late Speaker _speaker;
 
   StreamSubscription<DictationEvent>? _dictationSub;
   StreamSubscription<ReadAloudEvent>? _readAloudSub;
+  Timer? _stopTimer;
   int _generation = 0;
   int _speakGeneration = 0;
   int _revision = 0;
@@ -69,6 +72,7 @@ class VoiceController extends Notifier<VoiceState> {
       _disposed = true;
       _generation++;
       _speakGeneration++;
+      _cancelStopTimer();
       final dictationSub = _dictationSub;
       _dictationSub = null;
       if (dictationSub != null) {
@@ -92,6 +96,7 @@ class VoiceController extends Notifier<VoiceState> {
   Future<void> startDictation(String prefix) async {
     if (_disposed) return;
     if (state.listening) return;
+    _cancelStopTimer();
     await stopReadAloud();
     if (_disposed || state.listening) return;
 
@@ -125,31 +130,19 @@ class VoiceController extends Notifier<VoiceState> {
       return;
     }
 
-    VoiceFailureReason? failure;
-    for (final language in voiceLanguageOrder(_deviceLocaleTag())) {
-      if (_disposed || generation != _generation) return;
-      DictationStartResult result;
-      try {
-        result = await _recognizer.start(language);
-      } catch (_) {
-        failure = VoiceFailureReason.recognizerError;
-        break;
-      }
-      if (_disposed || generation != _generation) return;
-      if (result.started) {
+    final failure = await _startWithLanguageFallback<DictationStartResult>(
+      isCurrent: () => !_disposed && generation == _generation,
+      attempt: _recognizer.start,
+      started: (result) => result.started,
+      failureReason: (result) => result.failure?.reason,
+      fallbackReason: VoiceFailureReason.recognizerError,
+      onStarted: () {
         _set(_copyVoice(state, dictation: DictationPhase.listening));
-        return;
-      }
-      final reason =
-          result.failure?.reason ?? VoiceFailureReason.recognizerError;
-      failure = reason;
-      if (reason != VoiceFailureReason.localeUnsupported) break;
-    }
-    if (_disposed || generation != _generation) return;
-    _failDictationStart(
-      generation,
-      failure ?? VoiceFailureReason.localeUnsupported,
+      },
     );
+    if (failure != null) {
+      _failDictationStart(generation, failure);
+    }
   }
 
   Future<void> stopDictation() async {
@@ -162,6 +155,14 @@ class VoiceController extends Notifier<VoiceState> {
     }
     if (phase == DictationPhase.stopping) return;
     _set(_copyVoice(state, dictation: DictationPhase.stopping));
+    final generation = _generation;
+    _cancelStopTimer();
+    _stopTimer = Timer(stopTimeout, () {
+      _stopTimer = null;
+      if (_disposed || generation != _generation) return;
+      if (state.dictation != DictationPhase.stopping) return;
+      _endDictation();
+    });
     try {
       await _recognizer.stop();
     } catch (_) {
@@ -174,6 +175,7 @@ class VoiceController extends Notifier<VoiceState> {
     if (_disposed) return;
     if (!state.listening) return;
     _generation++;
+    _cancelStopTimer();
     _cancelSub(_dictationSub);
     _dictationSub = null;
     _ignore(_recognizer.cancel);
@@ -236,18 +238,13 @@ class VoiceController extends Notifier<VoiceState> {
         );
         return;
       }
-      VoiceFailureReason? failure;
-      for (final language in voiceLanguageOrder(_deviceLocaleTag())) {
-        if (_disposed || generation != _speakGeneration) return;
-        ReadAloudStartResult result;
-        try {
-          result = await _speaker.speak(answerText, language);
-        } catch (_) {
-          failure = VoiceFailureReason.engineInitFailed;
-          break;
-        }
-        if (_disposed || generation != _speakGeneration) return;
-        if (result.started) {
+      final failure = await _startWithLanguageFallback<ReadAloudStartResult>(
+        isCurrent: () => !_disposed && generation == _speakGeneration,
+        attempt: (language) => _speaker.speak(answerText, language),
+        started: (result) => result.started,
+        failureReason: (result) => result.failure?.reason,
+        fallbackReason: VoiceFailureReason.engineInitFailed,
+        onStarted: () {
           _set(
             _copyVoice(
               state,
@@ -255,30 +252,15 @@ class VoiceController extends Notifier<VoiceState> {
               clearReadAloudNotice: true,
             ),
           );
-          return;
-        }
-        final reason =
-            result.failure?.reason ?? VoiceFailureReason.engineInitFailed;
-        failure = reason;
-        if (reason != VoiceFailureReason.localeUnsupported) break;
-      }
-      if (_disposed || generation != _speakGeneration) return;
-      _finishReadAloudFailure(
-        generation,
-        failure ?? VoiceFailureReason.localeUnsupported,
+        },
       );
+      if (failure != null) {
+        _finishReadAloudFailure(generation, failure);
+      }
     } catch (_) {
-      if (_disposed) return;
-      _speakGeneration++;
-      _cancelSub(_readAloudSub);
-      _readAloudSub = null;
-      _set(
-        _copyVoice(
-          state,
-          clearSpeakingTurnId: true,
-          readAloudNotice:
-              voiceFailureMessage(VoiceFailureReason.engineInitFailed),
-        ),
+      _finishReadAloudFailure(
+        _speakGeneration,
+        VoiceFailureReason.engineInitFailed,
       );
     }
   }
@@ -290,7 +272,9 @@ class VoiceController extends Notifier<VoiceState> {
     _cancelSub(_readAloudSub);
     _readAloudSub = null;
     _set(_copyVoice(state, clearSpeakingTurnId: true));
-    _ignore(_speaker.stop);
+    try {
+      await _speaker.stop();
+    } catch (_) {}
   }
 
   void _finishReadAloudFailure(int generation, VoiceFailureReason reason) {
@@ -330,8 +314,40 @@ class VoiceController extends Notifier<VoiceState> {
     }
   }
 
+  Future<VoiceFailureReason?> _startWithLanguageFallback<T>({
+    required bool Function() isCurrent,
+    required Future<T> Function(VoiceLanguage language) attempt,
+    required bool Function(T result) started,
+    required VoiceFailureReason? Function(T result) failureReason,
+    required VoiceFailureReason fallbackReason,
+    required void Function() onStarted,
+  }) async {
+    VoiceFailureReason? failure;
+    for (final language in voiceLanguageOrder(_deviceLocaleTag())) {
+      if (!isCurrent()) return null;
+      T result;
+      try {
+        result = await attempt(language);
+      } catch (_) {
+        failure = fallbackReason;
+        break;
+      }
+      if (!isCurrent()) return null;
+      if (started(result)) {
+        onStarted();
+        return null;
+      }
+      final reason = failureReason(result) ?? fallbackReason;
+      failure = reason;
+      if (reason != VoiceFailureReason.localeUnsupported) break;
+    }
+    if (!isCurrent()) return null;
+    return failure ?? VoiceFailureReason.localeUnsupported;
+  }
+
   void _failDictationStart(int generation, VoiceFailureReason reason) {
     if (_disposed || generation != _generation) return;
+    _cancelStopTimer();
     _cancelSub(_dictationSub);
     _dictationSub = null;
     _ignore(_recognizer.cancel);
@@ -367,6 +383,7 @@ class VoiceController extends Notifier<VoiceState> {
 
   void _endDictation() {
     _generation++;
+    _cancelStopTimer();
     _cancelSub(_dictationSub);
     _dictationSub = null;
     if (_transcript.trim().isEmpty) {
@@ -383,6 +400,7 @@ class VoiceController extends Notifier<VoiceState> {
 
   void _endDictationWithFailure(VoiceFailureReason reason) {
     _generation++;
+    _cancelStopTimer();
     _cancelSub(_dictationSub);
     _dictationSub = null;
     _transcript = '';
@@ -439,6 +457,11 @@ class VoiceController extends Notifier<VoiceState> {
     } catch (_) {
       return null;
     }
+  }
+
+  void _cancelStopTimer() {
+    _stopTimer?.cancel();
+    _stopTimer = null;
   }
 
   void _cancelSub(StreamSubscription<dynamic>? sub) {

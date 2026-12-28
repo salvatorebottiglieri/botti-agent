@@ -315,23 +315,28 @@ helpers are unit-tested.
 
 ### Elements
 
-Design-time map; planned rows are marked `(planned)` and are filled with real symbols at
-as-built.
+As-built map; mirrors [`docs/models/mobile-voice.md`](../models/mobile-voice.md) § `Elements`.
+All rows are `external` because the model checks read only the Python facts adapter; `Source`
+points at the shipped file and line.
 
 | ID | Kind | Code | Source |
 |---|---|---|---|
-| `ChatScreen` | symbol | `ChatScreen`, composer `TextEditingController` | `mobile/lib/src/ui/chat/chat_screen.dart` |
-| `TurnView` | symbol | `TurnView` | `mobile/lib/src/ui/chat/turn_view.dart` |
-| `ChatController` | symbol | `ChatController` | `mobile/lib/src/state/chat_controller.dart` |
-| `Turn` / `TextPart` | entity | `Turn`, `TextPart`, `TurnStatus` | `mobile/lib/src/state/chat_state.dart` |
-| `Haptics` | symbol | `Haptics` precedent seam | `mobile/lib/src/platform/haptics.dart` |
-| `VoiceRecognizer` | symbol | `VoiceRecognizer` (planned) | `mobile/lib/src/platform/voice.dart` (planned) |
-| `Speaker` | symbol | `Speaker` (planned) | `mobile/lib/src/platform/voice.dart` (planned) |
-| `voiceProvider` | symbol | `voiceProvider` (planned) | `mobile/lib/src/state/providers.dart` (planned) |
-| `VoiceBridge` | symbol | `VoiceBridge` (planned, registered from MainActivity) | `mobile/android/app/src/main/kotlin/com/cortex/cortex_mobile/VoiceBridge.kt` (planned) |
-| `Android SpeechRecognizer` | external | `android.speech.SpeechRecognizer` | Android platform |
-| `Android TextToSpeech` | external | `android.speech.tts.TextToSpeech` | Android platform |
-| `HapticsBridge` | symbol | existing `cortex/haptics` channel | `mobile/android/app/src/main/kotlin/com/cortex/cortex_mobile/MainActivity.kt` |
+| `ChatScreen` | external | `mobile/lib/src/ui/chat/chat_screen.dart` | `mobile/lib/src/ui/chat/chat_screen.dart:22` |
+| `TurnView` | external | `mobile/lib/src/ui/chat/turn_view.dart` | `mobile/lib/src/ui/chat/turn_view.dart:18` |
+| `ChatController` | external | `mobile/lib/src/state/chat_controller.dart` | `mobile/lib/src/state/chat_controller.dart:23` |
+| `Turn` | external | `mobile/lib/src/state/chat_state.dart` | `mobile/lib/src/state/chat_state.dart:184` |
+| `TextPart` | external | `mobile/lib/src/state/chat_state.dart` | `mobile/lib/src/state/chat_state.dart:45` |
+| `Haptics` | external | `mobile/lib/src/platform/haptics.dart` | `mobile/lib/src/platform/haptics.dart:76` |
+| `VoiceRecognizer` | external | `mobile/lib/src/platform/voice.dart` | `mobile/lib/src/platform/voice.dart:72` |
+| `Speaker` | external | `mobile/lib/src/platform/voice.dart` | `mobile/lib/src/platform/voice.dart:106` |
+| `VoiceController` | external | `mobile/lib/src/state/voice_controller.dart` | `mobile/lib/src/state/voice_controller.dart:50` |
+| `voiceProvider` | external | `mobile/lib/src/state/voice_controller.dart` | `mobile/lib/src/state/voice_controller.dart:47` (declared beside the controller per design) |
+| `markdownToPlainText` | external | `mobile/lib/src/ui/chat/markdown.dart` | `mobile/lib/src/ui/chat/markdown.dart:126` |
+| `VoiceBridge` | external | `mobile/android/app/src/main/kotlin/com/cortex/cortex_mobile/VoiceBridge.kt` | `mobile/android/app/src/main/kotlin/com/cortex/cortex_mobile/VoiceBridge.kt:27` |
+| `MainActivity` | external | `mobile/android/app/src/main/kotlin/com/cortex/cortex_mobile/MainActivity.kt` | `mobile/android/app/src/main/kotlin/com/cortex/cortex_mobile/MainActivity.kt:8` |
+| `AndroidManifest` | external | `mobile/android/app/src/main/AndroidManifest.xml` | `mobile/android/app/src/main/AndroidManifest.xml:1` |
+| `SpeechRecognizer` | external | `android.speech.SpeechRecognizer` | Android platform |
+| `TextToSpeech` | external | `android.speech.TextToSpeech` | Android platform |
 
 ### Flow
 

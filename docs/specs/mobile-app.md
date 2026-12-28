@@ -48,7 +48,9 @@ as the next message on the same session.
   from the Status screen. The choice lives for the process — it is not persisted (deferred,
   see *Not done*).
 - Edge-to-edge (`SystemUiMode.edgeToEdge`, every screen inside a `SafeArea`), predictive back
-  (`android:enableOnBackInvokedCallback="true"`), and `INTERNET` is the only permission.
+  (`android:enableOnBackInvokedCallback="true"`), and the only permissions are `INTERNET` and
+  `RECORD_AUDIO` (microphone permission, requested only on a mic tap; see *Voice input and
+  read-aloud*).
 - Two ways in: the launcher, and Android's share sheet for `text/plain` (see *Share entry*).
 - No host and no token in the build. Every network call is a consequence of something the
   user did, except `GET /health` (see *Presence*).
@@ -322,7 +324,7 @@ Two Android home-screen surfaces expose the app's presence without adding a serv
 Cortex appears in Android's share sheet for `text/plain` (#252, spec
 [`mobile-share-intent.md`](mobile-share-intent.md)). The manifest puts an `ACTION_SEND` +
 `CATEGORY_DEFAULT` + `text/plain` filter on `MainActivity`; `exported`, `launchMode="singleTop"`
-and the empty `taskAffinity` are what they were, and no permission is added.
+and the empty `taskAffinity` are what they were, and the share path adds no permission.
 
 | Step | Behaviour |
 |---|---|
@@ -378,7 +380,7 @@ device.
 cd mobile
 flutter pub get
 flutter analyze          # no issues
-flutter test             # 226 tests
+flutter test             # 228 tests
 flutter build apk --release
 ```
 
