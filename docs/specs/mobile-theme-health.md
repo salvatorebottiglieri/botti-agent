@@ -228,3 +228,16 @@ nessuna domanda aperta — the plan was approved without a separate design answe
 | Target | Approved | Digest | Signature |
 |---|---|---|---|
 | Design answers | 2026-12-28, owner in chat — "Approva piani, review suggerito (Recommended)" | sha256:bdaa84ca3e0bd0bdf4fe8b5d2e81379c64a315d0486949c3030f32d922e50477 | sig:ojyahq+JoFhno9Ozbgw75nMWMqOgygVPXmAxP0QXHK/37+SiBC9vwOd5RuOsWQlWXXQ16B2+ouqMfS643Ra6Dg== |
+
+## Product review
+
+Decision: **run** — the feature changes what the Status screen shows (history captions under each component row, persisted appearance at cold start) and adds no new screen.
+
+Mockup: `.scratch/product-review/mobile-theme-health/index.html` — self-contained HTML, palette derived from `mobile/lib/design/tokens.dart` (`CortexColors` dark/light), no external CSS/JS/images.
+
+What the mockup shows:
+
+- **Problem card** and **success criteria** grouped by persona (phone owner, first-time user, developer) plus the edge-case states (loading, error after earlier checks, first check / empty history, server with no components, long component name at 320 dp and 2.0× text scale, legibility in both themes) and a regression-guard group for behaviour already true today.
+- **Delta — component history:** Status before (one snapshot, dark) and after (muted caption line per component from the second check: `stable healthy for 5 checks · 1 ms faster`, `last change: unhealthy → healthy, 1 check ago · 38 ms slower`, caption omitted for a single sample), at 375 dp.
+- **Delta — persisted theme:** cold start after choosing light before (opens dark) and after (first frame already light, status-bar icons dark, `cortex.theme_mode` read before `runApp`, switch on), 375 dp.
+- **Edge-case panels:** loading (`Asking your Cortex how it is…`), error card with history preserved, first check with no caption, server reporting no components, 320 dp long-name/large-text wrap in both themes.
