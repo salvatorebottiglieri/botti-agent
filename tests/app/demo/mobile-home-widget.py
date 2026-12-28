@@ -320,6 +320,7 @@ def check_manifest(root: Path) -> None:
         permissions
         == [
             "android.permission.INTERNET",
+            "android.permission.RECORD_AUDIO",
             "android.permission.POST_NOTIFICATIONS",
         ],
         f"permissions are {permissions!r}",

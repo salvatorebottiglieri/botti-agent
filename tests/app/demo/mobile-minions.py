@@ -202,8 +202,6 @@ def not_done_problems(root: Path) -> tuple[list[str], str]:
         problems.append("the Not done section still mentions minions")
     if "ios" not in lowered:
         problems.append("iOS is no longer listed in Not done")
-    if "voice" not in lowered:
-        problems.append("voice is no longer listed in Not done")
     return problems, section
 
 

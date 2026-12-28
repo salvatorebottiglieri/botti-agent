@@ -349,8 +349,8 @@ def test_ac6_mobile_app_not_done_no_longer_lists_the_minions_surface() -> None:
     section = _section(_source(MOBILE_APP_SPEC), "Not done")
     lowered = section.lower()
     assert "minions" not in lowered, "docs/specs/mobile-app.md Not done still mentions minions"
-    assert "ios" in lowered and "voice" in lowered, (
-        "iOS and voice must stay listed as out of scope in Not done"
+    assert "ios" in lowered, (
+        "iOS must stay listed as out of scope in Not done"
     )
 
 

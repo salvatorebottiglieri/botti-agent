@@ -121,6 +121,23 @@ String plainText(MdSpan span) => switch (span) {
 
 bool _opensFence(String line) => line.trimLeft().startsWith('```');
 
+/// The answer as readable plain text: markdown markers stripped, one block per
+/// line group. Total over [parseMarkdown] and never throws.
+String markdownToPlainText(String source) {
+  return parseMarkdown(source).map(_blockPlainText).join('\n\n');
+}
+
+String _blockPlainText(MdBlock block) {
+  String render(List<MdSpan> spans) => spans.map(plainText).join();
+  return switch (block) {
+    MdParagraph(:final lines) => lines.map(render).join('\n'),
+    MdHeading(:final spans) => render(spans),
+    MdList(:final items) => items.map(render).join('\n'),
+    MdQuote(:final lines) => lines.map(render).join('\n'),
+    MdCode(:final code) => code,
+  };
+}
+
 /// Parse [text] into blocks. Never throws: every prefix of an answer is a
 /// valid input, because that is what a stream delivers.
 List<MdBlock> parseMarkdown(String text) {
