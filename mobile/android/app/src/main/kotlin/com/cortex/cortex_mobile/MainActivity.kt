@@ -11,6 +11,7 @@ class MainActivity : FlutterActivity() {
     private var launchChannel: MethodChannel? = null
     private var widgetChannel: WidgetChannel? = null
     private var pendingShare: Map<String, String?>? = null
+    private var voiceBridge: VoiceBridge? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -77,6 +78,21 @@ class MainActivity : FlutterActivity() {
         // (see lib/src/platform/share_intent.dart).
         pendingShare = shareFrom(intent)
         registerShareChannel(flutterEngine)
+
+        // Speech recognition and text-to-speech (see
+        // lib/src/platform/voice.dart and VoiceBridge.kt).
+        val voice = VoiceBridge(this, flutterEngine.dartExecutor.binaryMessenger)
+        voiceBridge = voice
+        voice.register()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        voiceBridge?.onRequestPermissionsResult(requestCode, grantResults)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -93,6 +109,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        voiceBridge?.dispose()
+        voiceBridge = null
         widgetChannel?.detach()
         widgetChannel = null
         launchChannel?.setMethodCallHandler(null)

@@ -84,7 +84,7 @@ AREA_ROOTS = {
     "ui": "lib/src/ui",
 }
 ALLOWED_EDGES = {
-    "main": {"app", "state", "storage"},
+    "main": {"app", "design", "state", "storage"},
     "app": {"design", "state", "ui"},
     "ui": {"design", "api", "platform", "state", "storage"},
     "state": {"api", "platform", "storage", "design"},
@@ -320,6 +320,7 @@ def check_manifest(root: Path) -> None:
         permissions
         == [
             "android.permission.INTERNET",
+            "android.permission.RECORD_AUDIO",
             "android.permission.POST_NOTIFICATIONS",
         ],
         f"permissions are {permissions!r}",

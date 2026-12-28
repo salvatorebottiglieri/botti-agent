@@ -52,8 +52,10 @@ kept on the device as a read model for offline viewing.
   from the Status screen. The choice is persisted on the phone (`cortex.theme_mode`) and
   restored before the first frame (see *Status, appearance and health history*).
 - Edge-to-edge (`SystemUiMode.edgeToEdge`, every screen inside a `SafeArea`), predictive back
-  (`android:enableOnBackInvokedCallback="true"`), and `INTERNET` plus `POST_NOTIFICATIONS`
-  (needed on Android 13+ for local notifications) are the only permissions.
+  (`android:enableOnBackInvokedCallback="true"`), and the only permissions are `INTERNET`,
+  `RECORD_AUDIO` (microphone permission, requested only on a mic tap; see *Voice input and
+  read-aloud*) and `POST_NOTIFICATIONS` (needed on Android 13+ for local notifications; see
+  [`mobile-notifications.md`](mobile-notifications.md)).
 - Two ways in: the launcher, and Android's share sheet for `text/plain` (see *Share entry*).
 - No host and no token in the build. Every network call is a consequence of something the
   user did, except `GET /health` (see *Presence*).
@@ -261,6 +263,9 @@ Riverpod providers, one owner per concern:
 | `hapticsProvider` | the platform haptics gate |
 | `sharePlatformProvider` | the share platform seam (`cortex/share` in the app, a fake in widget tests) |
 | `pendingShareProvider` | the one pending share: `drain()` writes it, `take()` hands it over once |
+| `voiceRecognizerProvider` | the speech recognition seam (`cortex/voice/recognizer` in the app, a fake in widget tests) |
+| `speakerProvider` | the text-to-speech seam (`cortex/voice/speaker` in the app, a fake in widget tests) |
+| `voiceProvider` | dictation phase, composer edits, read-aloud turn id and inline notices |
 | `tabProvider` | the selected tab |
 | `launchControllerProvider` | consumes the launch intent once, routes shortcut/openTab ids to `tabProvider`, holds the pending tab while unpaired |
 | `widgetPresenceControllerProvider` | publishes pairing base URL, `presenceState(chatProvider)` and `healthProvider` results to the widget bridge |
@@ -346,7 +351,7 @@ Two Android home-screen surfaces expose the app's presence without adding a serv
 Cortex appears in Android's share sheet for `text/plain` (#252, spec
 [`mobile-share-intent.md`](mobile-share-intent.md)). The manifest puts an `ACTION_SEND` +
 `CATEGORY_DEFAULT` + `text/plain` filter on `MainActivity`; `exported`, `launchMode="singleTop"`
-and the empty `taskAffinity` are what they were, and no permission is added.
+and the empty `taskAffinity` are what they were, and the share path adds no permission.
 
 | Step | Behaviour |
 |---|---|
@@ -361,6 +366,24 @@ and the empty `taskAffinity` are what they were, and no permission is added.
 Nothing in the share path calls `ChatController.send`: the Send button (or the keyboard's submit)
 is the only thing that starts a turn. The Kotlin half has no Android test source set; it is pinned
 from the repository files by `tests/unit/test_mobile_share_contract.py` and unverified on a device.
+
+## Voice input and read-aloud
+
+The composer can dictate a message and a completed answer can be read aloud, device-only and with
+no server change (#253, ticket #269, spec [`mobile-voice.md`](mobile-voice.md)).
+
+| Surface | Contract |
+|---|---|
+| Composer microphone | A 48 dp `Voice input` / `Stop dictation` control beside Send starts `VoiceController.startDictation(prefix)`; Android `SpeechRecognizer` partial results replace only the dictated tail through `composeDictationText`, a final result stays in the field, and Stop keeps the transcript. A manual edit stops dictation and keeps the edit; an empty or failed dictation restores the pre-dictation prefix; only Send calls `ChatController.send`, and dictation keeps working while a turn streams with Send gated by `chat.canSend` |
+| Permission and manifest | `<uses-permission android:name="android.permission.RECORD_AUDIO"/>` is requested only when the user taps the microphone (`VoiceBridge.startDictation`, forwarded from `MainActivity.onRequestPermissionsResult`); denial, no recognizer and unsupported locale show an inline info banner and leave the composer usable. `<queries>` adds `android.speech.RecognitionService` and `android.intent.action.TTS_SERVICE`; `INTERNET` stays and no other permission is added |
+| Language | The device locale picks Italian (`it-*`) or English (`en-*`); any other locale tries English then Italian (`voiceLanguageOrder`). An engine with no supported locale shows a `localeUnsupported` notice and never speaks or recognizes a different language. UI strings stay English |
+| Read-aloud | Only `TurnStatus.complete` turns with non-empty answer text show the 48 dp `Read aloud` / `Stop reading aloud` control, including reopened history turns; nothing plays automatically. The spoken text is `markdownToPlainText(turn.answerMarkdown)` — the concatenated `TextPart` answer text with markdown markers stripped, never reasoning, tool output, errors or done metadata. One utterance at a time; Stop silences immediately; a new turn, clear, leaving or disposing stops playback; starting dictation stops speech and starting read-aloud cancels dictation keeping the field text. A missing engine or unsupported language shows an inline notice and attempts no playback |
+| Seams and bridge | `VoiceRecognizer` and `Speaker` are injected Dart seams (`mobile/lib/src/platform/voice.dart`) over `cortex/voice/recognizer` + `/events` and `cortex/voice/speaker` + `/events`; `VoiceController` (`voiceProvider`) owns dictation phase, `ComposerEdit` revisions, the speaking turn id and notices. The Android half (`VoiceBridge.kt`, registered from `MainActivity`) wraps `SpeechRecognizer` and `TextToSpeech`, normalises every failure to a typed `VoiceFailureReason`, and never lets an exception escape; no Dart package and no server route, schema or SSE frame changes |
+
+The Kotlin half has no Android instrumentation test in this environment: it is compiled by
+`flutter build apk --release` and pinned from the repository files by
+`tests/unit/test_mobile_voice_contract.py`; live recognition and synthesis stay unverified on a
+device.
 
 ## Errors, offline, and what the app does not do
 
@@ -410,7 +433,7 @@ from the repository files by `tests/unit/test_mobile_share_contract.py` and unve
 cd mobile
 flutter pub get
 flutter analyze          # no issues
-flutter test             # 359 tests
+flutter test             # 403 tests
 flutter build apk --release
 ```
 
@@ -429,7 +452,7 @@ What the tests pin, by file:
 | `consent_options_test.dart` | the Dart list equals `CONSENT_OPTIONS` read from the Python source, in order |
 | `chat_turn_test.dart` | delta append into one run, caret, thinking without a bubble, markdown arriving mid-stream (half a fence, then a closed one) with no marker drawn and the caret at the end, tool card start→done with duration and mark, expansion, consent options equal `CONSENT_OPTIONS` and the exact label sent on the same session, ask_user chips plus free text, error frame leaves the session usable, Retry, EOF without `done`, dropped connection and Reconnect, reconnect resumes via `/chat/stream/resume` without resending, the `resuming` state moving on the first replayed frame, `no_resumable_turn` reconciling from server history, cached turns under the saved banner until the server answers, answered ask/consent cards surviving a resume, app resume attempting the resume once, text scale 2.0 on 320 dp without overflow, 48 dp targets and labels |
 | `history_cache_test.dart` | the versioned codec round-trip of every part, answered state and cursor, the token-free payload, unpair clearing every `cortex.cache.*` key, another `baseUrl` ignored and corrupt/old-version JSON discarded, the stale mark and its reconciliation with server truth, and the three-opened-sessions bound |
-| `markdown_test.dart` | the block subset (paragraphs and their line breaks, headings 1–3, bullet and numbered lists, quotes, fenced code with its language and indentation), the inline subset (code span, strong, emphasis, http link), an unsafe scheme reduced to its label, and the two streaming prefixes: an unterminated fence runs to the end, an unterminated marker stays literal |
+| `markdown_test.dart` | the block subset (paragraphs and their line breaks, headings 1–3, bullet and numbered lists, quotes, fenced code with its language and indentation), the inline subset (code span, strong, emphasis, http link), an unsafe scheme reduced to its label, the two streaming prefixes (an unterminated fence runs to the end, an unterminated marker stays literal), and `markdownToPlainText` (markers stripped, link labels without URLs, malformed markers literal) |
 | `markdown_view_test.dart` | structure drawn with no marker visible, strong/emphasis as styles, a fenced block selectable on its own horizontal scroll view, a long URL at text scale 2.0 on 320 dp, a link handed to the injected opener with its exact URL, an unterminated fence and a half-emphasis marker mid-stream |
 | `mascot_test.dart` | the four states' assets and semantics, the ring colours, breathing (and stillness on error), reduced motion, the four presence states, haptics on state change and silence when the system setting is off |
 | `design_system_test.dart` | contrast in both themes, token ordering, the no-magic-numbers scan, the mascot files |
@@ -452,10 +475,12 @@ What the tests pin, by file:
 | `notifications_test.dart` | the notification center keys/ids, resumed suppression, tap navigation, permission read/request/settings, registration/rotation/unpair, rationale and consent card |
 | `notifications_payload_test.dart` | the payload decoder, `notificationText`, FNV-1a id, forward compatibility, no consent answer fields, and the wire contract pinned against the Python source |
 | `notifications_background_test.dart` | the `--unifiedpush-bg` flag, `appNotificationFromPayload`, and the headless registrar→gateway wiring |
+| `voice_test.dart` | locale order (Italian, English, fallback), prefix+transcript splicing, failure messages, `markdownToPlainText`, `Turn.answerMarkdown`, dictation partial/final/Stop/manual-edit/restore, error notices while streaming, English/Italian locale fallback, read-aloud visibility (complete vs streaming/empty/history), plain-text speech, Stop, one utterance at a time, new-turn/clear/dispose stops, mutual exclusion, missing TTS engine/unsupported language notices, stop timeout and await-stop ordering, and 48 dp semantics labels at 320 dp text scale 2.0 |
+| `voice_demo_test.dart` | the lib-surface demo of voice input and read-aloud from the Android side only (mocked `cortex/voice/*` channels, no feature imports): AC-1..AC-8 of `mobile-voice.md` |
 
 ## Not done (deferred, not hidden)
 
-- iOS, voice, the minions admin surface — out of scope by the ticket.
+- iOS, the minions admin surface — out of scope by the ticket.
   Push notifications are no longer deferred: they are delivered by
   [`mobile-notifications.md`](mobile-notifications.md) (local notifications for foreground events,
   UnifiedPush push over a self-hosted ntfy server for background events).
@@ -465,6 +490,11 @@ What the tests pin, by file:
 - Multi-worker server deployments: the turn buffer and resume contract are process-local in the
   single uvicorn process (ADR-0035). After a server restart or on another worker a resume answers
   `no_resumable_turn` and the app reconciles from server history.
+- Live Android speech recognition and text-to-speech have not been exercised on a device or
+  emulator: the Kotlin `VoiceBridge` is compiled by the release APK build and its channel,
+  permission and manifest contract is pinned by `tests/unit/test_mobile_voice_contract.py`, while
+  the Dart seams are covered by fakes and the mocked-channel demo (`mobile-voice.md` § *Testing
+  decisions*).
 - Syntax highlighting per language, LaTeX, mermaid and embedded HTML in an answer — out of scope,
   and not implied by the markdown subset above.
 - The release APK has been built but not run on a physical device or emulator: this environment

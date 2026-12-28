@@ -1,0 +1,846 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Product review — mobile-voice (#253)</title>
+<style>
+  :root {
+    /* Palette from mobile/lib/design/tokens.dart (CortexColors.dark, the app default). */
+    --canvas: #12100F;
+    --surface: #1B1817;
+    --raised: #241F1E;
+    --outline: #3A3230;
+    --text: #F5EFEA;
+    --text2: #C4B7B0;
+    --muted: #9A8E86;
+    --accent: #E0867B;
+    --accent-strong: #F0A197;
+    --accent-soft: #38221F;
+    --on-accent: #1A1010;
+    --success: #6DC79A;
+    --warning: #E7B75B;
+    --danger: #EC7A72;
+    --page: #0D0C0B;
+    --paper: #F4F1ED;
+    --ink: #1D1A18;
+    --grey-1: #E0E0E0;
+    --grey-2: #F5F5F5;
+    --grey-3: #999999;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--page);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    line-height: 1.45;
+  }
+  .page {
+    width: min(1180px, 78vw);
+    margin: 0 auto;
+    padding: 32px 0 64px;
+  }
+  .kicker {
+    color: var(--muted);
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    margin: 0 0 6px;
+  }
+  h1 {
+    font-size: 26px;
+    line-height: 1.2;
+    margin: 0 0 8px;
+    font-weight: 600;
+  }
+  .lede {
+    color: var(--text2);
+    font-size: 14px;
+    margin: 0 0 24px;
+    max-width: 900px;
+  }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--outline);
+    border-radius: 16px;
+    padding: 20px 22px;
+    margin-bottom: 18px;
+  }
+  .card h2 {
+    font-size: 16px;
+    margin: 0 0 10px;
+    font-weight: 600;
+  }
+  .problem {
+    border-left: 4px solid var(--accent);
+  }
+  .problem p { margin: 0 0 8px; font-size: 14px; color: var(--text); }
+  .problem p:last-child { margin-bottom: 0; }
+  .criteria-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px 26px;
+  }
+  .criteria h3 {
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--accent-strong);
+    margin: 0 0 6px;
+    font-weight: 600;
+  }
+  .checklist {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    font-size: 13px;
+    color: var(--text2);
+  }
+  .checklist li {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    margin: 0 0 5px;
+  }
+  .checklist input {
+    margin: 3px 0 0;
+    accent-color: var(--accent);
+    flex: none;
+  }
+  .checklist .edge { color: var(--warning); font-weight: 600; }
+  .mockup {
+    width: min(1040px, 82vw);
+    margin: 0 auto 28px;
+  }
+  .mockup > h3 {
+    font-size: 15px;
+    margin: 0 0 4px;
+    font-weight: 600;
+  }
+  .mockup > .caption {
+    color: var(--muted);
+    font-size: 12px;
+    margin: 0 0 12px;
+  }
+  .panels {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 22px;
+    align-items: flex-start;
+  }
+  .panel {
+    width: 375px;
+    flex: none;
+  }
+  .panel.narrow { width: 320px; }
+  .panel-label {
+    font-size: 12px;
+    color: var(--text2);
+    margin: 0 0 8px;
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .panel-label strong { color: var(--text); font-weight: 600; }
+  .phone {
+    width: 100%;
+    background: var(--canvas);
+    border: 2px dashed var(--grey-3);
+    border-radius: 22px;
+    overflow: hidden;
+    color: var(--text);
+  }
+  .statusbar {
+    display: flex;
+    justify-content: space-between;
+    font-size: 10px;
+    color: var(--muted);
+    padding: 8px 14px 4px;
+  }
+  .appbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 14px 10px;
+    border-bottom: 1px solid var(--outline);
+  }
+  .mascot {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    border: 2px solid var(--accent);
+    background: var(--raised);
+    display: grid;
+    place-items: center;
+    font-size: 9px;
+    color: var(--accent-strong);
+    flex: none;
+  }
+  .title { font-size: 14px; font-weight: 600; line-height: 1.15; }
+  .subtitle { font-size: 10px; color: var(--muted); }
+  .menu {
+    margin-left: auto;
+    color: var(--muted);
+    font-size: 16px;
+    letter-spacing: 1px;
+  }
+  .conversation {
+    padding: 12px 14px 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 250px;
+  }
+  .bubble-user {
+    align-self: flex-end;
+    max-width: 86%;
+    background: var(--accent-soft);
+    border-radius: 14px;
+    padding: 8px 12px;
+    font-size: 12px;
+  }
+  .answer {
+    font-size: 12px;
+    color: var(--text);
+  }
+  .answer p { margin: 0 0 6px; }
+  .answer ul { margin: 0 0 6px; padding-left: 18px; color: var(--text2); }
+  .answer code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    background: var(--raised);
+    border-radius: 5px;
+    padding: 1px 4px;
+  }
+  .meta {
+    font-size: 10px;
+    color: var(--muted);
+    margin-top: 4px;
+  }
+  .turn-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+    flex-wrap: wrap;
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 40px;
+    padding: 0 12px;
+    border-radius: 999px;
+    border: 1px solid var(--outline);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .btn.accent {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--on-accent);
+  }
+  .btn.raised {
+    background: var(--raised);
+    border-color: var(--accent);
+    color: var(--accent-strong);
+  }
+  .new-highlight {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .icon-box {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    display: inline-grid;
+    place-items: center;
+    font-size: 10px;
+    line-height: 1;
+    border: 1px solid currentColor;
+    flex: none;
+  }
+  .composer {
+    border-top: 1px solid var(--outline);
+    background: var(--surface);
+    padding: 8px 12px 12px;
+  }
+  .notice {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    padding: 8px 10px;
+    border-radius: 10px;
+    font-size: 11px;
+    margin-bottom: 8px;
+    border: 1px solid var(--outline);
+    background: var(--raised);
+    color: var(--text2);
+  }
+  .notice.warn { border-color: var(--warning); }
+  .notice.danger { border-color: var(--danger); }
+  .notice strong { color: var(--text); font-weight: 600; }
+  .composer-row {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+  }
+  .field {
+    flex: 1;
+    min-height: 42px;
+    max-height: 110px;
+    border: 1px solid var(--outline);
+    border-radius: 10px;
+    background: var(--canvas);
+    padding: 10px 10px;
+    font-size: 12px;
+    color: var(--text);
+    line-height: 1.35;
+  }
+  .field .placeholder { color: var(--muted); }
+  .field .partial { color: var(--accent-strong); }
+  .field .caret {
+    display: inline-block;
+    width: 2px;
+    height: 13px;
+    background: var(--accent);
+    vertical-align: -2px;
+    margin-left: 1px;
+  }
+  .round-btn {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    flex: none;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1.05;
+    text-align: center;
+  }
+  .round-btn.mic {
+    background: var(--raised);
+    border: 1px solid var(--accent);
+    color: var(--accent-strong);
+  }
+  .round-btn.stop {
+    background: var(--accent);
+    border: 1px solid var(--accent);
+    color: var(--on-accent);
+  }
+  .round-btn.send {
+    background: var(--accent);
+    border: 1px solid var(--accent);
+    color: var(--on-accent);
+  }
+  .round-btn.send.off {
+    background: var(--raised);
+    border-color: var(--outline);
+    color: var(--muted);
+  }
+  .status-line {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 6px;
+    font-size: 10px;
+    color: var(--muted);
+  }
+  .status-line .live { color: var(--accent-strong); }
+  .nav {
+    display: flex;
+    border-top: 1px solid var(--outline);
+    background: var(--surface);
+    padding: 5px 8px 7px;
+    justify-content: space-around;
+    font-size: 9px;
+    color: var(--muted);
+  }
+  .nav div { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+  .nav .on { color: var(--accent-strong); }
+  .nav .dotbox {
+    width: 16px; height: 16px; border: 1px solid currentColor; border-radius: 5px;
+    display: grid; place-items: center; font-size: 8px;
+  }
+  .empty-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 8px;
+    padding: 40px 20px 24px;
+    color: var(--text2);
+    font-size: 12px;
+  }
+  .empty-state .big-mascot {
+    width: 72px; height: 72px; border-radius: 50%;
+    border: 2px solid var(--outline);
+    display: grid; place-items: center;
+    color: var(--muted); font-size: 11px;
+  }
+  .empty-state strong { color: var(--text); font-size: 13px; }
+  .annotation {
+    margin: 8px 0 0;
+    font-size: 11px;
+    color: var(--muted);
+    line-height: 1.4;
+  }
+  .annotation b { color: var(--text2); font-weight: 600; }
+  .stack { display: grid; gap: 14px; }
+  .mini-card {
+    background: var(--surface);
+    border: 1px solid var(--outline);
+    border-radius: 14px;
+    padding: 12px;
+    font-size: 11px;
+    color: var(--text2);
+  }
+  .mini-card h4 {
+    margin: 0 0 8px;
+    font-size: 11px;
+    color: var(--accent-strong);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .scale-demo .answer { font-size: 18px; line-height: 1.35; }
+  .scale-demo .bubble-user { font-size: 18px; }
+  .scale-demo .field { font-size: 18px; min-height: 58px; }
+  .scale-demo .btn { min-height: 48px; font-size: 16px; padding: 0 14px; }
+  .scale-demo .round-btn { width: 48px; height: 48px; font-size: 12px; }
+  .scale-demo .meta, .scale-demo .status-line { font-size: 12px; }
+  .sources {
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 20px;
+    border-top: 1px solid var(--outline);
+    padding-top: 14px;
+  }
+  .flow-note {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    font-size: 12px;
+    color: var(--text2);
+    margin-top: 10px;
+  }
+  .flow-note span.box {
+    border: 1px dashed var(--grey-3);
+    border-radius: 8px;
+    padding: 4px 8px;
+    background: var(--surface);
+  }
+  .arrow { color: var(--accent-strong); font-weight: 700; }
+</style>
+</head>
+<body>
+<div class="page">
+  <p class="kicker">Product review · Issue #253 · mobile-voice</p>
+  <h1>Voice input and read-aloud in the Android client</h1>
+  <p class="lede">
+    Standalone wireframe review for the composer microphone and read-aloud controls.
+    Palette and type feel derived from <code>mobile/lib/design/tokens.dart</code> (dark default);
+    content is placeholder text except labels and messages from the spec.
+  </p>
+
+  <div class="card problem">
+    <h2>Problem</h2>
+    <p>The Android client is keyboard-only. On a phone, dictating a message and hearing an
+      answer read back are among the main reasons to have the app in a pocket: short questions
+      are faster spoken, and reading a long answer while walking or driving is awkward. The
+      first mobile ticket explicitly left voice out of scope.</p>
+    <p>The risk is the unhappy path: no recognizer installed, microphone permission denied, an
+      unsupported device language, or no TTS engine. Those cases must say so instead of failing
+      silently, must never lose typed text, and must never send a message on the user's behalf.</p>
+  </div>
+
+  <div class="card criteria">
+    <h2>Success Criteria</h2>
+    <div class="criteria-grid">
+      <div>
+        <h3>Phone user — dictation</h3>
+        <ul class="checklist">
+          <li><input type="checkbox" disabled> Composer shows a microphone control next to Send (at least 48 dp, labelled "Voice input").</li>
+          <li><input type="checkbox" disabled> Partial recognition results appear live in the message field while speaking.</li>
+          <li><input type="checkbox" disabled> Existing text in the field is preserved; dictation appends after it with one space.</li>
+          <li><input type="checkbox" disabled> Stopping dictation keeps the transcript in the field for review and editing.</li>
+          <li><input type="checkbox" disabled> Manual editing during listening stops dictation and keeps the edit.</li>
+          <li><input type="checkbox" disabled checked> Typed text is sent only by the explicit Send button (existing behaviour kept).</li>
+          <li><input type="checkbox" disabled> Empty or failed dictation restores the field exactly as it was before dictation.</li>
+          <li><input type="checkbox" disabled> Dictation while an answer streams is possible; Send remains gated by the session state.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Phone user — read-aloud</h3>
+        <ul class="checklist">
+          <li><input type="checkbox" disabled> Read-aloud control appears only on a completed assistant turn with non-empty answer text, including reopened history turns.</li>
+          <li><input type="checkbox" disabled> No streaming, awaiting, failed, incomplete or empty turn shows a read-aloud control.</li>
+          <li><input type="checkbox" disabled> No audio plays automatically on turn completion, history load, resume or screen open.</li>
+          <li><input type="checkbox" disabled> Tapping Read aloud speaks only the answer text, with markdown markers stripped and reasoning/tools/errors excluded.</li>
+          <li><input type="checkbox" disabled> While speaking, the control becomes Stop; tapping it silences playback immediately.</li>
+          <li><input type="checkbox" disabled> Only one utterance plays at a time; a new turn, clear, leave or dispose stops playback.</li>
+          <li><input type="checkbox" disabled> Starting dictation stops read-aloud; starting read-aloud stops dictation and keeps the field content.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Locale, permission and missing-device user</h3>
+        <ul class="checklist">
+          <li><input type="checkbox" disabled> Device Italian recognizes Italian (<code>it-*</code>); device English recognizes English (<code>en-*</code>); another device language falls back to English then Italian.</li>
+          <li><input type="checkbox" disabled> No microphone permission is requested at app launch or pairing; it is requested on first mic tap.</li>
+          <li><input type="checkbox" disabled> No recognizer, denied permission or unsupported locale shows an inline notice and leaves the composer unchanged.</li>
+          <li><input type="checkbox" disabled> Missing TTS engine, failed init or unsupported language shows an inline notice and attempts no playback.</li>
+          <li><input type="checkbox" disabled> All unavailable/error states keep the session and composer usable; no crash or silent failure.</li>
+          <li><input type="checkbox" disabled> No audio is saved to disk or uploaded to Cortex; speech recognition uses the device's installed Android recognizer/TTS.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Edge-case states and developer</h3>
+        <ul class="checklist">
+          <li><input type="checkbox" disabled> Empty state: no messages shows the existing empty state with mic and Send visible; Send disabled when the field is empty.</li>
+          <li><input type="checkbox" disabled> Loading state: availability check / permission request / TTS init shows a non-blocking busy indicator and cannot double-start.</li>
+          <li><input type="checkbox" disabled> Error state: recognition error, permission denial and TTS failure each show a distinct, readable notice.</li>
+          <li><input type="checkbox" disabled> Long content: a long multiline answer and a long transcript stay scrollable/editable without breaking the layout.</li>
+          <li><input type="checkbox" disabled> Small viewport: 320 dp wide at text scale 2.0 has no overflow and every control remains at least 48 dp and labelled.</li>
+          <li><input type="checkbox" disabled> Developer: recognizer and speaker are injected Dart seams; fakes drive widget tests with no platform channel.</li>
+          <li><input type="checkbox" disabled checked> No new server route, schema or SSE frame is added (existing API contract unchanged).</li>
+          <li><input type="checkbox" disabled checked> Existing dark/light tokens and the no-magic-numbers design-system scan continue to pass for new widgets.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <div class="mockup">
+    <h3>Screen: Chat — finished answer + composer (idle)</h3>
+    <p class="caption">Dark default. New controls are marked with an accent outline and annotation; read-aloud is offered only on the completed turn.</p>
+    <div class="panels">
+      <div class="panel">
+        <p class="panel-label"><strong>1 · Complete turn, idle control</strong><span>375 dp · dark</span></p>
+        <div class="phone">
+          <div class="statusbar"><span>9:41</span><span>Wi Fi · 84%</span></div>
+          <div class="appbar">
+            <div class="mascot">C</div>
+            <div>
+              <div class="title">Cortex</div>
+              <div class="subtitle">session active</div>
+            </div>
+            <div class="menu">•••</div>
+          </div>
+          <div class="conversation">
+            <div class="bubble-user">What did we decide about the release window?</div>
+            <div class="answer">
+              <p><strong>Release window:</strong> the build is held until the mobile checks are green.</p>
+              <ul>
+                <li>Run <code>flutter analyze</code> and <code>flutter test</code>.</li>
+                <li>Build the release APK.</li>
+              </ul>
+              <div class="meta">3 iterations · tools: health check</div>
+              <div class="turn-actions">
+                <span class="btn raised new-highlight"><span class="icon-box">▶</span> Read aloud</span>
+                <span class="meta">user-initiated only</span>
+              </div>
+            </div>
+          </div>
+          <div class="composer">
+            <div class="composer-row">
+              <span class="round-btn mic new-highlight">MIC</span>
+              <div class="field"><span class="placeholder">Message Cortex</span></div>
+              <span class="round-btn send off">SEND</span>
+            </div>
+            <div class="status-line"><span>Voice ready · device locale: English</span><span>48 dp targets</span></div>
+          </div>
+          <div class="nav">
+            <div class="on"><span class="dotbox">C</span>Chat</div>
+            <div><span class="dotbox">H</span>Sessions</div>
+            <div><span class="dotbox">F</span>Goals</div>
+            <div><span class="dotbox">S</span>Status</div>
+          </div>
+        </div>
+        <p class="annotation"><b>Read aloud</b> sits beside the completed answer (also on reopened history turns). No control appears while the turn streams or waits for an answer. <b>MIC</b> sits before the existing Send button in the composer.</p>
+      </div>
+
+      <div class="panel">
+        <p class="panel-label"><strong>2 · Dictation listening (partial)</strong><span>375 dp · dark</span></p>
+        <div class="phone">
+          <div class="statusbar"><span>9:41</span><span>Wi Fi · 84%</span></div>
+          <div class="appbar">
+            <div class="mascot">C</div>
+            <div>
+              <div class="title">Cortex</div>
+              <div class="subtitle">session active</div>
+            </div>
+            <div class="menu">•••</div>
+          </div>
+          <div class="conversation">
+            <div class="bubble-user">Remind me to check the logs.</div>
+            <div class="answer">
+              <p>Sure — I’ll keep the release notes short.</p>
+              <div class="meta">2 iterations · no tools</div>
+              <div class="turn-actions">
+                <span class="btn raised"><span class="icon-box">▶</span> Read aloud</span>
+              </div>
+            </div>
+          </div>
+          <div class="composer">
+            <div class="notice">
+              <span class="icon-box">i</span>
+              <span><strong>Listening…</strong> Speak in English (device locale). Partial text updates the field; nothing is sent.</span>
+            </div>
+            <div class="composer-row">
+              <span class="round-btn stop new-highlight">STOP</span>
+              <div class="field">Note for Cortex: <span class="partial">check the deploy window f</span><span class="caret"></span></div>
+              <span class="round-btn send">SEND</span>
+            </div>
+            <div class="status-line"><span class="live">Listening · partial replaces tail only</span><span>Tap STOP to keep transcript</span></div>
+          </div>
+          <div class="nav">
+            <div class="on"><span class="dotbox">C</span>Chat</div>
+            <div><span class="dotbox">H</span>Sessions</div>
+            <div><span class="dotbox">F</span>Goals</div>
+            <div><span class="dotbox">S</span>Status</div>
+          </div>
+        </div>
+        <p class="annotation"><b>Existing prefix preserved:</b> the field shows <code>Note for Cortex: </code> + the dictated tail. The mic button becomes <b>STOP</b>; tapping it stops listening and keeps the transcript. Editing the field stops dictation and keeps the edit.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="mockup">
+    <h3>Screen: Dictation stopped, review before Send</h3>
+    <p class="caption">The transcript stays in the field; the user edits and explicitly taps Send. The same panel shows the <code>reading aloud</code> state one turn below.</p>
+    <div class="panels">
+      <div class="panel">
+        <p class="panel-label"><strong>3 · Transcript stopped, ready to review</strong><span>375 dp</span></p>
+        <div class="phone">
+          <div class="statusbar"><span>9:41</span><span>Wi Fi · 84%</span></div>
+          <div class="appbar">
+            <div class="mascot">C</div>
+            <div>
+              <div class="title">Cortex</div>
+              <div class="subtitle">session active</div>
+            </div>
+            <div class="menu">•••</div>
+          </div>
+          <div class="conversation">
+            <div class="bubble-user">Remind me to check the logs.</div>
+            <div class="answer">
+              <p>Sure — I’ll keep the release notes short.</p>
+              <div class="meta">2 iterations · no tools</div>
+              <div class="turn-actions">
+                <span class="btn raised"><span class="icon-box">▶</span> Read aloud</span>
+              </div>
+            </div>
+          </div>
+          <div class="composer">
+            <div class="composer-row">
+              <span class="round-btn mic">MIC</span>
+              <div class="field">Note for Cortex: check the deploy window for the mobile build</div>
+              <span class="round-btn send">SEND</span>
+            </div>
+            <div class="status-line"><span>Dictation stopped · transcript kept for review</span><span>Editable</span></div>
+          </div>
+          <div class="nav">
+            <div class="on"><span class="dotbox">C</span>Chat</div>
+            <div><span class="dotbox">H</span>Sessions</div>
+            <div><span class="dotbox">F</span>Goals</div>
+            <div><span class="dotbox">S</span>Status</div>
+          </div>
+        </div>
+        <p class="annotation"><b>Send is the only sender.</b> Voice input never calls <code>ChatController.send</code>; only this tap does. An empty or failed dictation would leave the field exactly as it was before listening started.</p>
+      </div>
+
+      <div class="panel">
+        <p class="panel-label"><strong>4 · Read-aloud speaking (Stop control)</strong><span>375 dp</span></p>
+        <div class="phone">
+          <div class="statusbar"><span>9:41</span><span>Wi Fi · 84%</span></div>
+          <div class="appbar">
+            <div class="mascot">C</div>
+            <div>
+              <div class="title">Cortex</div>
+              <div class="subtitle">session active</div>
+            </div>
+            <div class="menu">•••</div>
+          </div>
+          <div class="conversation">
+            <div class="bubble-user">Summarize the release state.</div>
+            <div class="answer">
+              <p><strong>Release state:</strong> all checks passed and the APK is built.</p>
+              <p>The only remaining step is to install the artifact on a phone.</p>
+              <div class="meta">4 iterations · tools: health check</div>
+              <div class="turn-actions">
+                <span class="btn accent new-highlight"><span class="icon-box">■</span> Stop reading aloud</span>
+                <span class="meta">Reading aloud · English (device)</span>
+              </div>
+            </div>
+          </div>
+          <div class="composer">
+            <div class="composer-row">
+              <span class="round-btn mic">MIC</span>
+              <div class="field"><span class="placeholder">Message Cortex</span></div>
+              <span class="round-btn send off">SEND</span>
+            </div>
+            <div class="status-line"><span>Only the answer text is spoken</span><span>Tap MIC stops speech</span></div>
+          </div>
+          <div class="nav">
+            <div class="on"><span class="dotbox">C</span>Chat</div>
+            <div><span class="dotbox">H</span>Sessions</div>
+            <div><span class="dotbox">F</span>Goals</div>
+            <div><span class="dotbox">S</span>Status</div>
+          </div>
+        </div>
+        <p class="annotation"><b>Stop is immediate.</b> Starting another read-aloud, sending a new turn, clearing or leaving the chat stops playback. Starting dictation also stops speech; no audio plays automatically.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="mockup">
+    <h3>Screen: Unavailable, empty, streaming and long-content states</h3>
+    <p class="caption">Every graceful-degradation and boundary state the spec names; each notice is inline and the composer stays usable.</p>
+    <div class="panels">
+      <div class="panel">
+        <p class="panel-label"><strong>5 · Unavailable / permission / locale notices</strong><span>edge states</span></p>
+        <div class="stack">
+          <div class="mini-card">
+            <h4>No recognizer installed</h4>
+            <div class="notice danger"><span class="icon-box">!</span><span><strong>Voice input isn’t available.</strong> No speech recognizer is installed on this device. You can keep typing.</span></div>
+            <div class="composer-row">
+              <span class="round-btn mic">MIC</span>
+              <div class="field"><span class="placeholder">Message Cortex</span></div>
+              <span class="round-btn send off">SEND</span>
+            </div>
+          </div>
+          <div class="mini-card">
+            <h4>Microphone permission denied</h4>
+            <div class="notice warn"><span class="icon-box">!</span><span><strong>Microphone permission is needed for voice input.</strong> Nothing was lost; grant it in system settings to try again.</span></div>
+            <div class="composer-row">
+              <span class="round-btn mic">MIC</span>
+              <div class="field">Draft text stays here</div>
+              <span class="round-btn send">SEND</span>
+            </div>
+          </div>
+          <div class="mini-card">
+            <h4>Locale unsupported / empty result</h4>
+            <div class="notice warn"><span class="icon-box">!</span><span><strong>Speech language not supported.</strong> English and Italian are available; the draft is unchanged.</span></div>
+            <div class="notice"><span class="icon-box">i</span><span><strong>Didn’t catch that.</strong> The draft was restored; tap MIC to try again.</span></div>
+          </div>
+          <div class="mini-card">
+            <h4>Reading aloud unavailable</h4>
+            <div class="notice danger"><span class="icon-box">!</span><span><strong>Read aloud isn’t available.</strong> No speech engine or matching language was found on this device.</span></div>
+            <div class="turn-actions"><span class="btn raised"><span class="icon-box">▶</span> Read aloud</span></div>
+          </div>
+          <div class="mini-card">
+            <h4>Loading / checking</h4>
+            <div class="notice"><span class="icon-box">…</span><span><strong>Checking microphone and speech language…</strong> Controls stay disabled until the check finishes.</span></div>
+            <div class="composer-row">
+              <span class="round-btn mic off">MIC</span>
+              <div class="field"><span class="placeholder">Message Cortex</span></div>
+              <span class="round-btn send off">SEND</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <p class="panel-label"><strong>6 · Empty session and streaming turn</strong><span>edge states</span></p>
+        <div class="stack">
+          <div class="phone">
+            <div class="statusbar"><span>9:41</span><span>Wi Fi · 84%</span></div>
+            <div class="appbar">
+              <div class="mascot">C</div>
+              <div><div class="title">Cortex</div><div class="subtitle">new session</div></div>
+              <div class="menu">•••</div>
+            </div>
+            <div class="empty-state">
+              <div class="big-mascot">mascot</div>
+              <strong>Nothing has happened yet</strong>
+              <span>Pairing is done. Send a message and the turn appears here as it runs: thinking, the tools it calls, then its answer.</span>
+            </div>
+            <div class="composer">
+              <div class="composer-row">
+                <span class="round-btn mic">MIC</span>
+                <div class="field"><span class="placeholder">Message Cortex</span></div>
+                <span class="round-btn send off">SEND</span>
+              </div>
+              <div class="status-line"><span>Empty field: Send disabled</span><span>No read-aloud control</span></div>
+            </div>
+            <div class="nav">
+              <div class="on"><span class="dotbox">C</span>Chat</div>
+              <div><span class="dotbox">H</span>Sessions</div>
+              <div><span class="dotbox">F</span>Goals</div>
+              <div><span class="dotbox">S</span>Status</div>
+            </div>
+          </div>
+          <div class="mini-card">
+            <h4>Streaming answer — no read-aloud yet</h4>
+            <div class="answer">
+              <p><strong>Release state:</strong> all checks passed and the APK is built.<span class="caret"></span></p>
+              <div class="meta">streaming · 1 iteration · tools: health check</div>
+            </div>
+            <div class="notice"><span class="icon-box">i</span><span>No Read aloud control appears until the turn is <strong>complete</strong>; nothing streams into TTS while the answer arrives.</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel narrow scale-demo">
+        <p class="panel-label"><strong>7 · Small viewport &amp; text scale 2.0</strong><span>320 dp · long content</span></p>
+        <div class="phone">
+          <div class="statusbar"><span>9:41</span><span>84%</span></div>
+          <div class="appbar">
+            <div class="mascot">C</div>
+            <div><div class="title">Cortex</div><div class="subtitle">session active</div></div>
+            <div class="menu">•••</div>
+          </div>
+          <div class="conversation">
+            <div class="bubble-user">Riassumi lo stato del rilascio e cosa manca prima di instal…</div>
+            <div class="answer">
+              <p><strong>Stato:</strong> i controlli sono verdi e l’APK è stato compilato. Manca solo l’installazione su un telefono fisico.</p>
+              <p>Il testo lungo va a capo dentro la bolla e i pulsanti si dispongono su più righe senza uscire dallo schermo.</p>
+              <div class="turn-actions">
+                <span class="btn raised"><span class="icon-box">▶</span> Read aloud</span>
+                <span class="meta">user-initiated only</span>
+              </div>
+            </div>
+          </div>
+          <div class="composer">
+            <div class="notice"><span class="icon-box">i</span><span><strong>Listening…</strong> Il testo parziale aggiorna il campo.</span></div>
+            <div class="composer-row">
+              <span class="round-btn stop">STOP</span>
+              <div class="field">Nota: controlla la finestra di rilascio per la build mobile<span class="caret"></span></div>
+              <span class="round-btn send">SEND</span>
+            </div>
+            <div class="status-line"><span>No overflow at 320 dp</span><span>48 dp targets</span></div>
+          </div>
+          <div class="nav">
+            <div class="on"><span class="dotbox">C</span>Chat</div>
+            <div><span class="dotbox">H</span>Sessions</div>
+            <div><span class="dotbox">F</span>Goals</div>
+            <div><span class="dotbox">S</span>Status</div>
+          </div>
+        </div>
+        <p class="annotation"><b>Controls wrap, text reflows.</b> The existing chat test already pins 320 dp at text scale 2.0; the new mic/stop and read-aloud/stop controls join that check with 48 dp targets and semantics labels.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="flow-note">
+    <span class="box">Tap MIC</span><span class="arrow">→</span>
+    <span class="box">Check permission + locale + recognizer</span><span class="arrow">→</span>
+    <span class="box">Partial transcript in field</span><span class="arrow">→</span>
+    <span class="box">Stop / final keeps text</span><span class="arrow">→</span>
+    <span class="box">User reviews and taps SEND</span>
+  </div>
+
+  <p class="sources">
+    Sources: <code>docs/specs/mobile-voice.md</code> (phase 1 design), <code>docs/specs/mobile-app.md</code>
+    (chat screen, existing design system and composer), <code>mobile/lib/design/tokens.dart</code>
+    (CortexColors.dark palette). This mockup is a standalone HTML wireframe with inline CSS, no
+    JavaScript and no external assets.
+  </p>
+</div>
+</body>
+</html>

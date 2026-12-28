@@ -1,6 +1,8 @@
 /// The chat screen: a session's turns, the composer, and the session actions.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -12,6 +14,7 @@ import '../../state/chat_controller.dart';
 import '../../state/chat_state.dart';
 import '../../state/share.dart';
 import '../../state/tabs.dart';
+import '../../state/voice_controller.dart';
 import '../format.dart';
 import '../presence_mascot.dart';
 import 'parts.dart';
@@ -29,6 +32,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   final TextEditingController _composer = TextEditingController();
   final ScrollController _scroll = ScrollController();
   ProviderSubscription<String?>? _shareSubscription;
+  VoiceController? _voiceController;
+  int _appliedVoiceRevision = -1;
+  bool _applyingVoiceEdit = false;
 
   /// Whether the list follows new text. Cleared when the user scrolls up, so a
   /// streamed delta never yanks the conversation out from under a reader.
@@ -38,6 +44,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
+    _composer.addListener(_onComposerChanged);
+    _voiceController = ref.read(voiceProvider.notifier);
     // A share that arrives while Chat is alive; an already-pending one is
     // picked up by the post-frame consume below.
     _shareSubscription = ref.listenManual<String?>(pendingShareProvider,
@@ -52,11 +60,72 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   @override
   void dispose() {
+    _composer.removeListener(_onComposerChanged);
+    try {
+      final voice = _voiceController;
+      if (voice != null) {
+        // Riverpod forbids state changes during dispose; run on the microtask
+        // queue once the widget tree finishes unmounting.
+        scheduleMicrotask(() {
+          unawaited(voice.cancelDictation());
+          unawaited(voice.stopReadAloud());
+        });
+      }
+    } catch (_) {
+      // The provider scope may already be tearing down.
+    }
     _shareSubscription?.close();
     _scroll.removeListener(_onScroll);
     _scroll.dispose();
     _composer.dispose();
     super.dispose();
+  }
+
+  /// A manual edit stops dictation and keeps what the user typed.
+  void _onComposerChanged() {
+    if (_applyingVoiceEdit || !mounted) return;
+    final voice = ref.read(voiceProvider);
+    if (voice.listening) {
+      unawaited(
+        ref
+            .read(voiceProvider.notifier)
+            .cancelDictation(keepEditedField: true),
+      );
+    }
+  }
+
+  void _applyVoiceEdit(ComposerEdit? edit) {
+    if (edit == null || edit.revision <= _appliedVoiceRevision) return;
+    _appliedVoiceRevision = edit.revision;
+    _applyingVoiceEdit = true;
+    try {
+      _composer.value = TextEditingValue(
+        text: edit.text,
+        selection: TextSelection.collapsed(offset: edit.text.length),
+      );
+    } finally {
+      _applyingVoiceEdit = false;
+    }
+  }
+
+  void _onChatChanged(ChatState? previous, ChatState next) {
+    final previousLength = previous?.turns.length ?? 0;
+    final reset = previous == null ||
+        next.turns.length != previousLength ||
+        next.sessionId != previous.sessionId ||
+        next.historyLoading;
+    if (!reset) return;
+    try {
+      final voice = ref.read(voiceProvider.notifier);
+      unawaited(voice.stopReadAloud());
+      final cleared = next.historyLoading ||
+          (next.turns.isEmpty &&
+              (next.sessionId == null ||
+                  next.sessionId != previous?.sessionId));
+      if (cleared) unawaited(voice.cancelDictation());
+    } catch (_) {
+      // The screen may be tearing down alongside the provider scope.
+    }
   }
 
   /// Take the pending share, if any: null leaves the composer untouched.
@@ -101,6 +170,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Future<void> _send() async {
     final text = _composer.text.trim();
     if (text.isEmpty) return;
+    final voice = ref.read(voiceProvider.notifier);
+    await voice.stopDictation();
+    await voice.cancelDictation(keepEditedField: true);
+    await voice.stopReadAloud();
+    if (!mounted) return;
     _composer.clear();
     _follow = true;
     await ref.read(chatProvider.notifier).send(text);
@@ -109,7 +183,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   @override
   Widget build(BuildContext context) {
     final chat = ref.watch(chatProvider);
-    ref.listen<ChatState>(chatProvider, (_, _) => _followIfNeeded());
+    final voice = ref.watch(voiceProvider);
+    _voiceController = ref.read(voiceProvider.notifier);
+    ref.listen<ChatState>(chatProvider, (previous, next) {
+      _followIfNeeded();
+      _onChatChanged(previous, next);
+    });
+    ref.listen<VoiceState>(voiceProvider, (_, next) {
+      _applyVoiceEdit(next.composerEdit);
+    });
 
     return Scaffold(
       appBar: AppBar(
@@ -146,15 +228,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           PopupMenuButton<_SessionAction>(
             tooltip: 'Session actions',
             icon: const Icon(Icons.more_horiz),
-            onSelected: (action) {
+            onSelected: (action) async {
+              final voice = ref.read(voiceProvider.notifier);
+              await voice.stopReadAloud();
+              await voice.cancelDictation();
               final controller = ref.read(chatProvider.notifier);
               switch (action) {
                 case _SessionAction.newSession:
-                  controller.startNewSession();
+                  await controller.startNewSession();
                 case _SessionAction.end:
-                  controller.endSession();
+                  await controller.endSession();
                 case _SessionAction.resume:
-                  controller.resumeSession();
+                  await controller.resumeSession();
                 case _SessionAction.clear:
                   controller.clear();
               }
@@ -183,7 +268,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            Expanded(child: _conversation(chat)),
+            Expanded(child: _conversation(chat, voice)),
             if (chat.ended)
               _EndedBar(
                 onNewSession: () =>
@@ -194,14 +279,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 onResume: () => ref.read(chatProvider.notifier).resumeSession(),
               )
             else
-              _composerBar(chat),
+              _composerBar(chat, voice),
           ],
         ),
       ),
     );
   }
 
-  List<Widget> _banners(ChatState chat) {
+  List<Widget> _banners(ChatState chat, VoiceState voice) {
     final cachedAt = chat.cachedAt;
     return <Widget>[
       if (chat.unauthorized)
@@ -242,11 +327,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           actionLabel: 'Reconnect',
           onAction: ref.read(chatProvider.notifier).resumeTurn,
         ),
+      if (voice.dictationNotice != null)
+        CortexBanner(message: voice.dictationNotice!, tone: BannerTone.info),
+      if (voice.readAloudNotice != null)
+        CortexBanner(message: voice.readAloudNotice!, tone: BannerTone.info),
     ];
   }
 
-  Widget _conversation(ChatState chat) {
-    final banners = _banners(chat);
+  Widget _conversation(ChatState chat, VoiceState voice) {
+    final banners = _banners(chat, voice);
     if (chat.historyLoading) {
       return _scrollWithBanners(
         banners,
@@ -325,8 +414,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
-  Widget _composerBar(ChatState chat) {
+  Widget _composerBar(ChatState chat, VoiceState voice) {
     final colors = context.cortex;
+    final listening = voice.listening;
     return Container(
       padding: const EdgeInsets.fromLTRB(
         CortexSpace.pageGutter,
@@ -358,6 +448,31 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             ),
           ),
           const SizedBox(width: CortexSpace.sm),
+          Semantics(
+            container: true,
+            button: true,
+            label: listening ? 'Stop dictation' : 'Voice input',
+            child: IconButton(
+              onPressed: () {
+                final notifier = ref.read(voiceProvider.notifier);
+                if (listening) {
+                  unawaited(notifier.stopDictation());
+                } else {
+                  unawaited(notifier.startDictation(_composer.text));
+                }
+              },
+              tooltip: listening ? 'Stop dictation' : 'Voice input',
+              icon: Icon(listening ? Icons.stop : Icons.mic),
+              style: IconButton.styleFrom(
+                minimumSize: const Size(
+                  CortexSize.touchTarget,
+                  CortexSize.touchTarget,
+                ),
+                foregroundColor: colors.textPrimary,
+              ),
+            ),
+          ),
+          const SizedBox(width: CortexSpace.xs),
           ValueListenableBuilder<TextEditingValue>(
             valueListenable: _composer,
             builder: (context, value, _) {

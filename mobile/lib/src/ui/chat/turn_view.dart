@@ -8,7 +8,9 @@ import '../../../design/theme.dart';
 import '../../../design/tokens.dart';
 import '../../state/chat_controller.dart';
 import '../../state/chat_state.dart';
+import '../../state/voice_controller.dart';
 import '../format.dart';
+import 'markdown.dart';
 import 'parts.dart';
 import 'reasoning_block.dart';
 
@@ -21,9 +23,16 @@ class TurnView extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final controller = ref.read(chatProvider.notifier);
+    final voice = ref.watch(voiceProvider);
     final colors = context.cortex;
     final lastIndex = turn.parts.length - 1;
     final liveCaret = turn.status == TurnStatus.streaming;
+    final plainAnswer = turn.status == TurnStatus.complete
+        ? markdownToPlainText(turn.answerMarkdown)
+        : '';
+    final showReadAloud =
+        turn.status == TurnStatus.complete && plainAnswer.trim().isNotEmpty;
+    final speaking = voice.speakingTurnId == turn.id;
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: CortexSpace.partGap),
@@ -72,6 +81,42 @@ class TurnView extends ConsumerWidget {
           if (turn.thinking) const Padding(padding: EdgeInsets.only(bottom: CortexSpace.partGap), child: ThinkingRow()),
           if (turn.awaitingAnswer && !turn.parts.any((p) => p is AskUserPart || p is ConsentPart))
             const ThinkingRow(),
+          if (showReadAloud)
+            Padding(
+              padding: const EdgeInsets.only(bottom: CortexSpace.partGap),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Semantics(
+                  container: true,
+                  button: true,
+                  label: speaking ? 'Stop reading aloud' : 'Read aloud',
+                  child: IconButton(
+                    onPressed: () {
+                      final notifier = ref.read(voiceProvider.notifier);
+                      if (speaking) {
+                        notifier.stopReadAloud();
+                      } else {
+                        notifier.toggleReadAloud(
+                          turnId: turn.id,
+                          answerText: plainAnswer,
+                        );
+                      }
+                    },
+                    tooltip: speaking ? 'Stop reading aloud' : 'Read aloud',
+                    icon: Icon(
+                      speaking ? Icons.stop : Icons.volume_up_outlined,
+                    ),
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size(
+                        CortexSize.touchTarget,
+                        CortexSize.touchTarget,
+                      ),
+                      foregroundColor: colors.textPrimary,
+                    ),
+                  ),
+                ),
+              ),
+            ),
           if (turn.note != null && turn.status != TurnStatus.disconnected)
             Padding(
               padding: const EdgeInsets.only(bottom: CortexSpace.partGap),

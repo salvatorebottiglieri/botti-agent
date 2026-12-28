@@ -97,14 +97,15 @@ def manifest_problems(root: Path) -> list[str]:
     problems: list[str] = []
 
     permissions = [node.get(f"{ANDROID}name") for node in manifest.findall("uses-permission")]
-    # The share entry adds no permission of its own: the only ones are the
-    # network permission and the notifications permission (#260).
+    # The share entry adds no permission of its own: the permissions belong to
+    # the network, notifications (#260) and voice input (#253).
     if permissions != [
         "android.permission.INTERNET",
+        "android.permission.RECORD_AUDIO",
         "android.permission.POST_NOTIFICATIONS",
     ]:
         problems.append(
-            "uses-permission is not INTERNET + POST_NOTIFICATIONS: "
+            "uses-permission is not INTERNET + RECORD_AUDIO + POST_NOTIFICATIONS: "
             + (", ".join(str(name) for name in permissions) or "none")
         )
 

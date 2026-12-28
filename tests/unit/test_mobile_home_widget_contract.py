@@ -41,6 +41,7 @@ KOTLIN_FILES = (
     "WidgetSnapshot.kt",
     "WidgetHealthClient.kt",
     "CortexWidgetProvider.kt",
+    "VoiceBridge.kt",
 )
 
 #: The declared Dart areas and the edges the module map allows.
@@ -490,6 +491,7 @@ def _assert_manifest() -> None:
     permissions = [node.get(f"{ANDROID}name") for node in manifest.findall("uses-permission")]
     assert permissions == [
         "android.permission.INTERNET",
+        "android.permission.RECORD_AUDIO",
         "android.permission.POST_NOTIFICATIONS",
     ], f"permissions are {permissions!r}"
 
@@ -1543,11 +1545,14 @@ def test_invariant_n5_cross_module_channels_only() -> None:
             "clearServerState",
             "EventChannel",
         ):
+            if needle == "EventChannel" and path == "lib/src/platform/voice.dart":
+                continue  # voice input/read-aloud owns its own event channels (#253)
             assert needle not in source, f"{path} bypasses the channel via {needle}"
     # Native never opens Dart storage; only the widget module writes the prefs.
     kotlin_sources = _kotlin_sources()
     for name, source in kotlin_sources.items():
-        assert "EventChannel" not in source
+        if name != "VoiceBridge.kt":
+            assert "EventChannel" not in source
         assert "OnSharedPreferenceChangeListener" not in source
         assert "registerOnSharedPreferenceChangeListener" not in source
         if name != "WidgetSnapshot.kt":

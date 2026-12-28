@@ -87,10 +87,11 @@ def test_manifest_offers_cortex_in_the_share_sheet_for_text_plain() -> None:
         element.get(f"{ANDROID}name")
         for element in manifest.findall("uses-permission")
     ]
-    # The share entry adds no permission of its own: the only ones are the
-    # network permission and the notifications permission (#260).
+    # The share entry adds no permission of its own: the permissions belong to
+    # the network, notifications (#260) and voice input (#253).
     assert permissions == [
         "android.permission.INTERNET",
+        "android.permission.RECORD_AUDIO",
         "android.permission.POST_NOTIFICATIONS",
     ], permissions
 
