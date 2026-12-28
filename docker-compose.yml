@@ -186,6 +186,20 @@ services:
       retries: 3
       start_period: 30s
 
+  # Self-hosted ntfy transport for mobile push notifications (#249, ADR-0034).
+  # The phone reaches it over the tailnet on NTFY_HOST_PORT.
+  # Notifications are hints: cortex has no depends_on on ntfy and must start
+  # (and keep running) without it.
+  ntfy:
+    image: binwiederhier/ntfy:v2.11.0
+    container_name: cortex-ntfy
+    command: serve
+    volumes:
+      - ./docker/ntfy/server.yml:/etc/ntfy/server.yml:ro
+    ports:
+      - "${NTFY_HOST_PORT:-8090}:80"
+    restart: unless-stopped
+
   # rizzo-pii pseudonymization sidecar (issue #112 T2) — trace capture only.
   # Loop-trace capture pseudonymizes PII before storing loop_events, so traced
   # sessions need this sidecar reachable at the configured TRACE_SIDECAR_URL

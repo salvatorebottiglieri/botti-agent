@@ -76,6 +76,7 @@ flowchart TB
         MinionsMod[minions gateway]
         Learning[learning<br/>ESN reservoir / pattern detectors]
         Rules[rules<br/>RuleService]
+        Notifications[notifications<br/>push subscriptions / publisher]
     end
 
     subgraph G8["G8 primitives"]
@@ -240,7 +241,7 @@ in the table, bottom-up in the sections that follow it:
 | 4 | agentic core | `agentic` |
 | 5 | services | `services` |
 | 6 | host access | `hostaccess` |
-| 7 | modules | `sessions`, `memory`, `validation`, `goals`, `minions`, `rules`, `learning` |
+| 7 | modules | `sessions`, `memory`, `validation`, `goals`, `minions`, `rules`, `learning`, `notifications` |
 | 8 | primitives | `events`, `llm`, `tools`, `db` |
 | 9 | foundation | `config`, `logging`, `safety` |
 | 10 | shared | `shared` |
@@ -295,6 +296,7 @@ at runtime would have to move down with it.
 | Minions | `src/cortex/minions/` | `MinionGateway`, `MinionRegistry`, `MinionEventHandler`; `MinionMQTTClient`. See [minion-protocol.md](minion-protocol.md) |
 | Rules | `src/cortex/rules/` | `RuleRepository`, `RuleService` (create / record_use / sweep / archive / split / merge), the pure score in `scoring.py`, `render_rules`; the feedback queue (`FeedbackQueue`, `enqueue_turn`, `FeedbackDrain`) and the attribution seam the chat endpoints import (`AttributionRun`, #168-#172). See [rule-system.md](rule-system.md) |
 | Learning | `src/cortex/learning/` | Echo State Network (`reservoir.py`), per-target readouts, `encoding.py`, `module.py` (ADR-0001); the symbolic pattern detectors in `patterns/` — a `.dl` rule catalogue over facts, evaluated by the validation `LogicEngine` and emitted as `pattern.detected` (ADR-0025, [datalog-detectors.md](datalog-detectors.md)) |
+| Notifications | `src/cortex/notifications/` | `PushSubscription`, `Notification`, `NotificationKind`, `PushSubscriptionRepository` / `InMemoryPushSubscriptionRepository` / `PostgresPushSubscriptionRepository`, `notification_for_event`, `NotificationPublisher`; owns the `push_subscriptions` table and publishes outbound push payloads on `goal.completed`, `goal.failed` and `consent.requested` (ADR-0034, [mobile-notifications.md](mobile-notifications.md)) |
 
 ### Group 6 — host access
 
@@ -349,7 +351,7 @@ Full contract in [agentic-loop.md](agentic-loop.md).
 
 ### The published interface (the door)
 
-The six modules below offer one surface each. The door is the package
+The eight modules below offer one surface each. The door is the package
 `__init__.py`: `from cortex.memory import ContextProvider` is how another module
 enters, and every other submodule is private to the module that owns it
 (ADR-0023, long form in [module-api.md](module-api.md)). `interfaces` and
@@ -363,9 +365,11 @@ because building the concretes is its job.
 | `rules` | `RuleService`, `render_rules`, `enqueue_turn` | `service`, `queue`, `render`, `scoring`, `repository`, `attribution`, `conflicts`, `feedback`, `splits`, `constants` |
 | `tools` | 33 names — the `Tool` interfaces, the registry, the two executors (`DefaultToolExecutor` and the host-access `SidecarToolExecutor` with `PendingConsent` / `read_token`), `ConstraintContext` / `ConstraintGuard` / `ToolPrecondition`, the five meta tools and the three control constants (`ASK_USER_CONTROL`, `ASK_USER_TOOL_NAME`, `CONSENT_CONTROL`); `src/cortex/tools/__init__.py::__all__` is the list | `executor`, `registry`, `access_client`, `constraints`, `meta` |
 | `goals` | `GoalRepository`, `InMemoryGoalRepository`, `PostgresGoalRepository` | `repository` |
+| `execution` | `ExecutionModule`, `TurnBuffer`, `TurnStream`, `WireFrame`, `NoResumableTurn`, `encode_frame` | `module`, `turns` |
 | `validation` | `LogicEngine`, `ConceptValidationService`, `ConceptDerivationService`, `ground_atom`, `fact_atom`, `sanitize_value`, `RuleShape`, `ValidationResult`, `DerivationOutcome`, and the abduction surface (`AbductionService`, `AbductionGate`, `Hypothesis`, `HypothesisVerdict`, `abduction_prompt`, `parse_hypotheses`, `MAX_HYPOTHESES`, `MAX_CONTEXT_FACTS`, `ABDUCTION_PRIOR`, `ABDUCTION_SALIENCE`) | `abduction_gate`, `abduction_prompt`, `abduction_service`, `derivation_service`, `logic_engine`, `service` |
 | `trace` | `TraceRepository`, `TraceEvent`, `PostgresTraceRepository` | `recorder`, `audit`, `repository`, `pseudonymizer` |
 | `hostaccess` | `AccessPolicy`, `AccessService`, `AuditLog`, `AuditRecord`, `PolicyDecision`, `PolicyError`, `create_access_app`, `decide`, `load_policy` | `policy`, `service`, `audit`, `server`, `__main__` |
+| `notifications` | `PushSubscription`, `PushSubscriptionRepository`, `InMemoryPushSubscriptionRepository`, `PostgresPushSubscriptionRepository`, `Notification`, `NotificationKind`, `notification_for_event`, `NotificationPublisher` | `repository`, `publisher` |
 
 The `protected` contracts in `pyproject.toml` — `<module> internals are private
 to <module>`, one per module — name the private submodules fully qualified
@@ -374,7 +378,7 @@ view of them, not a second list to maintain. The door publishes
 **names, not namespaces**: `from cortex.rules import render` is an edge on the
 protected submodule, so `rules` publishes the function `render_rules` instead.
 The other three modules (`sessions`, `minions`, `learning`) are outside the
-seven: their internals are untouched and unprotected today. The
+eight: their internals are untouched and unprotected today. The
 container never enters `hostaccess` at all — a `forbidden` contract, not just
 the door, keeps `main`/`cli` out (L6).
 
@@ -438,6 +442,7 @@ flowchart TB
         Min[minions]
         Rul[rules]
         Learn[learning]
+        Notif[notifications]
     end
 
     subgraph G8[G8 primitives]
@@ -461,6 +466,7 @@ flowchart TB
     API --> Inter
     API --> Rul
     API --> Sess
+    API --> Notif
     API --> Shared
     Cli --> Conf
     Cli --> LLM
@@ -516,6 +522,8 @@ flowchart TB
     Learn --> Events
     Learn --> Mem
     Learn --> Val
+    Notif --> DB
+    Notif --> Events
     DB --> Conf
     LLM --> Conf
     LLM --> Tools
@@ -537,7 +545,11 @@ through the `ContextProvider` bundle seam, never through raw SQL or
 sessions → goals → trace → memory → rules → LLM factory → validation pipeline
 (`LogicEngine` → `ConceptValidationService` → `ConceptDerivationService`) →
 tool registry → `ToolExecutorService` → `ContextBuilder`/`Reasoner`/`LoopExecutor`/`AgentLoop`
-→ `ExecutionModule` → `InteractionService` → optional `MinionService`. The
+→ `ExecutionModule` → `InteractionService` → optional `MinionService`.
+The notification publisher (`PostgresPushSubscriptionRepository` → `NotificationPublisher`)
+is constructed beside the executor and subscribed to `goal.completed`, `goal.failed` and
+`consent.requested`; `AgentLoop` receives the sidecar executor as its `consent_gate` when
+host access is enabled (ADR-0034). The
 `ContextProvider` receives the `ConceptDerivationService` (validated concept
 storage). The pattern detector is built before the tool registry (`PatternDetector` over
 `builtin_catalogue()`, one `LogicEngine`, an emitter on the bus) and its hourly scan over the
@@ -685,7 +697,7 @@ module map above (ADR-0022, ADR-0023, issues #167 and #187):
 - an `acyclic_siblings` contract over the same groups, so a same-group import
   is legal only while it closes no cycle;
 - one `protected` contract per module whose surface is declared (`memory`,
-  `rules`, `tools`, `goals`, `trace`, `hostaccess`), plus one `forbidden`
+  `validation`, `rules`, `tools`, `goals`, `trace`, `execution`, `hostaccess`), plus one `forbidden`
   contract that keeps `shared` a kernel and one that keeps the container off
   `cortex.hostaccess`;
 - `exclude_type_checking_imports = true`, set once under `[tool.importlinter]`
@@ -695,7 +707,7 @@ module map above (ADR-0022, ADR-0023, issues #167 and #187):
   whole-map contract grows one.
 
 The `Boundaries` job in `.github/workflows/ci.yml` runs `uv run lint-imports`:
-twelve contracts kept — the two whole-map ones, the six per-module `protected`
+fourteen contracts kept — the two whole-map ones, the eight per-module `protected`
 ones, one `forbidden` for `cortex.shared`, one `forbidden` keeping the container
 off `cortex.hostaccess`, and the two legacy `rules` `protected` ones that keep
 `cortex.rules.repository` and `cortex.rules.scoring`

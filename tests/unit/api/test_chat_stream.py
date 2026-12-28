@@ -12,13 +12,12 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
-import pytest
-
 from cortex.agentic.loop import AgentLoop
 from cortex.agentic.models import Context, Decision
 from cortex.agentic.notices import PromotionNotices
 from cortex.events.base import BaseEvent
 from cortex.events.types import EventTypes
+from cortex.execution import TurnBuffer, TurnStream, encode_frame
 from cortex.execution.module import ExecutionModule
 from cortex.goals import InMemoryGoalRepository
 from cortex.rules.models import Rule
@@ -40,26 +39,37 @@ AUTH_HEADERS = {"Authorization": "Bearer dummy-key"}
 
 
 def parse_sse(body: str) -> list[tuple[str, dict[str, Any]]]:
-    """Parse an SSE body into (event, data) frames."""
-    frames: list[tuple[str, dict[str, Any]]] = []
+    """Parse an SSE body into (event, data) frames after the opening turn frame.
+
+    Every frame carries an `id:` line and the stream opens with the `turn`
+    frame (pinned in test_chat_stream_resume.py); the shipped assertions below
+    pin the frames after it, unchanged.
+    """
+    frames: list[tuple[int, str, dict[str, Any]]] = []
     for block in body.split("\n\n"):
         if not block.strip():
             continue
+        seq: int | None = None
         event: str | None = None
         data: str | None = None
         for line in block.splitlines():
-            if line.startswith("event: "):
+            if line.startswith("id: "):
+                seq = int(line.removeprefix("id: "))
+            elif line.startswith("event: "):
                 event = line.removeprefix("event: ")
             elif line.startswith("data: "):
                 data = line.removeprefix("data: ")
+        assert seq is not None, f"SSE block missing id: {block!r}"
         assert event is not None, f"SSE block missing event name: {block!r}"
         assert data is not None, f"SSE block missing data: {block!r}"
-        frames.append((event, json.loads(data)))
-    return frames
+        frames.append((seq, event, json.loads(data)))
+    assert frames and frames[0][1] == "turn", f"stream did not open with turn: {frames[:1]}"
+    assert [seq for seq, _event, _data in frames] == list(range(1, len(frames) + 1))
+    return [(event, data) for _seq, event, data in frames[1:]]
 
 
 class FakeExecutionModule:
-    """Scripted stream_chat: yields pre-built LoopEvents, or raises."""
+    """Scripted turn: runs pre-built LoopEvents into a real TurnBuffer."""
 
     def __init__(
         self,
@@ -69,21 +79,56 @@ class FakeExecutionModule:
         self._events = events or []
         self._exc = exc
         self.calls: list[tuple[UUID, str, int | None, bool, bool]] = []
+        self._buffer = TurnBuffer()
+        self._tasks: set[asyncio.Task[None]] = set()
 
-    async def stream_chat(
+    def start_turn(
         self,
+        *,
         session_id: UUID,
         user_message: str,
-        *,
         max_iterations: int | None = None,
-        stream: bool = False,
+        stream: bool = True,
         trace_enabled: bool = False,
-    ):
+        on_done: Any = None,
+    ) -> TurnStream:
         self.calls.append((session_id, user_message, max_iterations, stream, trace_enabled))
-        if self._exc is not None:
-            raise self._exc
-        for event in self._events:
-            yield event
+        turn_id = self._buffer.open(session_id, user_message)
+
+        async def run() -> None:
+            if self._exc is not None:
+                self._buffer.append(
+                    turn_id, "error", {"error": str(self._exc), "code": None}
+                )
+                self._buffer.complete(turn_id)
+                return
+            for event in self._events:
+                encoded = encode_frame(event)
+                if encoded is None:
+                    continue
+                event_name, data = encoded
+                if isinstance(event, ResponseDoneEvent) and on_done is not None:
+                    await on_done(event)
+                self._buffer.append(turn_id, event_name, data)
+                if isinstance(event, (ResponseDoneEvent, ErrorEvent)):
+                    self._buffer.complete(turn_id)
+                    return
+            self._buffer.complete(turn_id)
+
+        task = asyncio.create_task(run())
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return TurnStream(
+            turn_id=turn_id,
+            frames=self._buffer.follow(session_id, turn_id, 0),
+        )
+
+    def resume_turn(self, session_id: UUID, turn_id: str, after: int) -> TurnStream:
+        self._buffer.replay(session_id, turn_id, after)
+        return TurnStream(
+            turn_id=turn_id,
+            frames=self._buffer.follow(session_id, turn_id, after),
+        )
 
 
 class TestChatStreamSSE:
@@ -556,58 +601,25 @@ class TestChatStreamSSE:
             ("error", {"error": "Tool exhausted retries", "code": None}),
         ]
 
-    def test_unexpected_exception_yields_error_null_frame_and_reraises(self):
-        """An exception escaping stream_chat without an ErrorEvent yields an
-        error{code: null} frame, then the exception re-raises (surfaces out
-        of the stream, so it is logged by the server — never silent).
-
-        The frame itself is asserted at the route-handler seam: buffering
-        ASGI clients (Starlette TestClient, httpx ASGITransport) cannot
-        deliver body chunks sent before a mid-stream app exception, so the
-        partial body is unobservable through the HTTP transport.
-        """
+    def test_unexpected_exception_yields_error_null_frame(self):
+        """An exception escaping stream_chat without an ErrorEvent becomes an
+        error{code: null} frame in the detached turn — delivered on the wire,
+        never silent (ADR-0035: the turn task owns the error)."""
         session_id = uuid4()
         fake_exec = FakeExecutionModule(exc=RuntimeError("boom"))
         fake_interaction = FakeInteractionService(existing_session=Session(id=session_id))
-        payload = {"message": "hi", "session_id": str(session_id)}
+        client = build_client(fake_exec, fake_interaction)
 
-        # The error{code: null} frame is yielded before the exception
-        # re-raises out of the stream.
-        from cortex.api.routes.chat import chat_stream
-        from cortex.api.schemas import ChatRequest
-
-        response = asyncio.run(
-            chat_stream(
-                ChatRequest(message="hi", session_id=session_id),
-                key="dummy-key",
-                interaction_service=fake_interaction,
-                execution_module=fake_exec,
-                rule_service=FakeRuleService(),
-                feedback_queue=InMemoryFeedbackQueue(),
-            )
+        response = client.post(
+            "/chat/stream",
+            json={"message": "hi", "session_id": str(session_id)},
+            headers=AUTH_HEADERS,
         )
 
-        async def drain() -> list[str]:
-            frames: list[str] = []
-            with pytest.raises(RuntimeError, match="boom"):
-                async for chunk in response.body_iterator:
-                    frames.append(chunk)
-            return frames
-
-        assert parse_sse("".join(asyncio.run(drain()))) == [
+        assert response.status_code == 200
+        assert parse_sse(response.text) == [
             ("error", {"error": "boom", "code": None}),
         ]
-
-        # Through the full HTTP path the exception surfaces out of the
-        # stream (never swallowed into a silent end). It raises at the
-        # stream entry, before httpx constructs a Response, so no body is
-        # iterated.
-        surfacing_client = build_client(fake_exec, fake_interaction, raise_server_exceptions=True)
-        with pytest.raises(RuntimeError, match="boom"):
-            with surfacing_client.stream(
-                "POST", "/chat/stream", json=payload, headers=AUTH_HEADERS
-            ):
-                pass
 
     def test_trace_enabled_session_flag_reaches_stream_chat(self):
         """The resolved session's trace_enabled is forwarded to

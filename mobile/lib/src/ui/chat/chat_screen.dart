@@ -10,7 +10,11 @@ import '../../../design/theme.dart';
 import '../../../design/tokens.dart';
 import '../../state/chat_controller.dart';
 import '../../state/chat_state.dart';
+import '../../state/share.dart';
+import '../../state/tabs.dart';
+import '../format.dart';
 import '../presence_mascot.dart';
+import 'parts.dart';
 import 'turn_view.dart';
 
 /// The screen one turn of the loop plays on.
@@ -24,6 +28,7 @@ class ChatScreen extends ConsumerStatefulWidget {
 class _ChatScreenState extends ConsumerState<ChatScreen> {
   final TextEditingController _composer = TextEditingController();
   final ScrollController _scroll = ScrollController();
+  ProviderSubscription<String?>? _shareSubscription;
 
   /// Whether the list follows new text. Cleared when the user scrolls up, so a
   /// streamed delta never yanks the conversation out from under a reader.
@@ -33,14 +38,46 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
+    // A share that arrives while Chat is alive; an already-pending one is
+    // picked up by the post-frame consume below.
+    _shareSubscription = ref.listenManual<String?>(pendingShareProvider,
+        (_, next) {
+      if (next != null) _consumeShare();
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _consumeShare();
+    });
   }
 
   @override
   void dispose() {
+    _shareSubscription?.close();
     _scroll.removeListener(_onScroll);
     _scroll.dispose();
     _composer.dispose();
     super.dispose();
+  }
+
+  /// Take the pending share, if any: null leaves the composer untouched.
+  void _consumeShare() {
+    final text = ref.read(pendingShareProvider.notifier).take();
+    if (text == null) return;
+    _applySharedText(text);
+  }
+
+  /// Put the shared text in the composer, replacing any draft, without sending
+  /// or taking focus. An ended or idle conversation gives way to a fresh one.
+  void _applySharedText(String text) {
+    final chat = ref.read(chatProvider);
+    if (chat.ended || chat.sessionState == 'idle') {
+      ref.read(chatProvider.notifier).clear();
+    }
+    _composer.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    ref.read(tabProvider.notifier).select(HomeTab.chat);
   }
 
   void _onScroll() {
@@ -146,22 +183,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            if (chat.error != null)
-              CortexBanner(
-                message: chat.error!,
-                tone: BannerTone.danger,
-                actionLabel: 'Retry',
-                onAction: () =>
-                    ref.read(chatProvider.notifier).startNewSession(),
-              ),
-            if (chat.lastTurn?.status == TurnStatus.disconnected)
-              CortexBanner(
-                message:
-                    chat.lastTurn!.note ??
-                    'The connection dropped mid-turn. The turn is kept; reconnect to resend it.',
-                actionLabel: 'Reconnect',
-                onAction: ref.read(chatProvider.notifier).retryLast,
-              ),
             Expanded(child: _conversation(chat)),
             if (chat.ended)
               _EndedBar(
@@ -180,39 +201,127 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
+  List<Widget> _banners(ChatState chat) {
+    final cachedAt = chat.cachedAt;
+    return <Widget>[
+      if (chat.unauthorized)
+        CortexBanner(
+          message:
+              'Cortex rejected the token (HTTP 401). Pair again from Status. '
+              'Saved history was kept.',
+          tone: BannerTone.danger,
+          actionLabel: 'Status',
+          onAction: () => ref.read(tabProvider.notifier).select(HomeTab.status),
+        )
+      else if (chat.error != null)
+        CortexBanner(
+          message: chat.error!,
+          tone: BannerTone.danger,
+          actionLabel: 'Retry',
+          onAction: () => ref.read(chatProvider.notifier).startNewSession(),
+        ),
+      if (chat.stale)
+        CortexBanner(
+          message: cachedAt == null
+              ? 'Saved state. Live answers may be newer.'
+              : 'Saved state · last synced ${formatClock(cachedAt)}. '
+                    'Live answers may be newer.',
+          tone: BannerTone.warning,
+        ),
+      if (chat.lastTurn?.status == TurnStatus.resuming)
+        const CortexBanner(
+          message: 'Resuming the turn — picking up where it stopped…',
+          tone: BannerTone.info,
+          loading: true,
+        )
+      else if (chat.lastTurn?.status == TurnStatus.disconnected)
+        CortexBanner(
+          message:
+              'The connection dropped mid-turn. The turn is kept; reconnect to continue where it stopped.',
+          tone: BannerTone.danger,
+          actionLabel: 'Reconnect',
+          onAction: ref.read(chatProvider.notifier).resumeTurn,
+        ),
+    ];
+  }
+
   Widget _conversation(ChatState chat) {
+    final banners = _banners(chat);
     if (chat.historyLoading) {
-      return const Center(child: CircularProgressIndicator());
+      return _scrollWithBanners(
+        banners,
+        const Padding(
+          padding: EdgeInsets.all(CortexSpace.xxl),
+          child: Center(child: CircularProgressIndicator()),
+        ),
+      );
     }
-    if (chat.turns.isEmpty) {
-      return CortexEmptyState(
-        mascotState: chat.sessionId == null
-            ? MascotState.idle
-            : MascotState.thinking,
-        title: chat.sessionId == null
-            ? 'Nothing has happened yet'
-            : 'An empty session',
-        body: chat.sessionId == null
-            ? 'Pairing is done. Send a message and the turn appears here as it runs: '
-                  'thinking, the tools it calls, then its answer.'
-            : 'This session has no messages. Write one below and the agent starts here.',
-        actionLabel: chat.sessionId == null ? 'Start a session' : null,
-        onAction: chat.sessionId == null
-            ? () => ref.read(chatProvider.notifier).startNewSession()
-            : null,
+    if (chat.turns.isEmpty && !chat.checkingConsent) {
+      return _scrollWithBanners(
+        banners,
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: CortexSpace.xl),
+          child: CortexEmptyState(
+            mascotState: chat.sessionId == null
+                ? MascotState.idle
+                : MascotState.thinking,
+            title: chat.sessionId == null
+                ? 'Nothing has happened yet'
+                : 'An empty session',
+            body: chat.sessionId == null
+                ? 'Pairing is done. Send a message and the turn appears here as it runs: '
+                      'thinking, the tools it calls, then its answer.'
+                : 'This session has no messages. Write one below and the agent starts here.',
+            actionLabel: chat.sessionId == null ? 'Start a session' : null,
+            onAction: chat.sessionId == null
+                ? () => ref.read(chatProvider.notifier).startNewSession()
+                : null,
+          ),
+        ),
       );
     }
     return ListView.builder(
       controller: _scroll,
-      padding: const EdgeInsets.symmetric(
-        horizontal: CortexSpace.pageGutter,
-        vertical: CortexSpace.sm,
-      ),
-      itemCount: chat.turns.length,
+      padding: const EdgeInsets.symmetric(vertical: CortexSpace.sm),
+      itemCount: banners.length + chat.turns.length + (chat.checkingConsent ? 1 : 0),
       itemBuilder: (context, index) {
-        final turn = chat.turns[index];
-        return TurnView(key: ValueKey<String>(turn.id), turn: turn);
+        if (index < banners.length) return banners[index];
+        final turnIndex = index - banners.length;
+        if (turnIndex >= chat.turns.length) {
+          // The pending-consent read is in flight: the loading card sits after
+          // the turns, and no card with guessed options is drawn.
+          return const Padding(
+            padding: EdgeInsets.fromLTRB(
+              CortexSpace.pageGutter,
+              0,
+              CortexSpace.pageGutter,
+              CortexSpace.partGap,
+            ),
+            child: ConsentCheckingCard(),
+          );
+        }
+        final turn = chat.turns[turnIndex];
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: CortexSpace.pageGutter),
+          child: TurnView(key: ValueKey<String>(turn.id), turn: turn),
+        );
       },
+    );
+  }
+
+  Widget _scrollWithBanners(List<Widget> banners, Widget child) {
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+          child: Column(
+            children: <Widget>[
+              ...banners,
+              child,
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -241,8 +350,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               maxLines: 5,
               textInputAction: TextInputAction.send,
               onSubmitted: (_) => _send(),
-              decoration: const InputDecoration(
-                hintText: 'Message Cortex',
+              enabled: !chat.resuming,
+              decoration: InputDecoration(
+                hintText: chat.resuming ? 'Resuming…' : 'Message Cortex',
                 isDense: true,
               ),
             ),

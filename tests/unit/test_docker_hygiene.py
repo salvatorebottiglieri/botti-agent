@@ -233,6 +233,43 @@ def test_the_config_file_is_seeded_before_the_app_starts():
     ), f"the app does not wait for the config one-shot: {depends_on}"
 
 
+def test_the_ntfy_service_exists_behind_a_host_port_and_mounts_its_config():
+    """ADR-0034: self-hosted ntfy, config mounted read-only, port like Cortex's."""
+    service = _service("ntfy")
+
+    assert service.get("image") == "binwiederhier/ntfy:v2.11.0", service.get("image")
+    assert str(service.get("container_name")) == "cortex-ntfy"
+    command = service.get("command")
+    command_text = " ".join(str(part) for part in command) if isinstance(command, list) else str(command)
+    assert "serve" in command_text, f"ntfy must run `serve`: {command!r}"
+    assert "./docker/ntfy/server.yml:/etc/ntfy/server.yml:ro" in _mounts(service), _mounts(
+        service
+    )
+    assert "${NTFY_HOST_PORT:-8090}:80" in [str(port) for port in service.get("ports") or []], (
+        service.get("ports")
+    )
+
+
+def test_the_ntfy_config_file_parses_as_yaml():
+    import yaml
+
+    config = yaml.safe_load((ROOT / "docker" / "ntfy" / "server.yml").read_text(encoding="utf-8"))
+
+    assert isinstance(config, dict), config
+    assert config.get("listen-http") == ":80", config
+    assert config.get("behind-proxy") is False, config
+
+
+def test_cortex_does_not_wait_for_ntfy_and_no_google_service_is_added():
+    """Notifications are hints: the app must start without ntfy (ADR-0034, D13)."""
+    cortex = _service("cortex")
+
+    assert "ntfy" not in (cortex.get("depends_on") or {})
+    text = COMPOSE.read_text(encoding="utf-8").lower()
+    for forbidden in ("google", "fcm", "firebase", "google-services"):
+        assert forbidden not in text, f"docker-compose.yml mentions {forbidden!r}"
+
+
 def test_the_image_does_not_bake_a_config_file():
     """The config is host-owned: no Dockerfile COPY may carry it into the image."""
     assert not [

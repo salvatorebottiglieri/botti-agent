@@ -15,6 +15,7 @@ import '../state/chat_controller.dart';
 import '../state/providers.dart';
 import '../state/tabs.dart';
 import 'format.dart';
+import 'notifications_section.dart';
 
 /// Health per component, with latency, refreshed on resume and on pull.
 class StatusScreen extends ConsumerWidget {
@@ -48,6 +49,10 @@ class StatusScreen extends ConsumerWidget {
                 onUnpair: () => _confirmUnpair(context, ref),
               ),
               const SizedBox(height: CortexSpace.lg),
+              const CortexSectionLabel('Notifications'),
+              const SizedBox(height: CortexSpace.sm),
+              const NotificationsSection(),
+              const SizedBox(height: CortexSpace.lg),
               const CortexSectionLabel('Components'),
               const SizedBox(height: CortexSpace.sm),
               _health(context, ref, health),
@@ -70,8 +75,9 @@ class StatusScreen extends ConsumerWidget {
               ),
               const SizedBox(height: CortexSpace.lg),
               Text(
-                'No analytics and no background traffic: this app calls your Cortex, '
-                'and /health is the only call it makes on its own.',
+                'No analytics and no background polling: push is inbound — your Cortex pushes to '
+                'this phone through your own ntfy server, and the app polls nothing. /health on '
+                'resume is the only call it makes on its own.',
                 style: context.cortexText.bodySmall,
               ),
             ],
@@ -152,8 +158,8 @@ class StatusScreen extends ConsumerWidget {
         backgroundColor: context.cortex.surfaceRaised,
         title: const Text('Unpair this phone?'),
         content: const Text(
-          'The address and the token are deleted from this device. '
-          'You can pair again with the same token.',
+          'Unpairing removes the server address, the token and every saved '
+          'session and message on this device.',
         ),
         actions: [
           TextButton(

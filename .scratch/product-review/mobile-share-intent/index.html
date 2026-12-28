@@ -1,0 +1,693 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Product review — mobile-share-intent (#252)</title>
+<style>
+  :root {
+    /* Page chrome (neutral paper, not the app) */
+    --paper: #f3efec;
+    --paper-card: #ffffff;
+    --ink: #221b18;
+    --ink-soft: #5b4c45;
+    --ink-muted: #726259;
+    --rule: #e0d2c9;
+    /* App dark ramp — mobile/lib/design/tokens.dart (CortexColors.dark) */
+    --canvas: #12100F;
+    --surface: #1B1817;
+    --raised: #241F1E;
+    --outline: #3A3230;
+    --text: #F5EFEA;
+    --text-2: #C4B7B0;
+    --text-3: #9A8E86;
+    --accent: #E0867B;
+    --accent-strong: #F0A197;
+    --accent-soft: #38221F;
+    --on-accent: #1A1010;
+    --success: #6DC79A;
+    --warning: #E7B75B;
+    --danger: #EC7A72;
+    --neutral: #9A8E86;
+    /* App spacing / radii — CortexSpace / CortexRadius */
+    --s-xs: 4px;
+    --s-sm: 8px;
+    --s-md: 12px;
+    --s-lg: 16px;
+    --s-xl: 24px;
+    --r-sm: 8px;
+    --r-md: 12px;
+    --r-lg: 16px;
+    --r-pill: 999px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  .page { max-width: 1120px; margin: 0 auto; padding: 32px 20px 80px; }
+  header.doc { border-bottom: 2px solid var(--ink); padding-bottom: 16px; margin-bottom: 28px; }
+  header.doc h1 { margin: 0 0 6px; font-size: 26px; letter-spacing: -0.01em; }
+  header.doc p { margin: 0; color: var(--ink-soft); font-size: 14px; }
+  h2 { font-size: 19px; margin: 34px 0 12px; }
+  h3 { font-size: 15px; margin: 0 0 4px; }
+  .card {
+    background: var(--paper-card);
+    border: 1px solid var(--rule);
+    border-radius: 14px;
+    padding: 20px 22px;
+    margin-bottom: 20px;
+  }
+  .card.problem { border-left: 6px solid var(--accent); }
+  .card.problem p { margin: 8px 0 0; max-width: 78ch; }
+  .caption { color: var(--ink-muted); font-size: 13px; margin: 2px 0 14px; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.92em; background: #f6efe9; padding: 1px 4px; border-radius: 4px; }
+  /* Success criteria */
+  .criteria-group { margin: 0 0 16px; }
+  .criteria-group h4 { margin: 0 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-muted); }
+  ul.checklist { list-style: none; margin: 0; padding: 0; }
+  ul.checklist li { display: flex; gap: 10px; align-items: flex-start; padding: 5px 0; max-width: 96ch; }
+  ul.checklist input { margin-top: 3px; accent-color: var(--ink); }
+  li.met { color: var(--ink-soft); }
+  .tag { display: inline-block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; border: 1px solid var(--rule); border-radius: var(--r-pill); padding: 1px 7px; margin-left: 6px; color: var(--ink-muted); vertical-align: 1px; }
+  /* Panel grid */
+  .panels { display: flex; flex-wrap: wrap; gap: 22px; align-items: flex-start; }
+  .panel { background: var(--paper-card); border: 1px solid var(--rule); border-radius: 14px; padding: 16px; }
+  .panel.wide { flex: 1 1 100%; }
+  .panel .note { color: var(--ink-muted); font-size: 12.5px; margin-top: 10px; max-width: 48ch; }
+  /* Phone frame — the app's dark ramp */
+  .phone { width: 340px; background: var(--canvas); border: 1px solid var(--outline); border-radius: 30px; padding: 8px; }
+  .phone.small { width: 300px; }
+  .screen { background: var(--canvas); color: var(--text); border-radius: 22px; overflow: hidden; display: flex; flex-direction: column; min-height: 540px; position: relative; }
+  .screen.dense { font-size: 19px; }
+  .statusbar { display: flex; justify-content: space-between; padding: 8px 16px 2px; font-size: 10.5px; color: var(--text-3); letter-spacing: 0.03em; }
+  .appbar { display: flex; align-items: center; gap: 10px; padding: 8px 14px 10px; }
+  .appbar .mascot { width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--accent); display: flex; align-items: center; justify-content: center; font-size: 11px; color: var(--accent-strong); flex: none; }
+  .appbar .title { font-weight: 600; font-size: 15px; }
+  .appbar .sub { font-size: 11px; color: var(--text-3); }
+  .appbar .spacer { flex: 1; }
+  .appbar .dots { color: var(--text-2); font-size: 18px; line-height: 1; }
+  .content { flex: 1; padding: 4px 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+  .bubble { border-radius: 14px; padding: 10px 12px; font-size: 13.5px; line-height: 1.45; }
+  .bubble.user { align-self: flex-end; background: var(--accent-soft); color: #d9fbf3; border-bottom-right-radius: 4px; max-width: 82%; }
+  .bubble.answer { align-self: flex-start; background: var(--surface); border: 1px solid var(--outline); color: var(--text); max-width: 92%; }
+  .app-surface { background: var(--surface); border: 1px solid var(--outline); border-radius: var(--r-lg); padding: 12px 14px; }
+  .label { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-3); margin-bottom: 6px; }
+  .row { display: flex; align-items: center; gap: 10px; }
+  .row .grow { flex: 1; min-width: 0; }
+  .row .name { font-size: 13.5px; }
+  .row .meta { font-size: 11px; color: var(--text-3); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+  .dot.ok { background: var(--success); }
+  .dot.warn { background: var(--warning); }
+  .dot.bad { background: var(--danger); }
+  .dot.off { background: var(--neutral); }
+  .chip { display: inline-block; font-size: 12px; padding: 4px 10px; border-radius: var(--r-pill); border: 1px solid var(--outline); background: var(--raised); color: var(--text); }
+  .btn { display: inline-block; font-size: 13px; padding: 9px 14px; border-radius: var(--r-pill); }
+  .btn.primary { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+  .btn.ghost { border: 1px solid var(--outline); color: var(--text-2); }
+  .nav { display: flex; border-top: 1px solid var(--outline); background: var(--canvas); }
+  .nav div { flex: 1; text-align: center; font-size: 10.5px; color: var(--text-3); padding: 9px 0 10px; }
+  .nav div.on { color: var(--accent-strong); }
+  .nav .ic { display: block; width: 16px; height: 16px; border: 1.5px solid currentColor; border-radius: 4px; margin: 0 auto 3px; }
+  /* Composer (existing) + the prefilled state (new) */
+  .composer { display: flex; gap: 8px; align-items: flex-end; border-top: 1px solid var(--outline); padding: 10px 14px 12px; }
+  .composer .field { flex: 1; border: 1px solid var(--outline); border-radius: var(--r-md); padding: 9px 11px; font-size: 13px; color: var(--text-3); background: var(--canvas); min-height: 38px; line-height: 1.4; overflow: hidden; }
+  .composer .field.filled { color: var(--text); border-color: var(--accent); }
+  .composer .field.clamp { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; }
+  .composer .field .caret { display: inline-block; width: 2px; height: 14px; background: var(--accent-strong); vertical-align: -2px; margin-left: 1px; }
+  .composer .field .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; word-break: break-all; }
+  .composer .send { width: 36px; height: 36px; border-radius: 50%; background: var(--accent); color: var(--on-accent); display: flex; align-items: center; justify-content: center; font-weight: 700; flex: none; }
+  .composer .send.off { background: var(--raised); color: var(--text-3); }
+  /* Concrete bars the chat screen already has */
+  .bar { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--outline); padding: 12px 14px; background: var(--surface); }
+  .bar .txt { flex: 1; font-size: 12.5px; color: var(--text-2); }
+  .bar .cta { font-size: 12px; padding: 8px 12px; border-radius: var(--r-pill); background: var(--accent); color: var(--on-accent); font-weight: 600; }
+  /* Empty conversation (existing CortexEmptyState) */
+  .empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 8px; padding: 8px 22px 18px; }
+  .empty .mascot-big { width: 64px; height: 64px; border-radius: 50%; border: 2px solid var(--accent); display: flex; align-items: center; justify-content: center; color: var(--accent-strong); font-size: 18px; }
+  .empty h6 { margin: 4px 0 0; font-size: 14.5px; }
+  .empty p { margin: 0; font-size: 12px; color: var(--text-3); line-height: 1.45; }
+  .empty .btn { margin-top: 4px; }
+  /* Pairing screen (existing) with the new waiting notice */
+  .pair { padding: 14px 18px 20px; display: flex; flex-direction: column; gap: 10px; }
+  .pair .hero { width: 56px; height: 56px; margin: 8px auto 0; border-radius: 50%; border: 2px solid var(--outline); display: flex; align-items: center; justify-content: center; color: var(--text-3); font-size: 16px; }
+  .pair h6 { margin: 4px 0 0; text-align: center; font-size: 19px; letter-spacing: -0.2px; }
+  .pair .lede { margin: 0 0 4px; text-align: center; font-size: 12px; color: var(--text-2); line-height: 1.45; }
+  .pair .inp { border: 1px solid var(--outline); border-radius: var(--r-md); padding: 10px 11px; font-size: 12px; color: var(--text-3); background: var(--canvas); }
+  .pair .inp .cap { display: block; font-size: 10px; color: var(--text-3); margin-bottom: 2px; letter-spacing: 0.04em; }
+  .pair .inp .helper { display: block; font-size: 10px; color: var(--text-3); margin-top: 3px; }
+  .pair .buttons { display: flex; gap: 8px; }
+  .pair .buttons div { flex: 1; text-align: center; font-size: 12.5px; padding: 11px 8px; border-radius: var(--r-pill); }
+  .pair .buttons .ghost { border: 1px solid var(--outline); color: var(--text); }
+  .pair .buttons .fill { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+  /* CortexBanner — info tone (existing component) */
+  .banner { display: flex; gap: 10px; align-items: flex-start; background: var(--raised); border: 1px solid var(--accent); border-radius: var(--r-md); padding: 11px 12px; }
+  .banner .ic { width: 18px; height: 18px; border: 1.5px solid var(--accent); border-radius: 4px; flex: none; margin-top: 1px; }
+  .banner .msg { font-size: 12px; color: var(--text); line-height: 1.45; }
+  .banner .msg strong { color: var(--accent-strong); font-weight: 600; }
+  /* System surfaces: Android share sheet over a browser card */
+  .browser { width: 340px; background: #1c1a19; border: 1px solid var(--outline); border-radius: 26px; padding: 12px 12px 0; }
+  .browser .pagecard { background: var(--surface); border: 1px solid var(--outline); border-radius: 16px; padding: 12px; margin-bottom: 12px; }
+  .browser .pagecard .url { font-size: 10.5px; color: var(--text-3); border: 1px solid var(--outline); border-radius: var(--r-pill); padding: 5px 9px; margin-bottom: 10px; font-family: ui-monospace, monospace; word-break: break-all; }
+  .browser .pagecard h6 { margin: 0 0 6px; font-size: 13.5px; color: var(--text); }
+  .browser .pagecard p { margin: 0; font-size: 11.5px; color: var(--text-3); line-height: 1.45; }
+  .sheetos { background: #201d1c; border-radius: 22px 22px 0 0; border: 1px solid var(--outline); padding: 14px 12px 16px; }
+  .sheetos .grab { width: 34px; height: 4px; border-radius: 2px; background: var(--outline); margin: 0 auto 12px; }
+  .sheetos .hdr { font-size: 12px; color: var(--text-2); margin: 0 0 10px; }
+  .targets { display: flex; gap: 14px; flex-wrap: wrap; }
+  .target { width: 62px; text-align: center; }
+  .target .icon { width: 44px; height: 44px; margin: 0 auto 5px; border-radius: 12px; border: 1px solid var(--outline); background: var(--surface); display: flex; align-items: center; justify-content: center; font-size: 11px; color: var(--text-3); }
+  .target .name { font-size: 10.5px; color: var(--text-2); line-height: 1.25; }
+  .target.here .icon { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-strong); font-weight: 700; }
+  .target.here .name { color: var(--accent-strong); }
+  /* Overlays */
+  .new { outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: 10px; position: relative; }
+  .new-tag { display: inline-block; font-size: 10px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--on-accent); background: var(--accent); border-radius: var(--r-pill); padding: 2px 8px; margin-bottom: 6px; }
+  .arrow { align-self: center; font-size: 26px; color: var(--ink-muted); padding: 0 4px; }
+  .flow { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start; }
+  .legend { display: flex; gap: 18px; flex-wrap: wrap; font-size: 12.5px; color: var(--ink-muted); margin: 6px 0 14px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .step { font-size: 11px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--ink-muted); margin: 0 0 6px; }
+  .muted-box { background: #faf7f4; border: 1px dashed #c9b8ad; border-radius: 10px; padding: 10px 12px; font-size: 12.5px; color: var(--ink-soft); }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header class="doc">
+    <h1>Product review — mobile-share-intent</h1>
+    <p>Issue #252 · Android client (<code>mobile/</code>, ADR-0032) · spec <code>docs/specs/mobile-share-intent.md</code> · 2026-12-28</p>
+    <p>Palette and geometry: <code>mobile/lib/design/tokens.dart</code> (dark ramp, the default theme) and the app's spacing/radii. New pieces are outlined with a dashed accent border and a <strong>NEW</strong> tag; everything else is the shipped Chat, Pairing and Goals UI. Copy is the copy proposed for the app.</p>
+  </header>
+
+  <!-- ============================== PROBLEM ============================== -->
+  <div class="card problem">
+    <h2>Problem</h2>
+    <p>The Android client has one entry point — <code>MAIN</code>/<code>LAUNCHER</code> — so text and links the user is
+    reading in another app cannot reach Cortex. A web page, a chat message, a note: the only path today is to
+    switch apps by hand, open Cortex and paste it. That is the most ordinary “send this to my agent” gesture on a
+    phone, and it is missing from a phone-first client.</p>
+    <p>Nothing in the manifest puts Cortex in Android's share sheet, the activity has no way to read the intent that
+    launched it, and the composer's text lives in a widget nobody outside the screen can write to. On top of that,
+    sending is a model call and a tool boundary (ADR-0032): whatever the share does, it must stop at the field.</p>
+  </div>
+
+  <!-- ============================== CRITERIA ============================== -->
+  <div class="card criteria">
+    <h2>Success Criteria</h2>
+    <p class="caption">Derived from the 20 user stories and the testing decisions. Every criterion can fail. Two hold today and must stay true.</p>
+
+    <div class="criteria-group">
+      <h4>Persona: Cortex user (paired)</h4>
+      <ul class="checklist">
+        <li><input type="checkbox" disabled> <span>Sharing a <code>text/plain</code> body from another app lists <strong>Cortex</strong> in Android's share sheet.</span></li>
+        <li><input type="checkbox" disabled> <span>After a share the app is on the Chat tab with the shared text already in the composer, verbatim — a URL keeps its query and fragment, nothing is trimmed or joined with a page title.</span></li>
+        <li><input type="checkbox" disabled> <span>A share creates no session and sends no message: <code>POST /chat/stream</code> runs only when the user taps Send (or presses the keyboard's send).</span></li>
+        <li><input type="checkbox" disabled> <span>The cursor sits at the end of the prefilled text and the keyboard does not open by itself; the Send button is enabled and visible.</span></li>
+        <li><input type="checkbox" disabled> <span>A share arriving while a turn is streaming fills the composer and leaves Send disabled until the turn ends; the incoming turn is not interrupted.</span></li>
+        <li><input type="checkbox" disabled> <span>A share into an ended or idle session opens an empty conversation with the text in the composer — no session resumed, none created, nothing sent.</span></li>
+        <li><input type="checkbox" disabled> <span>A second share replaces what is in the composer (draft or earlier share) and shows the replacement in the field; nothing is appended and nothing is hidden.</span></li>
+        <li><input type="checkbox" disabled> <span>After the share is taken the app is in its normal home state: no dialog, no extra screen, no extra back step, no toast.</span></li>
+        <li><input type="checkbox" disabled> <span>A share arriving while another tab (Sessions, Goals, Status) was open selects Chat and the prefilled composer is what the user sees.</span></li>
+      </ul>
+    </div>
+
+    <div class="criteria-group">
+      <h4>Persona: Cortex user (unpaired)</h4>
+      <ul class="checklist">
+        <li><input type="checkbox" disabled> <span>An unpaired share is kept and the pairing screen shows one notice saying why the text is waiting.</span></li>
+        <li><input type="checkbox" disabled> <span>Pairing after a share lands the waiting text in the composer — the user never shares it again.</span></li>
+      </ul>
+    </div>
+
+    <div class="criteria-group">
+      <h4>Persona: maintainer</h4>
+      <ul class="checklist">
+        <li><input type="checkbox" disabled> <span>A test reads <code>AndroidManifest.xml</code> and pins the <code>ACTION_SEND</code> + <code>CATEGORY_DEFAULT</code> + <code>text/plain</code> filter on <code>MainActivity</code>, plus <code>exported="true"</code> and <code>launchMode="singleTop"</code>.</span></li>
+        <li><input type="checkbox" disabled> <span>A test drives the real <code>cortex/share</code> channel through a mock handler and pins the channel name, the method <code>takeSharedContent</code> and the payload keys <code>mimeType</code>/<code>text</code>; the pure gate accepts only <code>text/plain</code> non-blank text and returns it verbatim.</span></li>
+        <li><input type="checkbox" disabled> <span>Widget tests at the <code>CortexApp</code> seam prove prefill, the cursor, that no turn and no session were created, the unpaired notice-then-prefill path, and the ended/idle path.</span></li>
+        <li><input type="checkbox" disabled> <span>The Kotlin half (pending share, <code>onNewIntent</code>, method handler) is named as untested where the PR states unverified items, never claimed as device-verified.</span></li>
+        <li class="met"><input type="checkbox" disabled checked> <span>No new dependency enters <code>pubspec.yaml</code>: the share rides the app's own method channel, as haptics does. <span class="tag">holds today — must stay true</span></span></li>
+        <li class="met"><input type="checkbox" disabled checked> <span>No server change: no route, field or frame; <code>INTERNET</code> stays the only permission. <span class="tag">holds today — must stay true</span></span></li>
+      </ul>
+    </div>
+
+    <div class="criteria-group">
+      <h4>Edge-case states</h4>
+      <ul class="checklist">
+        <li><input type="checkbox" disabled> <span><strong>Ignored:</strong> a body that is not <code>text/plain</code> (or is blank) leaves the composer untouched — no text, no notice, no toast, app otherwise unchanged.</span></li>
+        <li><input type="checkbox" disabled> <span><strong>No loading state:</strong> the app renders its normal screen while the platform read is in flight; the text appears in the field when the read answers, and there is never a spinner or an empty overlay over the composer.</span></li>
+        <li><input type="checkbox" disabled> <span><strong>Error (no server / unpaired / missing channel):</strong> a missing or failing channel is treated as “no share”; an unpaired app shows the waiting notice; nothing crashes and nothing is sent.</span></li>
+        <li><input type="checkbox" disabled> <span><strong>Long content:</strong> a shared note of several paragraphs clamps to the field's five lines and scrolls; a long URL wraps inside the field at 320 dp without overflow.</span></li>
+        <li><input type="checkbox" disabled> <span><strong>Small viewport:</strong> the prefilled composer, the pairing notice and the share sheet render without overflow at 375 px and at 320 dp with text scale 2.0.</span></li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- ============================== WIREFRAMES ============================== -->
+  <h2>Wireframe</h2>
+  <div class="legend">
+    <span><strong>Rule:</strong> a share fills the field and stops; the Send button is the only thing that starts a turn.</span>
+    <span><strong>One destination:</strong> the composer of the conversation on screen — never a dialog, never a new screen.</span>
+  </div>
+
+  <div class="panels">
+
+    <!-- 1. Android share sheet -->
+    <div class="panel">
+      <h3>1 · The entry point — Android share sheet</h3>
+      <p class="caption">Another app shares <code>text/plain</code>; Cortex appears among the targets. No new permission is asked for.</p>
+      <div class="browser">
+        <div class="pagecard">
+          <div class="url">https://example.com/notes/on-memory?ref=share#top</div>
+          <h6>Notes on memory</h6>
+          <p>Long-form article · shared from the browser menu. The page body is not part of the share; only the URL is.</p>
+        </div>
+        <div class="sheetos">
+          <div class="grab"></div>
+          <div class="hdr">Share with</div>
+          <div class="targets">
+            <div class="target"><div class="icon">[msg]</div><div class="name">Messages</div></div>
+            <div class="target"><div class="icon">[mail]</div><div class="name">Mail</div></div>
+            <div class="target here"><div class="icon">C</div><div class="name">Cortex</div></div>
+            <div class="target"><div class="icon">[note]</div><div class="name">Notes</div></div>
+            <div class="target"><div class="icon">[copy]</div><div class="name">Copy</div></div>
+          </div>
+        </div>
+      </div>
+      <p class="note">The manifest filter is the whole of this panel: <code>ACTION_SEND</code> + <code>CATEGORY_DEFAULT</code> + <code>text/plain</code> on the existing activity. Other types never reach the list.</p>
+    </div>
+
+    <!-- 2. Paired: shared URL in the composer -->
+    <div class="panel">
+      <h3>2 · Paired — the share lands in the composer</h3>
+      <p class="caption">The shared URL arrives intact, cursor at the end, keyboard closed, Send enabled. The conversation above is what was already there.</p>
+      <div class="phone">
+        <div class="screen">
+          <div class="statusbar"><span>9:41</span><span>Cortex</span></div>
+          <div class="appbar">
+            <div class="mascot">C</div>
+            <div><div class="title">Cortex</div><div class="sub">session active</div></div>
+            <div class="spacer"></div><div class="dots">&#8943;</div>
+          </div>
+          <div class="content">
+            <div class="bubble user">What did I ask you to check on the build?</div>
+            <div class="bubble answer">The cache step still writes under <code>build/</code> — I flagged it in the last run.</div>
+          </div>
+          <div class="composer new">
+            <div class="field filled"><span class="mono">https://example.com/notes/on-memory?ref=share#top</span><span class="caret"></span></div>
+            <div class="send">&#8593;</div>
+          </div>
+          <div class="nav">
+            <div class="on"><span class="ic"></span>Chat</div><div><span class="ic"></span>Sessions</div><div><span class="ic"></span>Goals</div><div><span class="ic"></span>Status</div>
+          </div>
+        </div>
+      </div>
+      <p class="note"><span class="new-tag">NEW</span> The field is the whole feature: prefilled text, cursor at the end, no keyboard, no turn. The answer bubble above is untouched and the stream is not involved.</p>
+    </div>
+
+    <!-- 3. Long shared text -->
+    <div class="panel">
+      <h3>3 · Long shared text — a note, not a URL</h3>
+      <p class="caption">A shared paragraph wraps inside the composer and clamps to the field's five lines; the rest scrolls.</p>
+      <div class="phone">
+        <div class="screen">
+          <div class="statusbar"><span>9:41</span><span>Cortex</span></div>
+          <div class="appbar">
+            <div class="mascot">C</div>
+            <div><div class="title">Cortex</div><div class="sub">session active</div></div>
+            <div class="spacer"></div><div class="dots">&#8943;</div>
+          </div>
+          <div class="content">
+            <div class="bubble answer">Send me the note and I will turn it into a goal.</div>
+          </div>
+          <div class="composer new">
+            <div class="field filled clamp">Remember to ring the landlord about the boiler before Friday, and to send the meter reading to the energy company: the last bill was estimated and they asked for the real number by the end of the month. Also check whether the deposit is still in the protection scheme.<span class="caret"></span></div>
+            <div class="send">&#8593;</div>
+          </div>
+          <div class="nav">
+            <div class="on"><span class="ic"></span>Chat</div><div><span class="ic"></span>Sessions</div><div><span class="ic"></span>Goals</div><div><span class="ic"></span>Status</div>
+          </div>
+        </div>
+      </div>
+      <p class="note">The field grows to five lines, then scrolls — the same behaviour a typed draft has today. Nothing is truncated in what will be sent.</p>
+    </div>
+
+    <!-- 4. Share while a turn streams -->
+    <div class="panel">
+      <h3>4 · Share while a turn is streaming</h3>
+      <p class="caption">The turn keeps running; the composer fills, Send stays disabled until the turn ends.</p>
+      <div class="phone">
+        <div class="screen">
+          <div class="statusbar"><span>9:41</span><span>Cortex</span></div>
+          <div class="appbar">
+            <div class="mascot">C</div>
+            <div><div class="title">Cortex</div><div class="sub">session active</div></div>
+            <div class="spacer"></div><div class="dots">&#8943;</div>
+          </div>
+          <div class="content">
+            <div class="bubble user">List the open TODOs</div>
+            <div class="app-surface"><div class="label">Cortex · thinking</div><div style="font-size:13px;color:var(--text-2);">Reading the tree…</div></div>
+          </div>
+          <div class="composer new">
+            <div class="field filled"><span class="mono">https://example.com/notes/on-memory?ref=share#top</span><span class="caret"></span></div>
+            <div class="send off">&#8593;</div>
+          </div>
+          <div class="nav">
+            <div class="on"><span class="ic"></span>Chat</div><div><span class="ic"></span>Sessions</div><div><span class="ic"></span>Goals</div><div><span class="ic"></span>Status</div>
+          </div>
+        </div>
+      </div>
+      <p class="note">The existing rule already says the composer is disabled while a turn streams; the share fills the field and inherits it. Send turns accent the moment the turn ends — nothing is queued behind the user's back.</p>
+    </div>
+
+    <!-- 5. Ended session -->
+    <div class="panel">
+      <h3>5 · Share into an ended session</h3>
+      <p class="caption">The ended bar has no composer, so the share clears the conversation on screen and prefills the empty one.</p>
+      <div class="flow">
+        <div>
+          <p class="step">Before — session ended</p>
+          <div class="phone small">
+            <div class="screen">
+              <div class="statusbar"><span>9:41</span><span>Cortex</span></div>
+              <div class="appbar">
+                <div class="mascot">C</div>
+                <div><div class="title">Cortex</div><div class="sub">session ended</div></div>
+                <div class="spacer"></div><div class="dots">&#8943;</div>
+              </div>
+              <div class="content">
+                <div class="bubble user">Summarise the week</div>
+                <div class="bubble answer">Three goals ran; two finished, one failed on the host call.</div>
+              </div>
+              <div class="bar"><div class="txt">This session has ended.</div><div class="cta">New session</div></div>
+              <div class="nav">
+                <div class="on"><span class="ic"></span>Chat</div><div><span class="ic"></span>Sessions</div><div><span class="ic"></span>Goals</div><div><span class="ic"></span>Status</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="arrow">&#8594;</div>
+        <div>
+          <p class="step">After — a fresh conversation, prefilled</p>
+          <div class="phone small">
+            <div class="screen">
+              <div class="statusbar"><span>9:41</span><span>Cortex</span></div>
+              <div class="appbar">
+                <div class="mascot">C</div>
+                <div><div class="title">Cortex</div><div class="sub">no session yet</div></div>
+                <div class="spacer"></div><div class="dots">&#8943;</div>
+              </div>
+              <div class="empty">
+                <div class="mascot-big">C</div>
+                <h6>Nothing has happened yet</h6>
+                <p>Pairing is done. Send a message and the turn appears here as it runs.</p>
+              </div>
+              <div class="composer new">
+                <div class="field filled"><span class="mono">https://example.com/notes/on-memory?ref=share#top</span><span class="caret"></span></div>
+                <div class="send">&#8593;</div>
+              </div>
+              <div class="nav">
+                <div class="on"><span class="ic"></span>Chat</div><div><span class="ic"></span>Sessions</div><div><span class="ic"></span>Goals</div><div><span class="ic"></span>Status</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="note">The ended session on the server is untouched and no new session is created: <code>POST /sessions</code> waits for the first send, exactly as it does today. The previous conversation is still reachable from Sessions.</p>
+    </div>
+
+    <!-- 6. Idle session -->
+    <div class="panel">
+      <h3>6 · Share into an idle session</h3>
+      <p class="caption">Same rule as the ended session: the idle bar is not a composer, so the conversation on screen gives way to a fresh one.</p>
+      <div class="flow">
+        <div>
+          <p class="step">Before — session idle</p>
+          <div class="phone small">
+            <div class="screen">
+              <div class="statusbar"><span>9:41</span><span>Cortex</span></div>
+              <div class="appbar">
+                <div class="mascot">C</div>
+                <div><div class="title">Cortex</div><div class="sub">session idle</div></div>
+                <div class="spacer"></div><div class="dots">&#8943;</div>
+              </div>
+              <div class="content">
+                <div class="bubble user">Draft a reply to the landlord</div>
+                <div class="bubble answer">Here is a draft you can send.</div>
+              </div>
+              <div class="bar"><div class="txt">This session is idle.</div><div class="cta">Resume</div></div>
+              <div class="nav">
+                <div class="on"><span class="ic"></span>Chat</div><div><span class="ic"></span>Sessions</div><div><span class="ic"></span>Goals</div><div><span class="ic"></span>Status</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="arrow">&#8594;</div>
+        <div>
+          <p class="step">After — a fresh conversation, prefilled</p>
+          <div class="phone small">
+            <div class="screen">
+              <div class="statusbar"><span>9:41</span><span>Cortex</span></div>
+              <div class="appbar">
+                <div class="mascot">C</div>
+                <div><div class="title">Cortex</div><div class="sub">no session yet</div></div>
+                <div class="spacer"></div><div class="dots">&#8943;</div>
+              </div>
+              <div class="empty">
+                <div class="mascot-big">C</div>
+                <h6>Nothing has happened yet</h6>
+                <p>Pairing is done. Send a message and the turn appears here as it runs.</p>
+              </div>
+              <div class="composer new">
+                <div class="field filled"><span class="mono">https://example.com/notes/on-memory?ref=share#top</span><span class="caret"></span></div>
+                <div class="send">&#8593;</div>
+              </div>
+              <div class="nav">
+                <div class="on"><span class="ic"></span>Chat</div><div><span class="ic"></span>Sessions</div><div><span class="ic"></span>Goals</div><div><span class="ic"></span>Status</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="note">No <code>POST /sessions/{id}/resume</code> is called on the user's behalf: the idle session stays idle in Sessions, and the user can still resume it there.</p>
+    </div>
+
+    <!-- 7. Draft replaced -->
+    <div class="panel">
+      <h3>7 · A second share replaces the draft</h3>
+      <p class="caption">The newest share is what the field shows; no append, no dialog, nothing hidden behind the text.</p>
+      <div class="flow">
+        <div>
+          <p class="step">Before — a typed draft</p>
+          <div class="phone small">
+            <div class="screen">
+              <div class="statusbar"><span>9:41</span><span>Cortex</span></div>
+              <div class="appbar">
+                <div class="mascot">C</div>
+                <div><div class="title">Cortex</div><div class="sub">session active</div></div>
+                <div class="spacer"></div><div class="dots">&#8943;</div>
+              </div>
+              <div class="content">
+                <div class="bubble answer">Send me the note and I will turn it into a goal.</div>
+              </div>
+              <div class="composer">
+                <div class="field filled">Remind me to ring the landlord<span class="caret"></span></div>
+                <div class="send">&#8593;</div>
+              </div>
+              <div class="nav">
+                <div class="on"><span class="ic"></span>Chat</div><div><span class="ic"></span>Sessions</div><div><span class="ic"></span>Goals</div><div><span class="ic"></span>Status</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="arrow">&#8594;</div>
+        <div>
+          <p class="step">After — the share is in the field</p>
+          <div class="phone small">
+            <div class="screen">
+              <div class="statusbar"><span>9:41</span><span>Cortex</span></div>
+              <div class="appbar">
+                <div class="mascot">C</div>
+                <div><div class="title">Cortex</div><div class="sub">session active</div></div>
+                <div class="spacer"></div><div class="dots">&#8943;</div>
+              </div>
+              <div class="content">
+                <div class="bubble answer">Send me the note and I will turn it into a goal.</div>
+              </div>
+              <div class="composer new">
+                <div class="field filled"><span class="mono">https://example.com/notes/on-memory?ref=share#top</span><span class="caret"></span></div>
+                <div class="send">&#8593;</div>
+              </div>
+              <div class="nav">
+                <div class="on"><span class="ic"></span>Chat</div><div><span class="ic"></span>Sessions</div><div><span class="ic"></span>Goals</div><div><span class="ic"></span>Status</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="note">Replace, not append: the field always shows exactly what will be sent, and the replacement happens in front of the user with Send still untouched.</p>
+    </div>
+
+    <!-- 8. Unpaired -->
+    <div class="panel">
+      <h3>8 · Unpaired — the share waits, the pairing screen says why</h3>
+      <p class="caption">One info-tone banner at the top of the pairing screen; the fields, the connection test and Pair are unchanged.</p>
+      <div class="phone">
+        <div class="screen">
+          <div class="statusbar"><span>9:41</span><span>Cortex</span></div>
+          <div class="pair">
+            <div class="banner new">
+              <span class="ic"></span>
+              <span class="msg"><strong>The text you shared is waiting.</strong> Pair Cortex and it lands in your composer.</span>
+            </div>
+            <div class="hero">C</div>
+            <h6>Cortex</h6>
+            <p class="lede">Your agent runs on your own machine. Point the phone at it once.</p>
+            <div class="inp"><span class="cap">Base URL</span>http://192.168.1.10:8000</div>
+            <div class="inp"><span class="cap">Token</span>&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;
+              <span class="helper">Printed by <code>cortex token:create</code>. Stored in the device keystore.</span>
+            </div>
+            <div class="buttons"><div class="ghost">Test connection</div><div class="fill">Pair</div></div>
+          </div>
+        </div>
+      </div>
+      <p class="note">Proposed copy, in the existing <code>CortexBanner</code> info tone: <em>“The text you shared is waiting. Pair Cortex and it lands in your composer.”</em> After a successful Pair the shell appears on Chat with the composer prefilled — panel 2, without sharing again.</p>
+    </div>
+
+    <!-- 9. Ignored share -->
+    <div class="panel">
+      <h3>9 · Ignored — wrong type or empty body</h3>
+      <p class="caption">A body that is not <code>text/plain</code>, or is blank, changes nothing: the app opens as it normally would.</p>
+      <div class="phone">
+        <div class="screen">
+          <div class="statusbar"><span>9:41</span><span>Cortex</span></div>
+          <div class="appbar">
+            <div class="mascot">C</div>
+            <div><div class="title">Cortex</div><div class="sub">session active</div></div>
+            <div class="spacer"></div><div class="dots">&#8943;</div>
+          </div>
+          <div class="content">
+            <div class="bubble user">What did I ask you to check on the build?</div>
+            <div class="bubble answer">The cache step still writes under <code>build/</code> — I flagged it in the last run.</div>
+          </div>
+          <div class="composer">
+            <div class="field">Message Cortex</div>
+            <div class="send off">&#8593;</div>
+          </div>
+          <div class="nav">
+            <div class="on"><span class="ic"></span>Chat</div><div><span class="ic"></span>Sessions</div><div><span class="ic"></span>Goals</div><div><span class="ic"></span>Status</div>
+          </div>
+        </div>
+      </div>
+      <p class="note">No banner, no toast, no empty bubble: a share the app does not accept is simply not a share. The manifest filter means an <code>image/png</code> share never lists Cortex at all; the Dart gate is the second line for a sender that insists.</p>
+    </div>
+
+    <!-- 10. Edge states -->
+    <div class="panel wide">
+      <h3>10 · Edge states — first frame, small viewport, another tab</h3>
+      <p class="caption">No loading state: the app's normal screen shows while the platform read is in flight, then the field fills. Small: 320 dp at text scale 2.0. Another tab: the share selects Chat.</p>
+      <div class="flow">
+        <div>
+          <p class="step">First frame — read in flight</p>
+          <div class="phone small">
+            <div class="screen">
+              <div class="statusbar"><span>9:41</span><span>Cortex</span></div>
+              <div class="appbar">
+                <div class="mascot">C</div>
+                <div><div class="title">Cortex</div><div class="sub">session active</div></div>
+                <div class="spacer"></div><div class="dots">&#8943;</div>
+              </div>
+              <div class="content">
+                <div class="bubble user">What did I ask you to check on the build?</div>
+                <div class="bubble answer">The cache step still writes under <code>build/</code>.</div>
+              </div>
+              <div class="composer">
+                <div class="field">Message Cortex</div>
+                <div class="send off">&#8593;</div>
+              </div>
+              <div class="nav">
+                <div class="on"><span class="ic"></span>Chat</div><div><span class="ic"></span>Sessions</div><div><span class="ic"></span>Goals</div><div><span class="ic"></span>Status</div>
+              </div>
+            </div>
+          </div>
+          <p class="note">Nothing spins and nothing is covered: the field fills a moment later, when the read answers. A missing channel answers “no share” and the screen stays as it is.</p>
+        </div>
+        <div>
+          <p class="step">Small viewport — 320 dp, text scale 2.0</p>
+          <div class="phone small" style="width:320px;">
+            <div class="screen dense">
+              <div class="statusbar"><span>9:41</span><span>Cortex</span></div>
+              <div class="appbar">
+                <div class="mascot" style="width:32px;height:32px;">C</div>
+                <div><div class="title" style="font-size:18px;">Cortex</div><div class="sub" style="font-size:13px;">session active</div></div>
+                <div class="spacer"></div><div class="dots">&#8943;</div>
+              </div>
+              <div class="content">
+                <div class="bubble user" style="font-size:17px;">Summarise the week</div>
+                <div class="bubble answer" style="font-size:17px;">Two goals finished, one failed.</div>
+              </div>
+              <div class="composer new">
+                <div class="field filled" style="font-size:16px;line-height:1.45;word-break:break-all;"><span class="mono" style="font-size:15px;">https://example.com/notes/on-memory?ref=share#top</span><span class="caret" style="height:17px;"></span></div>
+                <div class="send" style="width:44px;height:44px;">&#8593;</div>
+              </div>
+              <div class="nav" style="font-size:9px;">
+                <div class="on"><span class="ic"></span>Chat</div><div><span class="ic"></span>Sessions</div><div><span class="ic"></span>Goals</div><div><span class="ic"></span>Status</div>
+              </div>
+            </div>
+          </div>
+          <p class="note">A long URL wraps mid-token inside the field; the send target keeps its 48 dp floor; nothing overflows.</p>
+        </div>
+        <div>
+          <p class="step">Another tab — share lands on Chat</p>
+          <div class="phone small">
+            <div class="screen">
+              <div class="statusbar"><span>9:41</span><span>Cortex</span></div>
+              <div class="appbar">
+                <div class="title">Goals</div><div class="spacer"></div><div class="dots">&#8635;</div>
+              </div>
+              <div class="content">
+                <div class="app-surface"><div class="row"><span class="dot ok"></span><div class="grow"><div class="name">Find TODOs in the repo</div><div class="meta">completed</div></div></div></div>
+                <div class="app-surface"><div class="row"><span class="dot warn"></span><div class="grow"><div class="name">Tidy ~/Documents</div><div class="meta">running</div></div></div></div>
+              </div>
+              <div class="composer new">
+                <div class="field filled"><span class="mono">https://example.com/notes/on-memory?ref=share#top</span><span class="caret"></span></div>
+                <div class="send">&#8593;</div>
+              </div>
+              <div class="nav">
+                <div class="on"><span class="ic"></span>Chat</div><div><span class="ic"></span>Sessions</div><div><span class="ic"></span>Goals</div><div><span class="ic"></span>Status</div>
+              </div>
+            </div>
+          </div>
+          <p class="note">Goals was open when the share arrived: the tab switches to Chat so the prefilled field is what the user sees. The Goals list is where it was when they come back.</p>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <h2>Product decisions taken here</h2>
+  <div class="card">
+    <p style="margin-top:0;">Copy and placement only — everything structural is in the spec's Implementation decisions (D1–D14).</p>
+    <ul>
+      <li><strong>The waiting notice is one <code>CortexBanner</code>, info tone, at the top of the pairing screen</strong>, above the mascot: <em>“The text you shared is waiting. Pair Cortex and it lands in your composer.”</em> One sentence for the fact and one for what happens next; no action button, because the Pair button is already on the screen.</li>
+      <li><strong>No toast, no snackbar, no chip and no “sent from share” mark.</strong> The prefilled field is the feedback; anything else would be a second thing to dismiss.</li>
+      <li><strong>An ignored share says nothing.</strong> The user did not ask the app for an outcome — a banner for a body the app never accepted would be noise on a screen that did nothing wrong.</li>
+      <li><strong>Replace, don't append</strong>, and no confirmation dialog: the field shows exactly what will be sent, and the user has not sent anything yet.</li>
+      <li><strong>No new button.</strong> The existing send control is the only action; there is no “send shared text” shortcut anywhere in the app.</li>
+      <li><strong>No loading indicator for the drain.</strong> A platform read that takes a frame is not a state worth drawing; the normal screen is the loading state.</li>
+      <li><strong>Nothing changes on Sessions, Goals, Status or the consent/ask-user cards.</strong> The feature has one destination and one notice, both shown here.</li>
+    </ul>
+  </div>
+
+  <h2>Open questions for the owner</h2>
+  <div class="card">
+    <p style="margin-top:0;">None. #252 fixes the behaviour and phase 1 recorded <em>nessuna domanda aperta</em>; this review fixes the copy, the placement and the ignored-share silence inside that decision. If the waiting-notice wording or the replace-the-draft rule should go the other way, that is a change to this mockup and a line in the spec, not a new question.</p>
+  </div>
+
+</div>
+</body>
+</html>

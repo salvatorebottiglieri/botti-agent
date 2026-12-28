@@ -36,6 +36,17 @@ class CortexApiException implements Exception {
       : 'CortexApiException($statusCode${code == null ? '' : ', $code'}): $message';
 }
 
+/// One decoded SSE frame of a turn, with the server's monotonic seq from the
+/// SSE `id:` line when present.
+class TurnFrame {
+  const TurnFrame({required this.event, this.seq});
+
+  final TurnEvent event;
+
+  /// The per-turn `seq` the server sent as the SSE `id:`, or null when absent.
+  final int? seq;
+}
+
 /// The routes the app reads.
 abstract interface class CortexApi {
   /// `GET /health`. The health route takes no token, but sending it is
@@ -67,12 +78,28 @@ abstract interface class CortexApi {
   /// `POST /goals`.
   Future<Goal> createGoal({required String description, String priority});
 
-  /// `POST /chat/stream`: one turn, as frames decoded into [TurnEvent]s.
+  /// `POST /notifications/subscriptions`: upsert this device's UnifiedPush
+  /// endpoint; the same endpoint returns the same subscription and id.
+  Future<PushSubscription> registerPushSubscription({required String endpoint, String? deviceLabel});
+
+  /// `DELETE /notifications/subscriptions/{id}`: idempotent — an unknown id is
+  /// a 204 no-op.
+  Future<void> removePushSubscription(String subscriptionId);
+
+  /// `GET /sessions/{id}/pending-consent`: the answerable pending consent for
+  /// the session, or null when there is none / it expired (404).
+  Future<PendingConsent?> pendingConsent(String sessionId);
+
+  /// `POST /chat/stream`: one turn, as frames decoded into [TurnFrame]s.
   ///
   /// A non-200 answer is thrown as [CortexApiException] before the first event;
   /// a transport failure mid-stream is thrown into the stream after the events
   /// that already arrived.
-  Stream<TurnEvent> streamChat({required String sessionId, required String message});
+  Stream<TurnFrame> streamChat({required String sessionId, required String message});
+
+  /// `GET /chat/stream/resume?session_id=&turn_id=&after=`: replay the frames
+  /// after [after] and then the live tail of the same turn.
+  Stream<TurnFrame> resumeTurn({required String sessionId, required String turnId, required int after});
 
   /// Release the underlying client.
   void close();
@@ -199,7 +226,48 @@ class HttpCortexApi implements CortexApi {
   }
 
   @override
-  Stream<TurnEvent> streamChat({required String sessionId, required String message}) async* {
+  @override
+  Future<PushSubscription> registerPushSubscription({
+    required String endpoint,
+    String? deviceLabel,
+  }) async {
+    final json = await _sendJson(
+      'POST',
+      'notifications/subscriptions',
+      body: <String, Object?>{
+        'endpoint': endpoint,
+        'device_label': ?deviceLabel,
+      },
+    );
+    return PushSubscription.fromJson(
+      json is Map<String, dynamic> ? json : const <String, dynamic>{},
+    );
+  }
+
+  @override
+  Future<void> removePushSubscription(String subscriptionId) async {
+    // 204 for both an existing and an unknown id: an Unpair retry converges.
+    await _request(
+      'DELETE',
+      'notifications/subscriptions/$subscriptionId',
+      acceptStatus: const <int>{404},
+    );
+  }
+
+  @override
+  Future<PendingConsent?> pendingConsent(String sessionId) async {
+    try {
+      final json = await _getJson('sessions/$sessionId/pending-consent');
+      if (json is! Map<String, dynamic>) return null;
+      return PendingConsent.fromJson(json);
+    } on CortexApiException catch (e) {
+      if (e.isNotFound) return null;
+      rethrow;
+    }
+  }
+
+  @override
+  Stream<TurnFrame> streamChat({required String sessionId, required String message}) {
     final request = http.Request('POST', _uri('chat/stream'))
       ..headers.addAll(<String, String>{
         ..._headers,
@@ -208,7 +276,32 @@ class HttpCortexApi implements CortexApi {
         'cache-control': 'no-cache',
       })
       ..body = jsonEncode(<String, Object?>{'message': message, 'session_id': sessionId});
+    return _turnFrames(request);
+  }
 
+  @override
+  Stream<TurnFrame> resumeTurn({
+    required String sessionId,
+    required String turnId,
+    required int after,
+  }) {
+    final request = http.Request(
+      'GET',
+      _uri('chat/stream/resume', <String, String>{
+        'session_id': sessionId,
+        'turn_id': turnId,
+        'after': '$after',
+      }),
+    )..headers.addAll(<String, String>{
+        ..._headers,
+        'accept': 'text/event-stream',
+        'cache-control': 'no-cache',
+      });
+    return _turnFrames(request);
+  }
+
+  /// Send one SSE request and decode its frames, keeping the `id:` seq.
+  Stream<TurnFrame> _turnFrames(http.Request request) async* {
     final http.StreamedResponse response;
     try {
       response = await _client.send(request);
@@ -222,15 +315,21 @@ class HttpCortexApi implements CortexApi {
     }
 
     final parser = SseParser();
+    TurnFrame? frameOf(SseFrame frame) {
+      final event = decodeTurnEvent(frame);
+      if (event == null) return null;
+      return TurnFrame(event: event, seq: int.tryParse(frame.id ?? ''));
+    }
+
     await for (final chunk in response.stream.transform(utf8.decoder)) {
       for (final frame in parser.add(chunk)) {
-        final event = decodeTurnEvent(frame);
-        if (event != null) yield event;
+        final decoded = frameOf(frame);
+        if (decoded != null) yield decoded;
       }
     }
     for (final frame in parser.close()) {
-      final event = decodeTurnEvent(frame);
-      if (event != null) yield event;
+      final decoded = frameOf(frame);
+      if (decoded != null) yield decoded;
     }
   }
 
@@ -254,6 +353,7 @@ class HttpCortexApi implements CortexApi {
     String path, {
     Map<String, String>? query,
     Map<String, Object?>? body,
+    Set<int> acceptStatus = const <int>{},
   }) async {
     final uri = _uri(path, query);
     final request = http.Request(method, uri)..headers.addAll(_headers);
@@ -272,7 +372,9 @@ class HttpCortexApi implements CortexApi {
       throw CortexApiException(message: e.message);
     }
 
-    if (response.statusCode < 200 || response.statusCode >= 300) {
+    final ok = (response.statusCode >= 200 && response.statusCode < 300) ||
+        acceptStatus.contains(response.statusCode);
+    if (!ok) {
       throw _errorFrom(response.statusCode, response.body);
     }
     if (response.body.isEmpty) return null;
@@ -298,6 +400,9 @@ class HttpCortexApi implements CortexApi {
         } else if (detail is Map<String, dynamic>) {
           message = detail['detail'] is String ? detail['detail'] as String : message;
           code = detail['error'] is String ? detail['error'] as String : null;
+        }
+        if (code == null && decoded['error'] is String) {
+          code = decoded['error'] as String;
         }
       }
     } on FormatException {

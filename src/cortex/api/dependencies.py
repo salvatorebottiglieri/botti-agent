@@ -9,9 +9,11 @@ from fastapi import Depends
 if TYPE_CHECKING:
     import asyncpg
 
+    from cortex.agentic.consent import ConsentGate
     from cortex.execution.module import ExecutionModule
     from cortex.interaction.service import InteractionService
     from cortex.llm.base import LLMClient
+    from cortex.notifications import PushSubscriptionRepository
     from cortex.rules.interfaces import FeedbackQueue
     from cortex.rules.service import RuleService
     from cortex.services.minion_service import MinionService
@@ -84,6 +86,21 @@ async def get_llm_client() -> LLMClient | None:
     """Get the LLM client."""
     state = get_app_state()
     return cast("LLMClient | None", state.get("llm_client"))
+
+
+async def get_push_subscription_repository() -> PushSubscriptionRepository:
+    """Get the push subscription repository."""
+    state = get_app_state()
+    repository = state.get("push_subscriptions")
+    if repository is None:
+        raise RuntimeError("push_subscriptions is not configured in app state")
+    return cast("PushSubscriptionRepository", repository)
+
+
+async def get_consent_gate() -> ConsentGate | None:
+    """Get the consent gate, or None when host access is disabled."""
+    state = get_app_state()
+    return cast("ConsentGate | None", state.get("consent_gate"))
 
 
 # Type aliases for cleaner route signatures

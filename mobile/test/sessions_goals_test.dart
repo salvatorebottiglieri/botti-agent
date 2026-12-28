@@ -3,8 +3,11 @@
 library;
 
 import 'package:cortex_mobile/app.dart';
+import 'package:cortex_mobile/src/api/cortex_api.dart';
 import 'package:cortex_mobile/src/api/models.dart';
+import 'package:cortex_mobile/src/state/notification_center.dart';
 import 'package:cortex_mobile/src/state/providers.dart';
+import 'package:cortex_mobile/src/state/history_cache.dart';
 import 'package:cortex_mobile/src/storage/pairing_store.dart';
 import 'package:cortex_mobile/src/ui/chat/chat_screen.dart';
 import 'package:cortex_mobile/src/ui/goals_screen.dart';
@@ -17,7 +20,11 @@ import 'support/fakes.dart';
 
 const Pairing _pairing = Pairing(baseUrl: 'http://10.0.2.2:8000', token: 'ctx_test');
 
-Future<FakeCortexApi> pumpApp(WidgetTester tester, FakeCortexApi api) async {
+Future<FakeCortexApi> pumpApp(
+  WidgetTester tester,
+  FakeCortexApi api, {
+  HistoryCache? historyCache,
+}) async {
   tester.view.physicalSize = const Size(420, 900);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
@@ -26,7 +33,11 @@ Future<FakeCortexApi> pumpApp(WidgetTester tester, FakeCortexApi api) async {
     ProviderScope(
       overrides: <Override>[
         pairingStoreProvider.overrideWithValue(MemoryPairingStore(_pairing)),
+        pushSubscriptionStoreProvider.overrideWithValue(
+          MemoryPushSubscriptionStore(rationaleShown: true),
+        ),
         cortexApiProvider.overrideWithValue(api),
+        historyCacheProvider.overrideWithValue(historyCache ?? MemoryHistoryCache()),
       ],
       child: const CortexApp(),
     ),
@@ -98,6 +109,34 @@ void main() {
       await tester.tap(find.text('Start one in chat'));
       await pumpFrames(tester);
       expect(find.byType(ChatScreen), findsOneWidget);
+    });
+
+    testWidgets('cached sessions show under the saved banner when offline', (tester) async {
+      final now = DateTime.now();
+      final cache = MemoryHistoryCache(
+        CachedHistory(
+          baseUrl: _pairing.baseUrl,
+          cachedAt: DateTime(2026, 12, 28, 14, 2),
+          sessions: <Session>[
+            Session(
+              id: 'session-cached',
+              state: 'active',
+              lastActivityAt: now.subtract(const Duration(minutes: 4)),
+            ),
+          ],
+          turns: const <String, List<CachedTurn>>{},
+        ),
+      );
+      final api = FakeCortexApi()
+        ..listSessionsError = const CortexApiException(message: 'connection refused');
+      await pumpApp(tester, api, historyCache: cache);
+      await tester.tap(find.text('Sessions'));
+      await pumpFrames(tester, frames: 6);
+
+      expect(find.textContaining('Saved state'), findsOneWidget);
+      expect(find.textContaining('last synced 14:02'), findsOneWidget);
+      expect(find.text('4 min ago'), findsOneWidget);
+      expect(find.text('active'), findsOneWidget);
     });
   });
 

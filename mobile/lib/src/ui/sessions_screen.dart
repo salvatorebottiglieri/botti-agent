@@ -23,6 +23,7 @@ class SessionsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final sessions = ref.watch(sessionsProvider);
+    final cachedAt = sessions.value?.cachedAt;
 
     return Scaffold(
       appBar: AppBar(
@@ -35,11 +36,27 @@ class SessionsScreen extends ConsumerWidget {
           ),
         ],
       ),
-      body: SafeArea(child: _body(context, ref, sessions)),
+      body: SafeArea(
+        child: Column(
+          children: [
+            if (sessions.value?.stale ?? false)
+              CortexBanner(
+                message: cachedAt == null
+                    ? 'Saved state. Cortex is unreachable.'
+                    : 'Saved state · last synced ${formatClock(cachedAt)}. '
+                          'Cortex is unreachable.',
+                tone: BannerTone.warning,
+                actionLabel: 'Retry',
+                onAction: () => ref.read(sessionsProvider.notifier).refresh(),
+              ),
+            Expanded(child: _body(context, ref, sessions)),
+          ],
+        ),
+      ),
     );
   }
 
-  Widget _body(BuildContext context, WidgetRef ref, AsyncValue<List<Session>> sessions) {
+  Widget _body(BuildContext context, WidgetRef ref, AsyncValue<SessionsView> sessions) {
     if (sessions.isLoading && !sessions.hasValue) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -53,7 +70,7 @@ class SessionsScreen extends ConsumerWidget {
         onAction: () => ref.read(sessionsProvider.notifier).refresh(),
       );
     }
-    final rows = sessions.value ?? const <Session>[];
+    final rows = sessions.value?.sessions ?? const <Session>[];
     if (rows.isEmpty) {
       return CortexEmptyState(
         mascotState: MascotState.idle,

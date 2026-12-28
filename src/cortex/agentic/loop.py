@@ -17,7 +17,7 @@ from cortex.agentic.models import (
     MaxIterationsError,
     Mode,
 )
-from cortex.events import EventEmitter
+from cortex.events import EventEmitter, EventTypes
 from cortex.sessions.models import Message, MessageRole, SessionState
 from cortex.shared.access import CONSENT_CONTROL, CONSENT_OPTIONS, parse_consent_reply
 from cortex.shared.loop_events import (
@@ -411,6 +411,15 @@ class AgentLoop:
                                     await self._session_repository.add_message(
                                         session_id, MessageRole.ASSISTANT, question
                                     )
+                                await self._emitter.emit(
+                                    EventTypes.CONSENT_REQUESTED,
+                                    {
+                                        "session_id": str(session_id),
+                                        "tool_name": halted.tool_name,
+                                        "tool_call_id": halted.tool_call_id,
+                                        "question": question,
+                                    },
+                                )
                                 yield ConsentRequestedEvent(
                                     session_id,
                                     tool_name=halted.tool_name,
@@ -619,12 +628,6 @@ class AgentLoop:
             await self._session_repository.update_state(session.id, SessionState.ACTIVE)
             session_id = session.id
 
-        # Emit start event
-        await self._emit_goal_event(goal_id, "started", {
-            "description": description,
-            "timestamp": time.time(),
-        })
-
         while iterations < max_iters:
             # 1. Context
             context = await self._context_builder.build(
@@ -640,13 +643,7 @@ class AgentLoop:
             # Handle decision
             match decision.decision_type:
                 case DecisionType.RESPOND:
-                    # Goal complete
-                    await self._emit_goal_event(goal_id, "completed", {
-                        "message": decision.text,
-                        "iterations": iterations,
-                        "timestamp": time.time(),
-                    })
-
+                    # Goal complete; ExecutionModule emits the terminal event.
                     return GoalResult(
                         goal_id=goal_id,
                         success=True,
@@ -720,13 +717,7 @@ class AgentLoop:
                             error="No tools selected",
                         )
 
-        # Exceeded max iterations
-        await self._emit_goal_event(goal_id, "failed", {
-            "error": f"Exceeded {max_iters} iterations",
-            "iterations": iterations,
-            "timestamp": time.time(),
-        })
-
+        # Exceeded max iterations; ExecutionModule emits the terminal event.
         raise MaxIterationsError(max_iters)
 
     async def _emit_goal_event(

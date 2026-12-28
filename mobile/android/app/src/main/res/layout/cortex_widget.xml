@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/cortex_widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/cortex_widget_background"
+    android:gravity="center_vertical"
+    android:orientation="vertical"
+    android:paddingLeft="@dimen/cortex_widget_space_sm"
+    android:paddingTop="@dimen/cortex_widget_space_md"
+    android:paddingRight="@dimen/cortex_widget_space_sm"
+    android:paddingBottom="@dimen/cortex_widget_space_md">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <FrameLayout
+            android:layout_width="@dimen/cortex_widget_mascot_size"
+            android:layout_height="@dimen/cortex_widget_mascot_size">
+
+            <View
+                android:id="@+id/cortex_widget_ring"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@drawable/cortex_widget_ring_idle" />
+
+            <ImageView
+                android:id="@+id/cortex_widget_mascot"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:layout_margin="@dimen/cortex_widget_space_xs"
+                android:contentDescription="@null"
+                android:scaleType="fitCenter"
+                android:src="@drawable/cortex_widget_mascot" />
+        </FrameLayout>
+
+        <Space
+            android:layout_width="0dp"
+            android:layout_height="@dimen/cortex_widget_hairline"
+            android:layout_weight="1" />
+
+        <TextView
+            android:id="@+id/cortex_widget_refresh"
+            android:layout_width="@dimen/cortex_widget_touch_target"
+            android:layout_height="@dimen/cortex_widget_touch_target"
+            android:minWidth="@dimen/cortex_widget_touch_target"
+            android:minHeight="@dimen/cortex_widget_touch_target"
+            android:clickable="true"
+            android:contentDescription="@string/widget_refresh_description"
+            android:focusable="true"
+            android:gravity="center"
+            android:text="↻"
+            android:textColor="@color/cortex_widget_text_secondary"
+            android:textSize="@dimen/cortex_widget_type_label" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/cortex_widget_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/cortex_widget_space_xs"
+        android:ellipsize="end"
+        android:fontFamily="sans-serif-medium"
+        android:maxLines="1"
+        android:textColor="@color/cortex_widget_text_muted"
+        android:textSize="@dimen/cortex_widget_type_label" />
+
+    <TextView
+        android:id="@+id/cortex_widget_secondary"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/cortex_widget_space_xxs"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textColor="@color/cortex_widget_text_secondary"
+        android:textSize="@dimen/cortex_widget_type_caption" />
+</LinearLayout>

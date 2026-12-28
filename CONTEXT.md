@@ -71,6 +71,31 @@ _Avoid_: guard clause, requirement, capability check
 The filter in `ContextBuilder.build()` and `build_quick()` that removes tool schemas whose tool precondition a checker proves false. Runs on every iteration, so a tool that becomes usable again reappears on the next one; a tool with no precondition, an unknown condition, an unknown tool or a failing checker is kept.
 _Avoid_: tool filter, permission layer, sandbox
 
+## Notifications
+
+Term definitions for the Android client's notifications. Specified in
+[`docs/specs/mobile-notifications.md`](docs/specs/mobile-notifications.md); decision in
+[ADR-0034](docs/adr/0034-mobile-notifications-ntfy.md).
+
+**Notification**:
+The user-visible alert on the paired phone for a Cortex event — a goal ending, a consent request
+a turn halted on, a turn ending while the app is backgrounded. Local when the app is alive, push
+over self-hosted ntfy when it is not. A hint, never the source of truth: the goal, session and
+pending consent stay in Cortex, and losing a notification loses nothing.
+_Avoid_: alert, ping, toast
+
+**Notification event**:
+The structured fact a notification is raised from: a goal's terminal status, a pending consent,
+or a turn's end or halt. Carries ids and facts — never a pre-rendered title or body, and never
+an answer to a consent request.
+_Avoid_: push message, payload
+
+**Push subscription**:
+One phone's UnifiedPush endpoint registered with Cortex so the server can publish a notification
+to it through the self-hosted ntfy server. A destination, not a credential: the API token
+remains the only credential.
+_Avoid_: device, channel, topic
+
 ## Memory
 
 **Fact**:
@@ -360,6 +385,23 @@ _Avoid_: rollback, revert
 **Shell guard**:
 A table-driven deny-list in `src/cortex/safety/shell_guard.py` checked by the opt-in `shell` tool: a matching command is refused with its pattern name and reason, journaled, and never executed. `SAFETY_SHELL_GUARD=false` is an explicit, journaled bypass. It is a mitigation, not a sandbox; #120's host sidecar is the real trust boundary.
 _Avoid_: sandbox, approval prompt, command filter
+
+## Mobile client
+
+Term definitions for the Android client's offline behaviour. Specified in
+[`docs/specs/mobile-offline-resume.md`](docs/specs/mobile-offline-resume.md); decision in ADR-0035.
+
+**History cache**:
+The app's local read model of the sessions list and the opened sessions' turns, saved on the device and cleared by unpair. It is never authoritative: the server's database is the truth, and cached state shown without the server is marked stale.
+_Avoid_: offline database, local mirror, sync store
+
+**Turn buffer**:
+The server's bounded, process-local record of a session's latest turn: its `turn_id`, the clear-text wire frames from seq 1, and its terminal status. Separate from `loop_events`, which is the opt-in pseudonymized trace store.
+_Avoid_: resume log, event store (bare), trace buffer
+
+**Resume cursor**:
+The `seq` of the last frame the app received for a turn, sent back as `after` to `GET /chat/stream/resume`. The replay continues at `cursor + 1`; the turn's `turn_id` anchors the buffer.
+_Avoid_: last-event-id (the SSE header name is not the model term), offset
 
 ## Workflow and CI
 
