@@ -22,6 +22,7 @@ PAYLOAD_DART = MOBILE / "lib" / "src" / "notifications" / "payload.dart"
 CONSENT_DART = MOBILE / "lib" / "src" / "api" / "consent.dart"
 PLATFORM_NOTIFICATIONS_DART = MOBILE / "lib" / "src" / "platform" / "notifications.dart"
 NOTIFICATION_CENTER_DART = MOBILE / "lib" / "src" / "state" / "notification_center.dart"
+PARTS_DART = MOBILE / "lib" / "src" / "ui" / "chat" / "parts.dart"
 NOTIFICATIONS_TEST_DART = MOBILE / "test" / "notifications_test.dart"
 PAYLOAD_TEST_DART = MOBILE / "test" / "notifications_payload_test.dart"
 MANIFEST_XML = MOBILE / "android" / "app" / "src" / "main" / "AndroidManifest.xml"
@@ -274,3 +275,107 @@ def test_notifications_tests_enter_through_the_published_interface() -> None:
                     violations.append(f"{relative} accesses .{node.attr} on a notification object")
 
     assert violations == []
+
+
+def test_dart_notification_center_suppresses_while_resumed() -> None:
+    """N-9: the one show path suppresses notifications while the app is resumed."""
+    source = _read(NOTIFICATION_CENTER_DART)
+    match = re.search(r"void _notify\(AppNotification notification\)\s*\{", source)
+    assert match is not None, "notification_center.dart declares no _notify method"
+
+    depth = 1
+    index = match.end()
+    while index < len(source) and depth > 0:
+        if source[index] == "{":
+            depth += 1
+        elif source[index] == "}":
+            depth -= 1
+        index += 1
+    assert depth == 0, "_notify method braces are unbalanced"
+
+    body = source[match.end() : index - 1]
+    assert "if (_presence.resumed) return;" in body
+
+    _assert_titles_present(
+        NOTIFICATIONS_TEST_DART,
+        (
+            "resumed suppresses local notifications: the screen is the notification",
+            "a polled goal reaching terminal raises one notification only while backgrounded",
+        ),
+    )
+
+
+def test_notifications_module_imports_only_events_and_db() -> None:
+    """N-16/N-17: the notifications module imports only itself, events and db."""
+    notifications_root = ROOT / "src" / "cortex" / "notifications"
+    imported_modules: set[str] = set()
+    for path in sorted(notifications_root.glob("*.py")):
+        tree = ast.parse(_read(path), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name.split(".")[0] == "cortex":
+                        imported_modules.add(alias.name)
+            elif isinstance(node, ast.ImportFrom):
+                module = node.module or ""
+                if module.split(".")[0] == "cortex":
+                    imported_modules.add(module)
+
+    second_components = {
+        module.split(".")[1] if "." in module else module for module in imported_modules
+    }
+    allowed = {"notifications", "events", "db"}
+    assert second_components <= allowed, (
+        "cortex.notifications imports outside its allowed neighbours: "
+        f"{sorted(second_components - allowed)}"
+    )
+
+
+def test_no_container_module_imports_notifications_internals() -> None:
+    """N-14: only main and cli may reach past the notifications module door."""
+    container_root = ROOT / "src" / "cortex"
+    excluded = {"src/cortex/main.py", "src/cortex/cli.py"}
+    private_prefixes = (
+        "cortex.notifications.repository",
+        "cortex.notifications.publisher",
+    )
+    violations: list[str] = []
+    for path in sorted(container_root.rglob("*.py")):
+        relative = path.relative_to(ROOT).as_posix()
+        if relative.startswith("src/cortex/notifications/") or relative in excluded:
+            continue
+        tree = ast.parse(_read(path), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name.startswith(private_prefixes):
+                        violations.append(f"{relative} imports {alias.name}")
+            elif isinstance(node, ast.ImportFrom):
+                module = node.module or ""
+                if module.startswith(private_prefixes):
+                    violations.append(f"{relative} imports from {module}")
+                elif module == "cortex.notifications":
+                    for alias in node.names:
+                        if alias.name in {"repository", "publisher"}:
+                            violations.append(
+                                f"{relative} imports {alias.name} from the notifications door"
+                            )
+
+    assert violations == []
+
+
+def test_dart_consent_options_rendered_from_part() -> None:
+    """N-2: the consent card renders the part's options, constant only as fallback."""
+    source = _read(PARTS_DART)
+    assert (
+        "for (final option in part.options.isEmpty ? consentOptions : part.options)" in source
+    ), "parts.dart does not render the consent card options from the part"
+    assert "for (final option in consentOptions)" not in source
+
+    _assert_titles_present(
+        NOTIFICATIONS_TEST_DART,
+        (
+            "a consent tap opens Chat, shows the loading card then the frozen card, "
+            "and sends the label verbatim",
+        ),
+    )
