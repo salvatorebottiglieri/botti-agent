@@ -78,6 +78,12 @@ abstract interface class CortexApi {
   /// `POST /goals`.
   Future<Goal> createGoal({required String description, String priority});
 
+  /// `GET /admin/minions`: the registered minions, in server order.
+  Future<List<Minion>> listMinions();
+
+  /// `GET /admin/minions/{minionId}`: one minion's detail.
+  Future<Minion> getMinion(String minionId);
+
   /// `POST /notifications/subscriptions`: upsert this device's UnifiedPush
   /// endpoint; the same endpoint returns the same subscription and id.
   Future<PushSubscription> registerPushSubscription({required String endpoint, String? deviceLabel});
@@ -223,6 +229,21 @@ class HttpCortexApi implements CortexApi {
       body: {'description': description, 'priority': priority},
     );
     return Goal.fromJson(json as Map<String, dynamic>);
+  }
+
+  @override
+  Future<List<Minion>> listMinions() async {
+    final json = await _getJson('admin/minions');
+    return (json as List)
+        .whereType<Map<String, dynamic>>()
+        .map(Minion.fromJson)
+        .toList(growable: false);
+  }
+
+  @override
+  Future<Minion> getMinion(String minionId) async {
+    final json = await _getJson('admin/minions/${Uri.encodeComponent(minionId)}');
+    return Minion.fromJson(json as Map<String, dynamic>);
   }
 
   @override

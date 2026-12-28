@@ -127,6 +127,24 @@ class FakeCortexApi implements CortexApi {
   /// Set to fail the pending-consent read.
   CortexApiException? pendingConsentError;
 
+  /// The minion list `listMinions` answers with.
+  List<Minion> minions = const <Minion>[];
+
+  /// The minion detail `getMinion` answers with; null falls back to [minions].
+  Minion? minionDetail;
+
+  /// Set to fail the minions list.
+  CortexApiException? minionsError;
+
+  /// Set to fail the minion detail read.
+  CortexApiException? minionDetailError;
+
+  /// The minion ids `getMinion` was asked for, in order.
+  final List<String> requestedMinions = <String>[];
+
+  /// How many times `listMinions` was called.
+  int listMinionsCalls = 0;
+
   /// How many times `pendingConsent` was called.
   int pendingConsentCalls = 0;
 
@@ -265,6 +283,27 @@ class FakeCortexApi implements CortexApi {
     );
     goals = <Goal>[goal, ...goals];
     return goal;
+  }
+
+  @override
+  Future<List<Minion>> listMinions() async {
+    listMinionsCalls++;
+    final error = minionsError;
+    if (error != null) throw error;
+    return minions;
+  }
+
+  @override
+  Future<Minion> getMinion(String minionId) async {
+    requestedMinions.add(minionId);
+    final error = minionDetailError;
+    if (error != null) throw error;
+    final detail = minionDetail;
+    if (detail != null) return detail;
+    for (final minion in minions) {
+      if (minion.minionId == minionId) return minion;
+    }
+    return Minion(minionId: minionId, minionType: '', state: 'unknown');
   }
 
   @override

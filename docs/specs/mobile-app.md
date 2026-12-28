@@ -433,7 +433,7 @@ What the tests pin, by file:
 
 ## Not done (deferred, not hidden)
 
-- iOS, voice, the minions admin surface — out of scope by the ticket.
+- iOS, voice — out of scope by the ticket.
   Push notifications are no longer deferred: they are delivered by
   [`mobile-notifications.md`](mobile-notifications.md) (local notifications for foreground events,
   UnifiedPush push over a self-hosted ntfy server for background events).

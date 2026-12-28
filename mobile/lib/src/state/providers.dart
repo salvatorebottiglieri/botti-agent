@@ -281,6 +281,97 @@ class GoalsController extends AsyncNotifier<List<Goal>> {
   }
 }
 
+/// `GET /admin/minions`, in the server's order.
+final AsyncNotifierProvider<MinionsController, List<Minion>> minionsProvider =
+    AsyncNotifierProvider<MinionsController, List<Minion>>(
+      MinionsController.new,
+      // Manual refresh only: Riverpod 3's default automatic retry would issue
+      // GET /admin/minions again on its own after a failure.
+      retry: (_, _) => null,
+    );
+
+/// Lists registered minions; manual refresh only, no polling.
+class MinionsController extends AsyncNotifier<List<Minion>> {
+  @override
+  Future<List<Minion>> build() => ref.read(cortexApiProvider).listMinions();
+
+  Future<void> refresh() async {
+    state = const AsyncValue<List<Minion>>.loading();
+    state = await AsyncValue.guard(() => ref.read(cortexApiProvider).listMinions());
+  }
+}
+
+/// The state of one minion's detail screen.
+class MinionDetailState {
+  const MinionDetailState({
+    this.minion,
+    this.loading = false,
+    this.error,
+    this.notFound = false,
+  });
+
+  final Minion? minion;
+  final bool loading;
+  final String? error;
+  final bool notFound;
+
+  MinionDetailState copyWith({
+    Minion? minion,
+    bool? loading,
+    String? error,
+    bool? notFound,
+  }) {
+    return MinionDetailState(
+      minion: minion ?? this.minion,
+      loading: loading ?? this.loading,
+      error: error ?? this.error,
+      notFound: notFound ?? this.notFound,
+    );
+  }
+}
+
+/// `GET /admin/minions/{id}`, opened by the detail screen.
+final NotifierProvider<MinionDetailController, MinionDetailState> minionDetailProvider =
+    NotifierProvider<MinionDetailController, MinionDetailState>(MinionDetailController.new);
+
+/// Loads one minion on open and refresh; no timer.
+class MinionDetailController extends Notifier<MinionDetailState> {
+  @override
+  MinionDetailState build() => const MinionDetailState();
+
+  /// Open a minion: a spinner replaces any previous content.
+  Future<void> open(String minionId) async {
+    if (!ref.mounted) return;
+    state = const MinionDetailState(loading: true);
+    await _load(minionId);
+  }
+
+  /// Refresh keeping the visible minion until the answer arrives.
+  Future<void> refresh(String minionId) async {
+    if (!ref.mounted) return;
+    state = MinionDetailState(minion: state.minion, loading: true);
+    await _load(minionId);
+  }
+
+  Future<void> _load(String minionId) async {
+    try {
+      final minion = await ref.read(cortexApiProvider).getMinion(minionId);
+      if (!ref.mounted) return;
+      state = MinionDetailState(minion: minion);
+    } on CortexApiException catch (error) {
+      if (!ref.mounted) return;
+      if (error.isNotFound) {
+        state = const MinionDetailState(notFound: true);
+      } else {
+        state = MinionDetailState(minion: state.minion, error: error.message);
+      }
+    } catch (error) {
+      if (!ref.mounted) return;
+      state = MinionDetailState(minion: state.minion, error: error.toString());
+    }
+  }
+}
+
 /// One goal, watched while its screen is open.
 class GoalDetailState {
   const GoalDetailState({this.goal, this.loading = false, this.error});

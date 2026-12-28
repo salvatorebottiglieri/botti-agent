@@ -15,6 +15,7 @@ import '../state/chat_controller.dart';
 import '../state/providers.dart';
 import '../state/tabs.dart';
 import 'format.dart';
+import 'minions_screen.dart';
 import 'notifications_section.dart';
 
 /// Health per component, with latency, refreshed on resume and on pull.
@@ -56,6 +57,10 @@ class StatusScreen extends ConsumerWidget {
               const CortexSectionLabel('Components'),
               const SizedBox(height: CortexSpace.sm),
               _health(context, ref, health),
+              const SizedBox(height: CortexSpace.lg),
+              const CortexSectionLabel('Minions'),
+              const SizedBox(height: CortexSpace.sm),
+              const _MinionsEntry(),
               const SizedBox(height: CortexSpace.lg),
               const CortexSectionLabel('Appearance'),
               const SizedBox(height: CortexSpace.sm),
@@ -177,6 +182,52 @@ class StatusScreen extends ConsumerWidget {
     ref.read(chatProvider.notifier).clear();
     await ref.read(pairingProvider.notifier).unpair();
     ref.read(tabProvider.notifier).select(HomeTab.chat);
+  }
+}
+
+/// The passive entry to the minions list: no fetch when Status builds.
+class _MinionsEntry extends StatelessWidget {
+  const _MinionsEntry();
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.cortex;
+    return Semantics(
+      button: true,
+      label: 'Registered minions',
+      child: CortexCard(
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const MinionsScreen()),
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: CortexSize.touchTarget),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Registered minions', style: context.cortexText.labelLarge),
+                        const SizedBox(height: CortexSpace.xxs),
+                        Text(
+                          'Which sensors are up, and when they were last seen.',
+                          style: context.cortexText.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: CortexSpace.sm),
+                  Icon(Icons.chevron_right, color: colors.textMuted, size: CortexSpace.lg),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 
