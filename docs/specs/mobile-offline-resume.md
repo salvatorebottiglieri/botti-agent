@@ -449,6 +449,160 @@ frame. Work the frontier: the only ticket can start immediately. If the implemen
 PRs inside #251, the server resume contract lands first (its contract is what the client tests
 fake) and the docs move with each slice.
 
+## Program Design
+
+_CLASSIFY: feature — a new server-side execution seam (turn buffer + resume route) and a new
+client-side cache seam + reconnect path; new signatures on both sides, new wire frames._
+
+The design file is [`docs/design/mobile-offline-resume.md`](../design/mobile-offline-resume.md):
+it carries the machine part (signatures, data flow, contracts with all four exits) and the prose
+shapes. `python3 guards/check_design.py docs/design/mobile-offline-resume.md .` exits **0** in full
+mode (16 declared functions: 1 proposed — an optional `turn_buffer` on `ExecutionModule.__init__`
+— 2 compatible, 13 new).
+
+### Call-stack tree
+
+```diff
+ POST /chat/stream
+   authenticate (get_api_key)
+   interaction_service.get_session / get_or_create_session
+   _snapshot_rules(rule_service)
++  ExecutionModule.start_turn(session_id, user_message, max_iterations, stream, trace_enabled, on_done)
++    TurnBuffer.open(session_id, user_message)
++    asyncio.create_task(_run_turn(turn_id, ...))            # strong ref in _turn_tasks
++      ExecutionModule.stream_chat(...)                      # unchanged seam, trace capture inside
++      encode_frame(event)                                   # LoopEvent -> (wire name, payload)
++      TurnBuffer.append(turn_id, event, data)
++      on_done(ResponseDoneEvent)                            # the route's enqueue_turn
++      TurnBuffer.complete(turn_id)
++    TurnStream(turn_id, buffer.follow(session_id, turn_id, 0))
++  _sse_stream(stream.frames)
++    _sse_frame(frame)                                       # id: <seq> + event + data
+   StreamingResponse(text/event-stream)
+
+ GET /chat/stream/resume?session_id=&turn_id=&after=
+   authenticate (get_api_key)
+   interaction_service.get_session(session_id)               # 404 not_found when unknown
++  ExecutionModule.resume_turn(session_id, turn_id, after)
++    TurnBuffer.replay(session_id, turn_id, after)          # raises NoResumableTurn -> 404
++    TurnBuffer.follow(session_id, turn_id, after)          # replay seq > after, then live
++  _sse_stream(stream.frames)
++    _sse_frame(frame)
+   StreamingResponse(text/event-stream)
+```
+
+### File-tree diff
+
+```diff
+ src/cortex/execution
++  ├── turns.py                     # NEW — WireFrame, TurnStream, NoResumableTurn, encode_frame, TurnBuffer, MAX_FRAMES=2000, TURN_TTL=10m
+~  ├── module.py                    # MODIFIED — optional TurnBuffer, start_turn, resume_turn, _run_turn
+~  └── __init__.py                  # MODIFIED — publish TurnBuffer, TurnStream, WireFrame, NoResumableTurn
+ src/cortex/api/routes
+~  └── chat.py                      # MODIFIED — chat_stream via start_turn; chat_stream_resume; _sse_frame/_sse_stream; _sse_event removed
+ pyproject.toml                     # MODIFIED — protected contract: execution internals private to execution
+ mobile/lib/src/storage
++  └── history_cache.dart           # NEW — cached codec, HistoryCache seam, SharedPreferencesHistoryCache, CortexCache
+ mobile/lib/src/api
+~  ├── turn_event.dart              # MODIFIED — TurnOpenedEvent, 'turn' decode
+~  └── cortex_api.dart              # MODIFIED — TurnFrame, streamChat returns Stream<TurnFrame>, resumeTurn
+ mobile/lib/src/state
+~  ├── chat_state.dart              # MODIFIED — TurnStatus.resuming, Turn.serverTurnId/lastSeq, ChatState.stale/cachedAt
+~  ├── chat_controller.dart         # MODIFIED — cache-first open, resumeTurn, reconcile, seq tracking, debounced persist
+~  └── providers.dart               # MODIFIED — historyCacheProvider, SessionsView, unpair clears cache
+ mobile/lib/src/ui
+~  ├── chat/chat_screen.dart        # MODIFIED — stale banner, resuming banner, Reconnect -> resumeTurn, interrupted note
+~  ├── sessions_screen.dart         # MODIFIED — saved/offline banner, SessionsView
+~  └── home_shell.dart              # MODIFIED — app resume attempts resumeTurn once
+ mobile/lib/main.dart               # MODIFIED — builds SharedPreferencesHistoryCache at bootstrap
+ tests/unit/execution/test_turn_buffer.py       # NEW — bounds, TTL, supersession, replay, follow, encode_frame
+ tests/unit/api/test_chat_stream_resume.py      # NEW — route contract (ids, turn frame, disconnect, replay, 404, resume never restarts)
+ tests/unit/api/test_chat_stream.py             # MODIFIED — fake execution module on the new interface; shipped wire assertions kept
+ tests/unit/api/test_chat_attribution.py        # MODIFIED — fake execution module on the new interface; on_done attribution kept
+ mobile/test/history_cache_test.dart            # NEW — codec, scoping, token-free, unpair clears, stale mark
+ mobile/test/chat_turn_test.dart                # MODIFIED — resume instead of resend, resuming state, reconcile, stale banner
+ mobile/test/api_client_test.dart               # MODIFIED — resumeTurn URL/query/auth, TurnFrame seq, turn decode
+ mobile/test/sessions_goals_test.dart           # MODIFIED — SessionsView and cached list offline
+ mobile/test/support/fakes.dart                 # MODIFIED — MemoryHistoryCache, FakeCortexApi.resumeTurn, TurnFrame streams
+```
+
+### Type signatures
+
+The contract signatures (Python, checked against the code) and the Dart shapes live in the design
+file, `docs/design/mobile-offline-resume.md` § Type signatures: `TurnBuffer` (`open`, `append`,
+`complete`, `replay`, `follow`, optional `max_frames`/`ttl`/`clock`), `encode_frame`,
+`ExecutionModule.start_turn` / `resume_turn` / `_run_turn` (and the optional `turn_buffer` on
+`__init__`), the two routes `chat_stream` / `chat_stream_resume` with `_sse_stream` /
+`_sse_frame`, and on the app side `TurnFrame`, `CortexApi.resumeTurn`, `TurnOpenedEvent`,
+`HistoryCache` / `SharedPreferencesHistoryCache` / `CachedHistory` / `CortexCache`, `TurnStatus`
+with `resuming`, `Turn.serverTurnId` / `lastSeq`, `ChatState.stale` / `cachedAt`, `SessionsView`
+and `ChatController.resumeTurn`. Constants pinned there: server `MAX_FRAMES = 2000`,
+`TURN_TTL = 10 min`; app `CortexCache.schemaVersion = 1`, `maxSessions = 3`,
+`writeDebounce = 250 ms`. Every contract declares all four exits (returns, absent, raises, effect)
+with where each dispatchable exit is handled.
+
+### External fixtures
+
+No external fixtures: every test double is an in-repo seam (a fake execution module implementing
+the published interface; an in-memory `HistoryCache` and a fake `CortexApi`), not a sample of a
+system the repository does not own.
+
+## Decision — server turn buffer and resume wire contract
+
+- **Choice**: a process-local per-session turn buffer with a detached turn task, `id: <seq>` on
+  every SSE frame plus an opening `turn` frame carrying `turn_id`, and
+  `GET /chat/stream/resume?session_id=&turn_id=&after=` replaying `seq > after` and then the live
+  tail, answering `404 no_resumable_turn` before the stream when the turn is not resumable.
+  `loop_events` stays the opt-in pseudonymized trace store and is not touched.
+- **Alternatives rejected**: using `loop_events` as the resume log — opt-in, pseudonymized through
+  the PII sidecar and retention-deleted, so it cannot carry the text the user saw; client-side
+  replay only — a cut turn is not persisted server-side; a Postgres `turn_events` table — a
+  migration and a hot-path write for a minutes-long window on a single process; reusing
+  `POST /sessions/{id}/resume` — that route mutates the session lifecycle.
+- **Consequences**: the API gains one route and two wire additions; an older app ignores both and
+  keeps today's behaviour; a server restart loses live buffers and the app reconciles from
+  `GET /sessions/{id}` instead of inventing; `docs/specs/mobile-app.md` must be updated where it
+  says there is no cache and no resume endpoint.
+- **Owner sign-off**: 2026-12-28, owner in chat — "Cache + resume server (Recommended)" (recorded
+  verbatim in `## Design answers`; ADR-0034).
+
+## Decision — the history cache runs on shared_preferences, scoped to the pairing
+
+- **Choice**: one versioned JSON entry under `cortex.cache.` in `shared_preferences`, keyed by the
+  pairing's `baseUrl`, holding the last 20 sessions and the turns of up to 3 opened sessions,
+  written debounced (250 ms) and cleared by unpair; no token and no header field is ever
+  serialized; an entry that is not the current pairing or not the current schema is ignored and
+  overwritten.
+- **Alternatives rejected**: sqlite/drift — a codegen plugin and build step for a read model of
+  small text, against the app's no-codegen rule and `L-009`/`L-010`; in-memory only — it would not
+  survive the app being closed in a dead zone; storing the token alongside the cache — a
+  credential in the preferences store instead of the keystore.
+- **Consequences**: the cache is best-effort and bounded to 3 opened sessions; unpair is the only
+  action that clears it; a `401` surfaces as a pairing problem and does not wipe saved history;
+  the server's database remains the truth.
+- **Owner sign-off**: 2026-12-28, owner in chat — "Cache + resume server (Recommended)" — the
+  local cache of sessions and the open turn was the owner's chosen approach; the storage engine
+  is the design's choice inside it (`L-007`).
+
+## Decision — the turn buffer and the frame encoder live in cortex.execution
+
+- **Choice**: `TurnBuffer`, `WireFrame`, `TurnStream`, `NoResumableTurn` and `encode_frame` live in
+  `src/cortex/execution/turns.py`, published through `cortex.execution.__init__`;
+  `cortex.api.routes.chat` only formats frames to SSE text and maps `NoResumableTurn` to 404.
+  `pyproject.toml` gains the protected contract `execution internals are private to execution`
+  (`cortex.execution.turns`, `cortex.execution.module`; allowed importers `cortex.execution`,
+  `cortex.main`, `cortex.cli`).
+- **Alternatives rejected**: keeping the buffer and the detached task in the `api` route — the
+  turn's lifetime would depend on the route layer, which owns no server state; encoding frames in
+  `api` and having `execution` call it — an upward import, forbidden by the layer contract;
+  a second `stream_events` module — a new module for five types that belong to the loop's owner.
+- **Consequences**: one module owns the turn's life and its replayable frames; the frame-name
+  mapping moves out of the route (same names and payloads, `test_chat_stream.py` pins them); the
+  new contract is proven red by a control violation in phase 6 before it is kept.
+- **Owner sign-off**: 2026-12-28, owner in chat — "Cache + resume server (Recommended)" — the
+  server contract was the owner's chosen direction; the module placement is the design's choice
+  inside it (`L-007`).
+
 ## Testing Decisions
 
 - **Good tests** assert external behaviour at a seam and must go red when the behaviour is
