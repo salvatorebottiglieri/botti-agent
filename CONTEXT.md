@@ -361,6 +361,23 @@ _Avoid_: rollback, revert
 A table-driven deny-list in `src/cortex/safety/shell_guard.py` checked by the opt-in `shell` tool: a matching command is refused with its pattern name and reason, journaled, and never executed. `SAFETY_SHELL_GUARD=false` is an explicit, journaled bypass. It is a mitigation, not a sandbox; #120's host sidecar is the real trust boundary.
 _Avoid_: sandbox, approval prompt, command filter
 
+## Mobile client
+
+Term definitions for the Android client's offline behaviour. Specified in
+[`docs/specs/mobile-offline-resume.md`](docs/specs/mobile-offline-resume.md); decision in ADR-0034.
+
+**History cache**:
+The app's local read model of the sessions list and the opened sessions' turns, saved on the device and cleared by unpair. It is never authoritative: the server's database is the truth, and cached state shown without the server is marked stale.
+_Avoid_: offline database, local mirror, sync store
+
+**Turn buffer**:
+The server's bounded, process-local record of a session's latest turn: its `turn_id`, the clear-text wire frames from seq 1, and its terminal status. Separate from `loop_events`, which is the opt-in pseudonymized trace store.
+_Avoid_: resume log, event store (bare), trace buffer
+
+**Resume cursor**:
+The `seq` of the last frame the app received for a turn, sent back as `after` to `GET /chat/stream/resume`. The replay continues at `cursor + 1`; the turn's `turn_id` anchors the buffer.
+_Avoid_: last-event-id (the SSE header name is not the model term), offset
+
 ## Workflow and CI
 
 Term definitions for the mechanical gates the tree is checked by. Specified in

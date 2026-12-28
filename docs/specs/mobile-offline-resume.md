@@ -8,6 +8,7 @@ tracker: #251
 # Mobile offline cache and stream resume
 
 > Tracker: issue #251. Parent contract: [`mobile-app.md`](mobile-app.md), ADR-0032.
+> Decision for the server half: [ADR-0034](../adr/0034-turn-resume-contract.md).
 
 ## Phase plan
 
@@ -33,3 +34,403 @@ Approved: 2026-12-28, owner in chat — "Approva piani, review suggerito (Recomm
 | Suggested | high — read paths: docs/specs/mobile-offline-resume.md, mobile/lib/, mobile/test/, src/cortex/; stored data: yes; public surface: yes; tickets: 1; not med because stored data: yes |
 | Decision | high |
 | Approved | 2026-12-28, owner in chat — "Approva piani, review suggerito (Recommended)" |
+
+## Problem Statement
+
+A phone's network comes and goes: a lift, a dead zone, a tailnet reconnect. Cortex's Android client
+handles neither consequence honestly today.
+
+- **Nothing survives without a connection.** Close the app in a dead zone and reopen it: the
+  Sessions list fails, the open conversation is gone, and the half-answer that was on screen is
+  gone with it. The client keeps history only in memory, so an offline start shows an empty app.
+- **A cut turn has only one way back, and it is the wrong one.** When the stream drops mid-answer
+  the app keeps what it rendered and offers *Reconnect* — which **resends the last user message
+  as a new turn**. The server persists user messages as they arrive, so the resend leaves a
+  duplicate user message in the session, runs the model a second time, and can re-issue tool
+  calls that already had side effects on the user's machines. What the user reads and what the
+  server's history says no longer match.
+
+The user wants the app to open to its last state offline, to say honestly that it is saved state,
+and to continue a cut answer where it stopped — without the turn running twice.
+
+## Solution
+
+Two halves that meet at one wire contract.
+
+1. **A local history cache in the app.** The sessions list and each opened session's turns —
+   including the open turn's parts and the point in its stream where the phone stopped — are
+   kept in device storage (shared preferences, no new dependency) as a read model. Offline the
+   app opens to that state with a visible stale/offline mark and the last-synced time; when the
+   server answers, the server's truth replaces it. The cache never holds the token (which stays
+   in the keystore) and is cleared by unpair.
+2. **A server-side turn buffer and resume route.** A chat turn runs detached from its HTTP
+   connection, its wire frames (clear text, the frames the user saw) are kept in a bounded
+   per-session buffer with a monotonic per-turn `seq`, and every frame carries that `seq` as its
+   SSE `id:`. The turn's opening frame names the turn. Reconnecting calls
+   `GET /chat/stream/resume?session_id=…&turn_id=…&after=…`, which replays the frames after the
+   cursor and, if the turn is still running, continues live to `done` or `error`. The user
+   message is not resent: no duplicate turn, no duplicate tool call, and the phone receives the
+   rest of the same answer.
+
+When the turn can no longer be resumed (the buffer expired, was superseded by a new turn, or the
+server restarted) the route answers `no_resumable_turn` and the app falls back to the server's
+persisted history (`GET /sessions/{id}`), marks the cut turn interrupted and drops its unconfirmed
+tail. The client never invents an answer it did not see, and never keeps presenting a local tail
+the server does not have.
+
+The existing `loop_events` trace store is **not** the buffer: it is opt-in per session,
+pseudonymized before insert and retention-deleted — it cannot carry the text the user saw (see
+Premises 2–3).
+
+## User Stories
+
+1. As a phone user going through a dead zone, I want the app to open to the sessions list I last
+   saw, so I can still see what I was working on.
+2. As a phone user with no connection, I want the session I had open to show its messages and the
+   turn that was in progress, so the app does not open to a blank screen.
+3. As a phone user reading saved state, I want it marked as saved/offline with its last-synced
+   time, so I never mistake stale state for live truth.
+4. As a phone user whose stream dropped mid-answer, I want to tap Reconnect and have the answer
+   continue from the last word I saw, so I do not lose the answer.
+5. As a phone user reconnecting after a cut, I want the cut turn **resumed** rather than resent, so
+   the server does not run the turn twice.
+6. As a phone user, I want no duplicate user message, no duplicate tool card and no duplicated
+   answer after a reconnect, so what I read equals the server's history.
+7. As the owner of the machines Cortex acts on, I want a reconnect to never re-issue a tool call
+   that already ran, so a dropped stream cannot repeat a side effect.
+8. As a phone user whose turn finished while the phone was offline, I want the tail of the turn
+   — including the done metadata — delivered when I reconnect, so I see the complete answer.
+9. As a phone user whose cut turn can no longer be resumed, I want the app to tell me honestly and
+   show only what the server persisted, so I never see an invented answer.
+10. As a phone user, I want the app to try the resume when I come back to it (app resume) or
+    reopen the session, so reconnection does not depend on remembering to tap.
+11. As a phone user, I want the conversation to stay readable while a turn resumes, with the
+    composer disabled and a clear state, so nothing I tap can fork the turn.
+12. As a phone user whose turn could not be resumed, I want the user message I already sent to stay
+    visible so I can decide to send it again as an explicit new turn.
+13. As a phone user, I want an `ask_user` or `consent_requested` card shown before the cut to
+    survive the reconnect with its answered state, so I do not answer the same question twice.
+14. As a phone user, I want Unpair to remove every cached session and message from the device.
+15. As a security-conscious user, I want the bearer token to stay only in the keystore and the
+    cache to contain no token and no auth header, so a cache dump cannot pair to my Cortex.
+16. As a user pairing a different Cortex server, I want the previous pairing's cache never shown
+    against the new one.
+17. As a user with a turn running on a session, I want starting another turn to work as it does
+    today, and resume to refer to the session's latest turn, so existing behaviour is not lost.
+18. As a server operator, I want the turn buffer bounded in time and in size, so an idle server
+    does not accumulate old turns in memory.
+19. As a server operator, I want a server restart to produce a clean `no_resumable_turn` answer
+    rather than a crash or a wrong replay.
+20. As a developer, I want a resumed stream to carry the exact same frame names and payload fields
+    as the original stream, so one reducer draws both and nothing diverges.
+21. As a developer, I want the resume contract testable without a socket at the client seam and
+    through the route (with a fake loop) at the server seam, so each side's tests can fail.
+22. As the workflow, I want the existing turn, sessions and pairing tests to keep passing except
+    where the reconnect action is deliberately re-wired from resend to resume.
+
+## Implementation Decisions
+
+### Server — turn buffer and resume contract (ADR-0034)
+
+- **Turn buffer.** One per session, process-local, holding the session's **latest** turn: its
+  `turn_id`, the user message it belongs to, the ordered wire frames (event name + data) from
+  seq 1, whether the turn is still running or terminal, and the time it became terminal. Bounded
+  in frames and in time (the exact frame cap and retention are phase-5 constants; a buffer is
+  lazily expired on access — no sweeper task). A buffer that hits the frame cap keeps streaming to
+  attached clients but stops being resumable.
+- **Detached turn.** `POST /chat/stream` starts the loop in an `asyncio.Task` with a strong
+  reference (the same pattern as `ExecutionModule._spawn_goal_task`) that drains
+  `ExecutionModule.stream_chat` and appends each encoded frame to the buffer; the HTTP response
+  is a reader of that buffer from the first seq. A client disconnect stops the reader, not the
+  turn. Conversation persistence is unchanged: the user message at turn start and each completed
+  iteration's message are still written to the session's history by the loop.
+- **Wire contract.** Every SSE frame of a turn carries `id: <seq>`, seq starting at 1 and
+  monotonic per turn. The turn's first frame (seq 1) is a new `turn` event carrying
+  `{"turn_id": "<uuid>", "session_id": "<uuid>"}`; the event names and payload fields after it
+  are exactly today's (`thinking`, `text`, `tool_start`, `tool_done`, `ask_user`,
+  `consent_requested`, `done`, `error`). Clients ignore unknown event names already, so an older
+  app tolerates the `turn` frame and the `id:` line.
+- **Resume route.** `GET /chat/stream/resume?session_id=<id>&turn_id=<uuid>&after=<seq>`, same
+  bearer auth, `text/event-stream`. It replays the buffered frames with `seq > after`, then, while
+  the turn is still running, continues live until the terminal frame (`done`/`error`), which ends
+  the stream. `404 {"error": "no_resumable_turn", "detail": …}` before the stream starts when the
+  session has no buffer, the buffer's `turn_id` differs, the buffer is expired, or `after` is
+  past the last buffered frame. An unknown session is the existing `404` `not_found`.
+- **One turn per session buffer.** Starting a new turn on a session replaces the previous turn's
+  buffer; the superseded turn's attached clients still receive their frames, and resuming it
+  answers `no_resumable_turn`. There is no new "turn in progress" error path — the existing
+  behaviour of `POST /chat/stream` is preserved.
+- **The buffer is not the trace store.** `loop_events`, `TraceRecorder` and the trace settings
+  keep their contract (opt-in, pseudonymized payloads, retention-deleted). The turn buffer holds
+  clear-text wire frames for minutes in memory and is never written to the database; no schema
+  migration.
+- **Single process.** Cortex serves the API as one uvicorn process (Premise 10), so a
+  process-local buffer is visible to the reconnecting request; multi-worker deployments are out of
+  scope.
+
+### Mobile — history cache and reconnect
+
+- **Storage.** A `HistoryCache` seam (load / save / clear, like `PairingStore`) with a device
+  implementation over `shared_preferences` under a `cortex.cache.` key prefix. Rationale: the
+  payload is small text (the sessions list and the latest opened sessions), `shared_preferences`
+  already ships and is already wired at bootstrap, and a codegen store (drift/sqlite) would add a
+  plugin and a build step for a read model (`L-009`, `L-010`). Entries are versioned JSON: schema
+  version, the pairing's `baseUrl`, `cachedAt`, the sessions list, and per session its turns
+  (parts, status, reasoning, note, done info, and the server `turn_id` + last seen `seq`).
+- **Bounds.** The sessions list (20 rows) and the most recently opened sessions up to a fixed cap
+  (phase-5 constant); older cached sessions are evicted. The in-flight turn is saved as its parts
+  arrive so a cold start shows the half-answer.
+- **Invalidation.** `PairingController.unpair` clears the cache together with the pairing (the
+  only trigger that clears it). An entry whose `baseUrl` differs from the current pairing is
+  ignored and overwritten; a schema-version mismatch or malformed entry is discarded silently. A
+  `401` does not clear the cache — it leaves the pairing flow to decide.
+- **The token is never in the cache.** No credential or header field is serialized; the token
+  stays in `flutter_secure_storage` (`cortex.token`), untouched by this feature.
+- **Stale is shown as stale.** Cached state renders immediately on open with an offline banner
+  carrying `cachedAt`; when a live answer arrives the server's state replaces the cached one and
+  the cache is rewritten. The cache is a read model: the server's database stays the truth.
+- **Reconnect resumes.** The `disconnected` banner's action calls `resumeTurn()` instead of
+  `retryLast()`; `resumeTurn` calls the resume route with the cached `turn_id` and `lastSeq` and
+  feeds the replayed frames into the same turn through the existing event reducer. The same
+  attempt fires once on app resume and on opening a cached session whose last turn is
+  `disconnected` or `streaming`; offline it simply leaves the banner.
+- **New client turn state `resuming`.** While the resume stream is open before its first replayed
+  frame the turn is `resuming` (composer disabled, reconnecting indication); the first replayed
+  frame moves it to `streaming`, and a replay that ends immediately with `done`/`error` moves it
+  directly to the terminal state. `retryLast()` stays for `incomplete`/`failed` turns (a genuine
+  new turn) and is no longer wired to the `disconnected` banner.
+- **Never invent.** On `no_resumable_turn` (or any non-200 answer to the resume) the app drops the
+  cut turn's unconfirmed local tail, reloads `GET /sessions/{id}` and replaces the open
+  conversation with the server's persisted messages; the cut turn is shown `incomplete` with a
+  note that the server no longer holds it, and the user message stays visible. After every
+  resumed stream ends the app refetches `GET /sessions/{id}` once and replaces the open turns
+  (server truth), so a mismatched or superseded replay cannot linger.
+- **No background work beyond the existing resume hook.** No websocket, no polling: the resume
+  attempt rides the existing app-resume hook in `home_shell` and the session-open path.
+
+### Documentation the implementing slice owns
+
+- `docs/specs/mobile-app.md`: § "Errors, offline, and what the app does not do" ("no local cache
+  of history", "reconnect resends the last user message", "Cortex has no resume endpoint") and
+  § "Not done" — rewritten to the as-built behaviour.
+- `docs/adr/0032-flutter-mobile-client.md`: its "adds no endpoint" consequence is amended by
+  ADR-0034 for the resume contract; the ADR itself is append-only and is not edited.
+- `docs/models/mobile-offline-resume.md`: the as-built model, generated from this spec's design
+  snapshot when the implementation lands.
+
+## Testing Decisions
+
+- **Good tests** assert external behaviour at a seam and must go red when the behaviour is
+  removed. No test reimplements the parser or the reducer to compare it with itself.
+- **Server seam (route-level, `tests/unit/api/`, prior art `test_chat_stream.py` with
+  `build_client` and a fake execution module):**
+  - every frame carries `id:` equal to its per-turn `seq`, starting at 1; the opening `turn` frame
+    is first and carries the `turn_id`;
+  - a client that closes mid-turn does not stop the turn: the buffer reaches its terminal frame;
+  - `GET /chat/stream/resume` with `after=N` replays exactly the frames with `seq > N` and then
+    continues live to `done`;
+  - `404 no_resumable_turn` for an unknown `turn_id`, an expired buffer, an `after` past the last
+    frame, and an empty buffer (restart);
+  - a new turn on the session replaces the buffer; resuming the superseded `turn_id` is
+    `no_resumable_turn`;
+  - the frame-cap and TTL bounds, with an injected clock, on the buffer unit seam;
+  - the frame names and payload fields of the original stream are byte-for-byte what they were
+    (the `turn` frame is the only addition).
+- **Client seam (`mobile/test/`, prior art `chat_turn_test.dart`, `pairing_test.dart`,
+  `sessions_goals_test.dart`, an in-memory `HistoryCache` fake like the pairing fake):**
+  - a fresh provider scope with the fake cache shows the cached sessions list and turns offline;
+  - the stale banner appears over cached state and disappears on reconciliation;
+  - Unpair empties the cache; a cache written for another `baseUrl` is not rendered; a schema
+    version mismatch is discarded without a crash;
+  - the serialized cache never contains the token;
+  - Reconnect calls the resume route with the cached `turn_id` and `lastSeq` and does **not**
+    call `streamChat` or `createSession`;
+  - a replayed tail completes the cut turn with the user message rendered once and the answer
+    text once (no duplicated parts);
+  - `no_resumable_turn` reloads `getSession`, drops the unconfirmed tail and marks the turn
+    incomplete; an `ask_user`/`consent_requested` card survives a resume with its answered state;
+  - `TurnStatus.resuming` moves to `streaming` on the first replayed frame and to
+    `complete`/`awaitingAnswer`/`failed` on a tail that ends immediately.
+- **Prior art for cache tests**: the fake-store pattern in `pairing_test.dart` and the cold-start
+  `ProviderScope(overrides:)` wiring.
+
+## Out of Scope
+
+- iOS.
+- Offline composing and queued sending: a message sent with no connection fails honestly; it is
+  not queued for later.
+- Two devices resuming the same turn, or multi-writer sessions: the buffer holds the session's
+  latest turn and a second device starts a new turn exactly as today.
+- Multi-process / multi-worker server deployments: Cortex serves one uvicorn process.
+- Persisting loop events or the turn buffer in Postgres; the trace store keeps its contract.
+- Caching the Goals and Status screens (they stay live-only with their existing error states).
+- Encryption of the cache beyond the platform's app sandbox; the token is not in the cache.
+- Changing turn rendering, markdown, the design system, haptics or the consent vocabulary.
+
+## Premises
+
+| # | Premise | Command | Output | Verdict |
+|---|---|---|---|---|
+| 1 | `loop_events` stores a monotonic per-session `seq` under a unique constraint and exposes `list_events` / `max_seq`. | `grep -n "UNIQUE (session_id, seq)" migrations/007_traces.sql; grep -c "async def list_events\|async def max_seq" src/cortex/trace/repository.py` | `18:    UNIQUE (session_id, seq)`<br>`2` | Confirmed |
+| 2 | Rows land in `loop_events` for every chat turn, so it can serve as the resume log. | `grep -n "if trace_enabled and recorder is not None" src/cortex/execution/module.py; grep -n "trace_enabled: bool = Field" -A 1 src/cortex/api/schemas.py; grep -n "_sendJson('POST', 'sessions')" mobile/lib/src/api/cortex_api.dart` | `162:            if trace_enabled and recorder is not None`<br>`78:    trace_enabled: bool = Field(`<br>`79-        False, description="Enable loop-trace capture for this session"`<br>`92:    trace_enabled: bool = Field(`<br>`93-        False, description="Whether loop-trace capture is enabled"`<br>`141:    final json = await _sendJson('POST', 'sessions');` | Falsified |
+| 3 | `loop_events` payloads carry the text the user saw and keep it indefinitely. | `grep -n "_PII_FIELDS: dict" -A 9 src/cortex/trace/recorder.py; grep -n "retention_days: int = Field" -A 1 src/cortex/config/trace.py; grep -n "DELETE FROM loop_events" src/cortex/trace/repository.py` | `67:_PII_FIELDS: dict[type[LoopEvent], tuple[str, ...]] = {`<br>`68-    ThinkingEvent: ("message",),`<br>`69-    TextDeltaEvent: ("delta",),`<br>`70-    ToolResultEvent: ("output", "error"),`<br>`71-    ResponseDoneEvent: ("message",),`<br>`72-    AskUserEvent: ("question",),`<br>`73-    ConsentRequestedEvent: ("question",),`<br>`74-}`<br>`31:    retention_days: int = Field(`<br>`32-        default=30,`<br>`84:                "DELETE FROM loop_events WHERE created_at < $1",` | Falsified |
+| 4 | The app keeps no local cache of history: `shared_preferences` holds only the base URL. | `grep -rn "prefs\.\(getString\|setString\|remove\)" mobile/lib/src/storage/pairing_store.dart` | `75:    final url = prefs.getString(urlKey);`<br>`84:    await prefs.setString(urlKey, pairing.baseUrl);`<br>`91:    await prefs.remove(urlKey);` | Confirmed |
+| 5 | Offline, the app opens empty: the sessions list and the chat state are live-only providers. | `grep -n "Future<List<Session>> build" mobile/lib/src/state/providers.dart; grep -n "return const ChatState();" mobile/lib/src/state/chat_controller.dart` | `102:  Future<List<Session>> build() => ref.read(cortexApiProvider).listSessions();`<br>`37:    return const ChatState();` | Confirmed |
+| 6 | Reconnect resends the last user message as a new turn. | `grep -n "Future<void> retryLast" -A 4 mobile/lib/src/state/chat_controller.dart; grep -n "onAction: ref.read(chatProvider.notifier).retryLast" mobile/lib/src/ui/chat/chat_screen.dart` | `103:  Future<void> retryLast() async {`<br>`104-    final message = state.lastUserMessage;`<br>`105-    if (message == null \|\| message.isEmpty \|\| state.streaming) return;`<br>`106-    await send(message);`<br>`107-  }`<br>`163:                onAction: ref.read(chatProvider.notifier).retryLast,` | Confirmed |
+| 7 | SSE frames carry no `id:` and there is no resume route. | `sed -n 274,276p src/cortex/api/routes/chat.py; grep -c "resume" src/cortex/api/routes/chat.py` | `def _sse_event(event_type: str, data: dict[str, Any]) -> str:`<br>`    """Format data as an SSE event."""`<br>`    return f"event: {event_type}\ndata: {json.dumps(data)}\n\n"`<br>`0` | Confirmed |
+| 8 | The app's SSE parser already reads an `id:` field into the frame. | `grep -n "id: _id" mobile/lib/src/api/sse.dart` | `126:          id: _id,` | Confirmed |
+| 9 | A dropped connection stops the turn: the stream is iterated inline in the HTTP response and nothing detaches it. | `grep -n "async def event_generator" src/cortex/api/routes/chat.py; grep -c "create_task" src/cortex/api/routes/chat.py` | `170:    async def event_generator() -> AsyncGenerator[str, None]:`<br>`0` | Confirmed |
+| 10 | A detached background task is an existing pattern in the execution module. | `grep -n "_spawn_goal_task" -A 3 src/cortex/execution/module.py \| head -6` | `216:        self._spawn_goal_task(goal)`<br>`217-`<br>`218-        return goal`<br>`219-`<br>`--`<br>`245:            self._spawn_goal_task(goal)` | Confirmed |
+| 11 | Cortex serves the API in one uvicorn process, so a process-local buffer is visible to a reconnect. | `grep -c "workers" src/cortex/__main__.py Dockerfile docker-compose.yml` | `src/cortex/__main__.py:0`<br>`Dockerfile:0`<br>`docker-compose.yml:0` | Confirmed |
+| 12 | The user message is persisted before the answer, so a resend duplicates the conversation history. | `sed -n 214,221p src/cortex/agentic/loop.py` | `        ))`<br>`<br>`        # Persist the user message when a repository is wired`<br>`        if self._session_repository is not None:`<br>`            await self._session_repository.add_message(`<br>`                session_id, MessageRole.USER, user_message`<br>`            )` | Confirmed |
+| 13 | Unpair clears only the base URL and the token. | `grep -n "Future<void> clear" -A 5 mobile/lib/src/storage/pairing_store.dart` | `53:  Future<void> clear();`<br>`54-}`<br>`55-`<br>`56-/// Device storage: `SharedPreferences` for the URL, `FlutterSecureStorage` for`<br>`57-/// the token (Android keystore-backed).`<br>`58-class DevicePairingStore implements PairingStore {`<br>`--`<br>`89:  Future<void> clear() async {`<br>`90-    final prefs = await _prefs;`<br>`91-    await prefs.remove(urlKey);`<br>`92-    await _secure.delete(key: tokenKey);`<br>`93-  }` | Confirmed |
+| 14 | The app already has an app-resume hook where a resume attempt can ride. | `grep -n "didChangeAppLifecycleState" -A 6 mobile/lib/src/ui/home_shell.dart` | `41:  void didChangeAppLifecycleState(AppLifecycleState state) {`<br>`42-    if (state != AppLifecycleState.resumed) return;`<br>`43-    ref.read(hapticsProvider).refresh();`<br>`44-    if (ref.read(pairingProvider).value != null) {`<br>`45-      ref.read(healthProvider.notifier).refresh();`<br>`46-    }` | Confirmed |
+
+## Model
+
+### Lifecycle inventory
+
+| Entity | Moves in time? | Statechart |
+|---|---|---|
+| `Turn` (app, `TurnStatus`) | yes — status enum; this feature adds `resuming` and re-wires `disconnected` | required |
+| `Turn buffer` (server, design-time) | yes — job lifecycle with a TTL and a cap | required |
+| `History cache` (app, design-time) | yes — empty → populated → stale, cleared on unpair | required |
+| `Session` | no — `active`/`idle`/`ended` unchanged by this feature | — |
+| `Pairing` | no — paired/unpaired unchanged; unpair gains one more cleanup | — |
+| `loop_events` | no — trace store untouched | — |
+
+### Elements
+
+| ID | Kind | Code | Source |
+|---|---|---|---|
+| `ChatController` | symbol | `ChatController` | `mobile/lib/src/state/chat_controller.dart:23` |
+| `ChatState` | entity | `ChatState` | `mobile/lib/src/state/chat_state.dart:276` |
+| `Turn` | entity | `Turn` | `mobile/lib/src/state/chat_state.dart:184` |
+| `TurnStatus` | entity | `TurnStatus` | `mobile/lib/src/state/chat_state.dart:10` |
+| `SseParser` | symbol | `SseParser` | `mobile/lib/src/api/sse.dart:30` |
+| `HttpCortexApi` | symbol | `HttpCortexApi` | `mobile/lib/src/api/cortex_api.dart:82` |
+| `PairingController` | symbol | `PairingController` | `mobile/lib/src/state/providers.dart:54` |
+| `DevicePairingStore` | symbol | `DevicePairingStore` | `mobile/lib/src/storage/pairing_store.dart:58` |
+| `HomeShell` | symbol | `HomeShell` | `mobile/lib/src/ui/home_shell.dart:25` |
+| `POST /chat/stream` | route | `chat_stream` | `src/cortex/api/routes/chat.py:130` |
+| `ExecutionModule.stream_chat` | symbol | `ExecutionModule.stream_chat` | `src/cortex/execution/module.py:110` |
+| `TraceRecorder` | symbol | `TraceRecorder` | `src/cortex/trace/recorder.py:77` |
+| `loop_events` | entity | `loop_events` | `migrations/007_traces.sql:11` |
+| `GET /chat/stream/resume` | route | `chat_stream_resume` (design-time) | `src/cortex/api/routes/chat.py` (not written yet) |
+| `TurnBuffer` | entity | `TurnBuffer` (design-time) | `src/cortex/execution/` (not written yet) |
+| `HistoryCache` | entity | `HistoryCache` (design-time) | `mobile/lib/src/storage/` (not written yet) |
+
+### Flow
+
+#### A cut turn is resumed (happy path)
+
+```mermaid
+flowchart LR
+  Phone -->|POST /chat/stream| API
+  API --> TurnTask[Turn task, detached]
+  TurnTask --> Loop[Agent loop]
+  Loop -->|frames, seq 1..N| Buffer[Turn buffer]
+  Buffer -->|SSE id: seq| Phone
+  Phone -.->|connection drops| Buffer
+  TurnTask -->|keeps filling| Buffer
+  Phone -->|Reconnect: GET /chat/stream/resume?after=N| API
+  API -->|turn_id matches| Buffer
+  Buffer -->|frames seq > N, then live| Phone
+  Buffer -->|done / error| Phone
+  Phone -->|GET /sessions/{id}| API
+  API -->|persisted turns, server truth| Phone
+```
+
+#### The app opens with no connection, then the server answers
+
+```mermaid
+flowchart LR
+  Launch --> Cache[History cache]
+  Cache -->|cached sessions + turns + cachedAt| Screen[Offline / stale banner]
+  Screen -->|connection returns, request answered| Server[Cortex API]
+  Server -->|GET /sessions, GET /sessions/{id}| Screen
+  Screen -->|server truth replaces cache| Cache
+```
+
+#### No resumable turn: never invent
+
+```mermaid
+flowchart LR
+  Reconnect -->|GET /chat/stream/resume| API
+  API -->|404 no_resumable_turn| Screen[Drops unconfirmed tail]
+  Screen -->|GET /sessions/{id}| API
+  API -->|persisted history| Screen2[Turn shown incomplete, server truth only]
+```
+
+### State machines
+
+#### Turn
+
+```mermaid
+stateDiagram-v2
+  %% Turn
+  [*] --> streaming
+  streaming --> awaitingAnswer : ask_user / consent_requested
+  streaming --> complete : done
+  streaming --> incomplete : stream ends without done
+  streaming --> failed : error frame
+  streaming --> disconnected : transport failure
+  disconnected --> resuming : reconnect / app resume +
+  resuming --> streaming : first replayed frame +
+  resuming --> complete : replay ends with done +
+  resuming --> awaitingAnswer : replay halts on a question +
+  resuming --> incomplete : no_resumable_turn +
+  resuming --> failed : error frame in replay +
+  awaitingAnswer --> complete : answer sent
+  complete --> [*]
+  incomplete --> [*]
+  failed --> [*]
+  disconnected --> [*] : superseded by a new turn
+```
+
+#### Turn buffer
+
+```mermaid
+stateDiagram-v2
+  %% Turn buffer
+  [*] --> Running : POST /chat/stream starts the turn
+  Running --> Complete : terminal frame (done / error)
+  Running --> Expired : TTL or frame cap reached / superseded by a new turn
+  Complete --> Expired : TTL expires / superseded by a new turn
+  Expired --> [*]
+```
+
+#### History cache
+
+```mermaid
+stateDiagram-v2
+  %% History cache
+  [*] --> Empty
+  Empty --> Populated : save() with the pairing's baseUrl
+  Populated --> Stale : rendered with the server unreachable
+  Stale --> Populated : reconciled with server truth
+  Populated --> Empty : unpair()
+  Stale --> Empty : unpair()
+```
+
+## Design answers
+
+| # | Question | Answer | Date |
+|---|---|---|---|
+| 1 | Which approach to offline cache and stream resume? | 2026-12-28, owner in chat — "Cache + resume server (Recommended)" — local cache of sessions and the open turn plus a server-side resume contract (the existing loop_events table already stores per-session seq); reconnect resumes the cut turn without resending the user message. Client must not invent an answer it did not see; unpair clears the cache; token stays in the keystore. Scope is issue #251. | 2026-12-28 |
+
+## Further Notes
+
+- The owner's answer names `loop_events` as the existing per-session seq store. The table and its
+  seq continuity exist, but as a resume log it is falsified by Premises 2 and 3: trace rows are
+  written only for trace-enabled sessions (the app creates untraced sessions), their payloads are
+  pseudonymized by the rizzo-pii sidecar before insert, and rows are deleted after 30 days. The
+  design therefore reuses the **numbering discipline** (monotonic seq per session/turn) and puts
+  the clear-text frames of the live turn in a separate, bounded, in-memory turn buffer; the trace
+  store is untouched.
+- ADR-0032's "adds no endpoint" was a decision for ticket #236 (the client consumes the API as
+  shipped). The server resume contract is the new decision recorded in ADR-0034; no existing ADR
+  is edited.
+- The tracker allows splitting into two PRs; the phase plan carries one ticket. If the
+  implementation splits, the server resume contract lands first (its contract is what the client
+  tests fake) and each slice keeps the other's docs aligned.
