@@ -15,6 +15,7 @@ import 'package:cortex_mobile/src/platform/notifications.dart';
 import 'package:cortex_mobile/src/platform/presence.dart';
 import 'package:cortex_mobile/src/platform/share_intent.dart';
 import 'package:cortex_mobile/src/platform/unified_push.dart';
+import 'package:cortex_mobile/src/platform/voice.dart';
 import 'package:cortex_mobile/src/state/history_cache.dart';
 import 'package:cortex_mobile/src/storage/pairing_store.dart';
 import 'package:cortex_mobile/src/storage/push_subscription_store.dart';
@@ -541,6 +542,108 @@ class RecordingHapticSink implements HapticSink {
 
   @override
   Future<void> mediumImpact() async => calls.add('medium');
+}
+
+/// A recognizer whose starts, stops, cancels and events the test drives.
+class FakeVoiceRecognizer implements VoiceRecognizer {
+  FakeVoiceRecognizer();
+
+  /// Every language `start` was asked for, in order.
+  final List<VoiceLanguage> startCalls = <VoiceLanguage>[];
+  int stopCount = 0;
+  int cancelCount = 0;
+
+  /// Per-language failures `start` answers with; unset means started.
+  final Map<VoiceLanguage, VoiceFailureReason> startFailures =
+      <VoiceLanguage, VoiceFailureReason>{};
+  VoiceFailureReason? defaultStartFailure;
+  bool throwOnStart = false;
+
+  final StreamController<DictationEvent> _events =
+      StreamController<DictationEvent>.broadcast();
+
+  @override
+  Stream<DictationEvent> get events => _events.stream;
+
+  @override
+  Future<DictationStartResult> start(VoiceLanguage language) async {
+    startCalls.add(language);
+    if (throwOnStart) throw StateError('recognizer start failed');
+    final failure = startFailures[language] ?? defaultStartFailure;
+    if (failure != null) {
+      return DictationStartResult.failed(VoiceFailure(failure));
+    }
+    return const DictationStartResult.started();
+  }
+
+  @override
+  Future<void> stop() async {
+    stopCount++;
+  }
+
+  @override
+  Future<void> cancel() async {
+    cancelCount++;
+  }
+
+  @override
+  Future<void> dispose() async {
+    if (!_events.isClosed) await _events.close();
+  }
+
+  void emit(DictationEvent event) {
+    if (!_events.isClosed) _events.add(event);
+  }
+}
+
+/// A speaker whose utterances, stops and events the test drives.
+class FakeSpeaker implements Speaker {
+  FakeSpeaker();
+
+  /// Every language `speak` was asked for, in order (successful or not).
+  final List<VoiceLanguage> speakCalls = <VoiceLanguage>[];
+
+  /// The texts that actually started playing, in order.
+  final List<String> spokenTexts = <String>[];
+  int stopCount = 0;
+
+  /// Per-language failures `speak` answers with; unset means started.
+  final Map<VoiceLanguage, VoiceFailureReason> speakFailures =
+      <VoiceLanguage, VoiceFailureReason>{};
+  VoiceFailureReason? defaultSpeakFailure;
+
+  final StreamController<ReadAloudEvent> _events =
+      StreamController<ReadAloudEvent>.broadcast();
+
+  @override
+  Stream<ReadAloudEvent> get events => _events.stream;
+
+  @override
+  Future<ReadAloudStartResult> speak(String text, VoiceLanguage language) async {
+    speakCalls.add(language);
+    final failure = speakFailures[language] ?? defaultSpeakFailure;
+    if (failure != null) {
+      return ReadAloudStartResult.failed(VoiceFailure(failure));
+    }
+    spokenTexts.add(text);
+    return const ReadAloudStartResult.started();
+  }
+
+  @override
+  Future<void> stop() async {
+    stopCount++;
+  }
+
+  @override
+  Future<void> dispose() async {
+    if (!_events.isClosed) await _events.close();
+  }
+
+  void emit(ReadAloudEvent event) {
+    if (!_events.isClosed) _events.add(event);
+  }
+
+  void emitDone() => emit(const ReadAloudDone());
 }
 
 /// Serve the real mascot files to `Image.asset` in a widget test.

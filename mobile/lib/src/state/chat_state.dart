@@ -233,6 +233,13 @@ class Turn {
 
   bool get awaitingAnswer => status == TurnStatus.awaitingAnswer;
 
+  /// The answer text the read-aloud path speaks: the [TextPart]s in order,
+  /// excluding reasoning, tool output, questions, errors and done metadata.
+  String get answerMarkdown => parts
+      .whereType<TextPart>()
+      .map((part) => part.text)
+      .join('\n');
+
   /// A turn is worth rendering even with no assistant parts yet: the user's
   /// message is there.
   List<TurnPart> get visibleParts => parts;
