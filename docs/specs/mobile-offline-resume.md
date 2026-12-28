@@ -541,12 +541,11 @@ mode (16 declared functions: 1 proposed — an optional `turn_buffer` on `Execut
  src/cortex/api/routes
 ~  └── chat.py                      # MODIFIED — chat_stream via start_turn; chat_stream_resume; _sse_frame/_sse_stream; _sse_event removed
  pyproject.toml                     # MODIFIED — protected contract: execution internals private to execution
- mobile/lib/src/storage
-+  └── history_cache.dart           # NEW — cached codec, HistoryCache seam, SharedPreferencesHistoryCache, CortexCache
  mobile/lib/src/api
 ~  ├── turn_event.dart              # MODIFIED — TurnOpenedEvent, 'turn' decode
 ~  └── cortex_api.dart              # MODIFIED — TurnFrame, streamChat returns Stream<TurnFrame>, resumeTurn
  mobile/lib/src/state
++  ├── history_cache.dart           # NEW — cached codec, HistoryCache seam, SharedPreferencesHistoryCache, CortexCache
 ~  ├── chat_state.dart              # MODIFIED — TurnStatus.resuming, Turn.serverTurnId/lastSeq, ChatState.stale/cachedAt
 ~  ├── chat_controller.dart         # MODIFIED — cache-first open, resumeTurn, reconcile, seq tracking, debounced persist
 ~  └── providers.dart               # MODIFIED — historyCacheProvider, SessionsView, unpair clears cache
@@ -747,7 +746,7 @@ system the repository does not own.
 | `loop_events` | entity | `loop_events` | `migrations/007_traces.sql:11` |
 | `GET /chat/stream/resume` | route | `chat_stream_resume` (design-time) | `src/cortex/api/routes/chat.py` (not written yet) |
 | `TurnBuffer` | entity | `TurnBuffer` (design-time) | `src/cortex/execution/turns.py` (not written yet) |
-| `HistoryCache` | entity | `HistoryCache` (design-time) | `mobile/lib/src/storage/` (not written yet) |
+| `HistoryCache` | entity | `HistoryCache` | `mobile/lib/src/state/history_cache.dart:383` |
 
 ### Flow
 

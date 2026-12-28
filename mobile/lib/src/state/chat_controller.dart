@@ -10,8 +10,8 @@ import '../api/cortex_api.dart';
 import '../api/models.dart';
 import '../api/think.dart';
 import '../api/turn_event.dart';
-import '../storage/history_cache.dart';
 import 'chat_state.dart';
+import 'history_cache.dart';
 import 'providers.dart';
 
 /// The chat screen's state, driven by the stream.
@@ -318,7 +318,7 @@ class ChatController extends Notifier<ChatState> {
       onDone: () => _onDone(turn.id),
       cancelOnError: true,
     );
-    _schedulePersist();
+    unawaited(_flushPersist());
   }
 
   void _onFrame(String turnId, TurnFrame frame) {

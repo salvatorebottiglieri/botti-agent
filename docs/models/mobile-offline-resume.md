@@ -38,9 +38,9 @@ design: [`docs/design/mobile-offline-resume.md`](../design/mobile-offline-resume
 | `PairingController` | external | `mobile/lib/src/state/providers.dart` | `mobile/lib/src/state/providers.dart:61` |
 | `DevicePairingStore` | external | `mobile/lib/src/storage/pairing_store.dart` | `mobile/lib/src/storage/pairing_store.dart:58` |
 | `HomeShell` | external | `mobile/lib/src/ui/home_shell.dart` | `mobile/lib/src/ui/home_shell.dart:22` |
-| `HistoryCache` | external | `mobile/lib/src/storage/history_cache.dart` | `mobile/lib/src/storage/history_cache.dart:383` |
-| `SharedPreferencesHistoryCache` | external | `mobile/lib/src/storage/history_cache.dart` | `mobile/lib/src/storage/history_cache.dart:393` |
-| `CachedHistory` | external | `mobile/lib/src/storage/history_cache.dart` | `mobile/lib/src/storage/history_cache.dart:292` |
+| `HistoryCache` | external | `mobile/lib/src/state/history_cache.dart` | `mobile/lib/src/state/history_cache.dart:383` |
+| `SharedPreferencesHistoryCache` | external | `mobile/lib/src/state/history_cache.dart` | `mobile/lib/src/state/history_cache.dart:393` |
+| `CachedHistory` | external | `mobile/lib/src/state/history_cache.dart` | `mobile/lib/src/state/history_cache.dart:292` |
 | `POST /chat/stream` | route | `src.cortex.api.routes.chat.chat_stream` | `src/cortex/api/routes/chat.py:122` |
 | `GET /chat/stream/resume` | route | `src.cortex.api.routes.chat.chat_stream_resume` | `src/cortex/api/routes/chat.py:204` |
 | `GET /sessions/{id}` | route | `src.cortex.api.routes.sessions.get_session` | `src/cortex/api/routes/sessions.py:89` |

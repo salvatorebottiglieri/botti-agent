@@ -13,8 +13,8 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/models.dart';
-import '../state/chat_state.dart';
-import 'pairing_store.dart';
+import '../storage/pairing_store.dart';
+import 'chat_state.dart';
 
 /// The cache's pinned constants.
 abstract final class CortexCache {
@@ -468,3 +468,6 @@ class SharedPreferencesHistoryCache implements HistoryCache {
     }
   }
 }
+
+/// The device-backed history cache used by the app's bootstrap and provider.
+HistoryCache deviceHistoryCache() => SharedPreferencesHistoryCache();

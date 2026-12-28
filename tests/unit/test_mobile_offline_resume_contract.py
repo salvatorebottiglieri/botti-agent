@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
-HISTORY_CACHE = ROOT / "mobile" / "lib" / "src" / "storage" / "history_cache.dart"
+HISTORY_CACHE = ROOT / "mobile" / "lib" / "src" / "state" / "history_cache.dart"
 PROVIDERS = ROOT / "mobile" / "lib" / "src" / "state" / "providers.dart"
 CHAT_CONTROLLER = ROOT / "mobile" / "lib" / "src" / "state" / "chat_controller.dart"
 CHAT_STATE = ROOT / "mobile" / "lib" / "src" / "state" / "chat_state.dart"

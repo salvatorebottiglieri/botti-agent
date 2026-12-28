@@ -9,7 +9,7 @@ import 'package:cortex_mobile/src/api/models.dart';
 import 'package:cortex_mobile/src/state/chat_controller.dart';
 import 'package:cortex_mobile/src/state/chat_state.dart';
 import 'package:cortex_mobile/src/state/providers.dart';
-import 'package:cortex_mobile/src/storage/history_cache.dart';
+import 'package:cortex_mobile/src/state/history_cache.dart';
 import 'package:cortex_mobile/src/storage/pairing_store.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';

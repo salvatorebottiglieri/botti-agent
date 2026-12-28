@@ -6,7 +6,7 @@ import 'package:cortex_mobile/app.dart';
 import 'package:cortex_mobile/src/api/cortex_api.dart';
 import 'package:cortex_mobile/src/api/models.dart';
 import 'package:cortex_mobile/src/state/providers.dart';
-import 'package:cortex_mobile/src/storage/history_cache.dart';
+import 'package:cortex_mobile/src/state/history_cache.dart';
 import 'package:cortex_mobile/src/storage/pairing_store.dart';
 import 'package:cortex_mobile/src/ui/chat/chat_screen.dart';
 import 'package:cortex_mobile/src/ui/goals_screen.dart';

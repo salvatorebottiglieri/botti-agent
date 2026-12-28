@@ -109,12 +109,11 @@ functions exist, who owns the frames, and what every call can return, be missing
  src/cortex/api/routes
 ~  └── chat.py                      # MODIFIED — chat_stream via start_turn; chat_stream_resume; _sse_frame/_sse_stream; _sse_event removed
  pyproject.toml                     # MODIFIED — protected contract: execution internals private to execution
- mobile/lib/src/storage
-+  └── history_cache.dart           # NEW — cached codec, HistoryCache seam, SharedPreferencesHistoryCache, CortexCache
  mobile/lib/src/api
 ~  ├── turn_event.dart              # MODIFIED — TurnOpenedEvent, 'turn' decode
 ~  └── cortex_api.dart              # MODIFIED — TurnFrame, streamChat returns Stream<TurnFrame>, resumeTurn
  mobile/lib/src/state
++  ├── history_cache.dart           # NEW — cached codec, HistoryCache seam, SharedPreferencesHistoryCache, CortexCache
 ~  ├── chat_state.dart              # MODIFIED — TurnStatus.resuming, Turn.serverTurnId/lastSeq, ChatState.stale/cachedAt
 ~  ├── chat_controller.dart         # MODIFIED — cache-first open, resumeTurn, reconcile, seq tracking, debounced persist
 ~  └── providers.dart               # MODIFIED — historyCacheProvider, SessionsView, unpair clears cache
@@ -250,7 +249,7 @@ functions exist, who owns the frames, and what every call can return, be missing
     },
     {
       "kind": "add",
-      "path": "mobile/lib/src/storage/history_cache.dart",
+      "path": "mobile/lib/src/state/history_cache.dart",
       "note": "NEW — CachedTurn/CachedHistory codec, HistoryCache seam, SharedPreferencesHistoryCache, CortexCache constants"
     },
     {
@@ -854,7 +853,7 @@ abstract interface class CortexApi {
   Stream<TurnFrame> resumeTurn({required String sessionId, required String turnId, required int after}); // new
 }
 
-// mobile/lib/src/storage/history_cache.dart
+// mobile/lib/src/state/history_cache.dart
 class CachedTurn { /* turnId, serverTurnId, lastSeq, userMessage, status, reasoning, note, done, parts */ }
 class CachedHistory {
   final int version;

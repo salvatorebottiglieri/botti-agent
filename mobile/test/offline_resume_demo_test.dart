@@ -17,7 +17,7 @@ import 'package:cortex_mobile/src/api/turn_event.dart';
 import 'package:cortex_mobile/src/state/chat_controller.dart';
 import 'package:cortex_mobile/src/state/chat_state.dart';
 import 'package:cortex_mobile/src/state/providers.dart';
-import 'package:cortex_mobile/src/storage/history_cache.dart';
+import 'package:cortex_mobile/src/state/history_cache.dart';
 import 'package:cortex_mobile/src/storage/pairing_store.dart';
 import 'package:cortex_mobile/src/ui/chat/chat_screen.dart';
 import 'package:cortex_mobile/src/ui/chat/parts.dart';

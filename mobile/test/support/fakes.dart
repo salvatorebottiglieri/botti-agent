@@ -10,7 +10,8 @@ import 'package:cortex_mobile/src/api/cortex_api.dart';
 import 'package:cortex_mobile/src/api/models.dart';
 import 'package:cortex_mobile/src/api/turn_event.dart';
 import 'package:cortex_mobile/src/platform/haptics.dart';
-import 'package:cortex_mobile/src/storage/history_cache.dart';
+import 'package:cortex_mobile/src/platform/share_intent.dart';
+import 'package:cortex_mobile/src/state/history_cache.dart';
 import 'package:cortex_mobile/src/storage/pairing_store.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -95,6 +96,11 @@ class FakeCortexApi implements CortexApi {
   /// Set to fail session reads, to simulate being offline.
   CortexApiException? getSessionError;
 
+  /// How many times each session call was made.
+  int createSessionCalls = 0;
+  int endSessionCalls = 0;
+  int resumeSessionCalls = 0;
+
   /// Set to fail the sessions list, to simulate being offline.
   CortexApiException? listSessionsError;
 
@@ -105,7 +111,6 @@ class FakeCortexApi implements CortexApi {
   Completer<void>? getSessionGate;
 
   /// Call counters for the re-wire assertions.
-  int createSessionCalls = 0;
   int streamChatCalls = 0;
   int resumeCalls = 0;
   int getSessionCalls = 0;
@@ -201,12 +206,16 @@ class FakeCortexApi implements CortexApi {
   }
 
   @override
-  Future<Session> endSession(String sessionId) async =>
-      session = Session(id: sessionId, state: 'ended');
+  Future<Session> endSession(String sessionId) async {
+    endSessionCalls++;
+    return session = Session(id: sessionId, state: 'ended');
+  }
 
   @override
-  Future<Session> resumeSession(String sessionId) async =>
-      session = Session(id: sessionId, state: 'active');
+  Future<Session> resumeSession(String sessionId) async {
+    resumeSessionCalls++;
+    return session = Session(id: sessionId, state: 'active');
+  }
 
   @override
   Future<List<Goal>> listGoals() async => goals;
@@ -256,6 +265,20 @@ class FakeCortexApi implements CortexApi {
 
   @override
   void close() {}
+}
+
+/// A share platform whose pending payload the test sets; one read clears it.
+class FakeSharePlatform implements SharePlatform {
+  FakeSharePlatform({this.payload});
+
+  Map<Object?, Object?>? payload;
+
+  @override
+  Future<Map<Object?, Object?>?> takeSharedContent() async {
+    final next = payload;
+    payload = null;
+    return next;
+  }
 }
 
 /// A haptics platform whose answer the test sets.

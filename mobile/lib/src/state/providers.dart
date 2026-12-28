@@ -8,8 +8,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../api/cortex_api.dart';
 import '../api/models.dart';
 import '../platform/haptics.dart';
-import '../storage/history_cache.dart';
+import '../platform/launch_source.dart';
+import '../platform/widget_bridge.dart';
 import '../storage/pairing_store.dart';
+import 'history_cache.dart';
 
 /// Overridden at bootstrap with a [DevicePairingStore] when device storage is
 /// available, and with an in-memory store in tests.
@@ -17,10 +19,10 @@ final Provider<PairingStore> pairingStoreProvider = Provider<PairingStore>(
   (ref) => DevicePairingStore(),
 );
 
-/// The device-side history cache. Overridden at bootstrap with a
-/// [SharedPreferencesHistoryCache] and in tests with an in-memory fake.
+/// The device-side history cache. Overridden at bootstrap with the
+/// device-backed cache and in tests with an in-memory fake.
 final Provider<HistoryCache> historyCacheProvider = Provider<HistoryCache>(
-  (ref) => SharedPreferencesHistoryCache(),
+  (ref) => deviceHistoryCache(),
 );
 
 /// The paired server and token, or null when unpaired.
@@ -56,6 +58,16 @@ final Provider<ConnectionTester> connectionTesterProvider = Provider<ConnectionT
 
 /// Haptics, gated on the system setting.
 final Provider<Haptics> hapticsProvider = Provider<Haptics>((ref) => Haptics());
+
+/// The launcher shortcut source; overridden with a fake in tests.
+final Provider<LaunchSource> launchSourceProvider = Provider<LaunchSource>(
+  (ref) => const SystemLaunchSource(),
+);
+
+/// The home-widget bridge; overridden with a fake in tests.
+final Provider<WidgetBridge> widgetBridgeProvider = Provider<WidgetBridge>(
+  (ref) => const SystemWidgetBridge(),
+);
 
 /// The reads and writes of the pairing.
 class PairingController extends AsyncNotifier<Pairing?> {
