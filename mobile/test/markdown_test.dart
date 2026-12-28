@@ -145,4 +145,46 @@ void main() {
       expect(spans.whereType<MdCodeSpan>().single.text, '**not bold**');
     });
   });
+
+  group('plain text', () {
+    test('markdownToPlainText strips markers and keeps the words', () {
+      const source = '# Title\n\n'
+          'A **bold** and *soft* line with `code` and [a link](https://example.com/x).\n'
+          'Second line.\n\n'
+          '- first item\n'
+          '- second **item**\n\n'
+          '> quoted line\n'
+          '> another line\n\n'
+          '```dart\n'
+          'final x = 1;\n'
+          '```';
+      final plainText = markdownToPlainText(source);
+      expect(
+        plainText,
+        'Title\n\n'
+        'A bold and soft line with code and a link.\n'
+        'Second line.\n\n'
+        'first item\n'
+        'second item\n\n'
+        'quoted line\n'
+        'another line\n\n'
+        'final x = 1;',
+      );
+      // The URL and the markdown markers are never spoken.
+      expect(plainText.contains('https://'), isFalse);
+      expect(plainText.contains('**'), isFalse);
+      expect(plainText.contains('`'), isFalse);
+    });
+
+    test('markdownToPlainText keeps malformed markers literal', () {
+      const source = 'An **open bold and *open emphasis and `open code\n\n'
+          '```python\n'
+          'print("half';
+      expect(
+        markdownToPlainText(source),
+        'An **open bold and *open emphasis and `open code\n\nprint("half',
+      );
+      expect(markdownToPlainText(''), '');
+    });
+  });
 }

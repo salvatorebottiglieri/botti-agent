@@ -9,6 +9,7 @@ import '../api/cortex_api.dart';
 import '../api/models.dart';
 import '../platform/haptics.dart';
 import '../platform/launch_source.dart';
+import '../platform/voice.dart';
 import '../platform/widget_bridge.dart';
 import '../storage/pairing_store.dart';
 
@@ -51,6 +52,21 @@ final Provider<ConnectionTester> connectionTesterProvider = Provider<ConnectionT
 
 /// Haptics, gated on the system setting.
 final Provider<Haptics> hapticsProvider = Provider<Haptics>((ref) => Haptics());
+
+/// Speech recognition over the Android bridge; overridden with a fake in tests.
+final Provider<VoiceRecognizer> voiceRecognizerProvider =
+    Provider<VoiceRecognizer>((ref) {
+  final recognizer = PlatformVoiceRecognizer();
+  ref.onDispose(recognizer.dispose);
+  return recognizer;
+});
+
+/// Text-to-speech over the Android bridge; overridden with a fake in tests.
+final Provider<Speaker> speakerProvider = Provider<Speaker>((ref) {
+  final speaker = PlatformSpeaker();
+  ref.onDispose(speaker.dispose);
+  return speaker;
+});
 
 /// The launcher shortcut source; overridden with a fake in tests.
 final Provider<LaunchSource> launchSourceProvider = Provider<LaunchSource>(
