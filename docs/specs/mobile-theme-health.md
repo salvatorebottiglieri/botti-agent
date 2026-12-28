@@ -241,3 +241,8 @@ What the mockup shows:
 - **Delta — component history:** Status before (one snapshot, dark) and after (muted caption line per component from the second check: `stable healthy for 5 checks · 1 ms faster`, `last change: unhealthy → healthy, 1 check ago · 38 ms slower`, caption omitted for a single sample), at 375 dp.
 - **Delta — persisted theme:** cold start after choosing light before (opens dark) and after (first frame already light, status-bar icons dark, `cortex.theme_mode` read before `runApp`, switch on), 375 dp.
 - **Edge-case panels:** loading (`Asking your Cortex how it is…`), error card with history preserved, first check with no caption, server reporting no components, 320 dp long-name/large-text wrap in both themes.
+
+## Tickets
+
+- #266 — Persist the theme choice and apply it from the first frame. Blocked by: none. Covers the theme store seam (shared preferences `cortex.theme_mode`), reading the value at bootstrap before the first frame, toggle/save with dark fallback, theme survival across unpairing, overlay-style brightness following the theme, and tests.
+- #267 — Show per-component health history in Status. Blocked by: none. Covers the in-memory per-component sample buffer (last 12 checks), recording on successful `/health` answers only, clearing on pairing change, the `stable` / last-change / latency-delta caption under `ComponentRow` using design tokens, and tests.
