@@ -477,6 +477,36 @@ same Android voice bridge and injected Dart seam, and one feature demo exercises
 
 nessuna domanda aperta — l'issue #253 e il piano approvato fissano ambito e vincoli; tutte le
 scelte di design restano dentro il piano approvato e sono registrate in questa spec (L-007).
+## Traceability
+
+The acceptance criteria are pinned at the app seam by the Dart suite
+(`mobile/test/voice_test.dart`, `mobile/test/markdown_test.dart`), which the `mobile` CI job
+runs with `flutter test`. The workflow harness's `check_traceability.py` guard (not vendored in
+this repository) resolves Python test nodeids only, so the resolvable check named in each row is
+the Python contract test in `tests/unit/test_mobile_voice_contract.py`: it reads this table and
+asserts that every Dart test named here exists as a `testWidgets(...)`/`test(...)` in the file
+named beside it, and that CI runs `flutter test` on the mobile suite. AC-3, AC-9 and AC-10 are
+also verified directly in Python, where the Android manifest, the Kotlin/Dart channel and
+permission contract, the dependency set and the absence of server voice code can be read from
+the repository files (no Dart test can read the Kotlin source or the server tree).
+
+| RF | Tests | Mobile test (Dart, run by the `mobile` CI job) | NFR |
+|---|---|---|---|
+| AC-1 | `tests/unit/test_mobile_voice_contract.py::test_the_acceptance_criterion_names_a_mobile_test_that_exists[AC-1]` | `mobile/test/voice_test.dart` — "the mic starts dictation and partial text updates the field preserving the prefix"; `mobile/test/voice_test.dart` — "a final transcript stays in the field until Send and Send sends once"; `mobile/test/voice_test.dart` — "tapping Stop keeps the transcript" | — |
+| AC-2 | `tests/unit/test_mobile_voice_contract.py::test_the_acceptance_criterion_names_a_mobile_test_that_exists[AC-2]` | `mobile/test/voice_test.dart` — "a manual edit cancels dictation and keeps the edit"; `mobile/test/voice_test.dart` — "an empty or failed dictation restores the prefix"; `mobile/test/voice_test.dart` — "dictation works while streaming and Send stays gated" | — |
+| AC-3 | `tests/unit/test_mobile_voice_contract.py::test_manifest_declares_record_audio_and_voice_queries`, `tests/unit/test_mobile_voice_contract.py::test_permission_is_requested_only_from_the_mic_start_path`, `tests/unit/test_mobile_voice_contract.py::test_the_acceptance_criterion_names_a_mobile_test_that_exists[AC-3]` | `mobile/test/voice_test.dart` — "no recognizer shows a notice and leaves the composer usable"; `mobile/test/voice_test.dart` — "permission denied shows a notice and leaves the composer usable"; `mobile/test/voice_test.dart` — "unsupported locale shows a notice after trying fallbacks" | — |
+| AC-4 | `tests/unit/test_mobile_voice_contract.py::test_the_acceptance_criterion_names_a_mobile_test_that_exists[AC-4]` | `mobile/test/voice_test.dart` — "Italian device locale recognizes Italian and English recognizes English"; `mobile/test/voice_test.dart` — "other device locales fall back English then Italian"; `mobile/test/voice_test.dart` — "voiceLanguageOrder follows Italian, English and fallback order" | — |
+| AC-5 | `tests/unit/test_mobile_voice_contract.py::test_the_acceptance_criterion_names_a_mobile_test_that_exists[AC-5]` | `mobile/test/voice_test.dart` — "read aloud appears only on complete turns with answer text including history"; `mobile/test/voice_test.dart` — "read aloud never plays on its own when a turn completes" | — |
+| AC-6 | `tests/unit/test_mobile_voice_contract.py::test_the_acceptance_criterion_names_a_mobile_test_that_exists[AC-6]` | `mobile/test/voice_test.dart` — "tapping read aloud speaks only the plain answer text"; `mobile/test/voice_test.dart` — "Stop silences read aloud and returns the control"; `mobile/test/voice_test.dart` — "only one utterance plays at a time"; `mobile/test/voice_test.dart` — "a new turn or clear stops read aloud"; `mobile/test/voice_test.dart` — "leaving or disposing the chat stops read aloud"; `mobile/test/voice_test.dart` — "dictation and read aloud stop each other"; `mobile/test/markdown_test.dart` — "markdownToPlainText strips markers and keeps the words" | — |
+| AC-7 | `tests/unit/test_mobile_voice_contract.py::test_the_acceptance_criterion_names_a_mobile_test_that_exists[AC-7]` | `mobile/test/voice_test.dart` — "missing TTS engine shows a notice and does not speak"; `mobile/test/voice_test.dart` — "unsupported TTS language shows a notice and does not speak" | — |
+| AC-8 | `tests/unit/test_mobile_voice_contract.py::test_the_acceptance_criterion_names_a_mobile_test_that_exists[AC-8]` | `mobile/test/voice_test.dart` — "voice controls are at least 48 dp with semantics labels"; `mobile/test/voice_test.dart` — "voice controls fit at 320 dp and text scale 2.0" | — |
+| AC-9 | `tests/unit/test_mobile_voice_contract.py::test_voice_channel_contract_agrees_between_kotlin_and_dart`, `tests/unit/test_mobile_voice_contract.py::test_mobile_ci_runs_analyze_test_and_build_apk`, `tests/unit/test_mobile_voice_contract.py::test_the_acceptance_criterion_names_a_mobile_test_that_exists[AC-9]` | `mobile/test/voice_test.dart` — "voiceLanguageOrder follows Italian, English and fallback order"; `mobile/test/voice_test.dart` — "composeDictationText keeps the prefix and joins with one space"; `mobile/test/voice_test.dart` — "voiceFailureMessage names every failure reason" | — |
+| AC-10 | `tests/unit/test_mobile_voice_contract.py::test_no_server_voice_route_or_new_dart_dependency`, `tests/unit/test_mobile_voice_contract.py::test_manifest_declares_record_audio_and_voice_queries`, `tests/unit/test_mobile_voice_contract.py::test_the_acceptance_criterion_names_a_mobile_test_that_exists[AC-10]` | - | — |
+
+No `N-n` row is referenced: phase 3 is skipped by the approved plan, so the spec carries no
+`### System invariants` table; the design's contracts and their exits are the phase-5 artefact
+(`docs/design/mobile-voice.md`).
+
 ## Approvals
 
 | Target | Approved | Digest | Signature |
