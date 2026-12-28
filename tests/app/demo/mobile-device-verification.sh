@@ -25,7 +25,9 @@ Modes:
   live [--base-url URL] [--token TOKEN] [--fixture]
                             Drive the client's HTTP/SSE sequence against a live
                             Cortex (default http://127.0.0.1:8000, or
-                            CORTEX_BASE_URL / CORTEX_TOKEN). With --fixture, boot
+                            CORTEX_BASE_URL / CORTEX_TOKEN). Goal polling is
+                            bounded by CORTEX_GOAL_TIMEOUT_S (default 120 s,
+                            capped at 600 s). With --fixture, boot
                             the real FastAPI app with a fake in-memory pool and a
                             scripted execution module on an ephemeral local port
                             and run the deterministic event matrix.
@@ -304,35 +306,55 @@ COMMON_CHECKS = [
 M_TEXT = "matrix: text turn -> thinking/text then done"
 M_TOOL = "matrix: tool turn -> tool_start + tool_done same call id"
 M_CONSENT_OPTIONS = "matrix: consent options == CONSENT_OPTIONS"
-M_CONSENT_APPROVE = 'matrix: consent answer "approve"'
-M_CONSENT_SESSION = 'matrix: consent answer "approve for this session"'
-M_CONSENT_DENY = 'matrix: consent answer "deny"'
 M_ASK = "matrix: ask_user -> question + options, reply completes turn"
 M_ERROR = "matrix: error frame -> session stays usable, retry succeeds"
 M_SESSION = "matrix: session end/resume -> ended then resume 404"
 M_GOAL = "matrix: goal create + poll -> terminal status"
 
-MATRIX_CHECKS = [
-    M_TEXT,
-    M_TOOL,
-    M_CONSENT_OPTIONS,
-    M_CONSENT_APPROVE,
-    M_CONSENT_SESSION,
-    M_CONSENT_DENY,
-    M_ASK,
-    M_ERROR,
-    M_SESSION,
-    M_GOAL,
-]
 
-TEXT_MSG = "mobile-verify text turn"
-TOOL_MSG = "mobile-verify tool turn"
-CONSENT_REQ_MSG = "mobile-verify consent request"
-ASK_MSG = "mobile-verify ask user"
-ANSWER_MSG = "mobile-verify answer: Option A"
-ERROR_MSG = "mobile-verify trigger error"
-RETRY_MSG = "mobile-verify retry"
-LIVE_MESSAGE = "mobile-verify: reply with the single word ok"
+def consent_answer_check(label: str) -> str:
+    return f'matrix: consent answer "{label}"'
+
+
+def matrix_checks(consent_options: list[str]) -> list[str]:
+    """Matrix rows; consent answer rows follow the runtime CONSENT_OPTIONS tuple."""
+    return [
+        M_TEXT,
+        M_TOOL,
+        M_CONSENT_OPTIONS,
+        *(consent_answer_check(label) for label in consent_options),
+        M_ASK,
+        M_ERROR,
+        M_SESSION,
+        M_GOAL,
+    ]
+
+
+DEFAULT_GOAL_TIMEOUT_S = 120.0
+MAX_GOAL_TIMEOUT_S = 600.0
+
+
+def goal_poll_timeout_s() -> float:
+    raw = os.environ.get("CORTEX_GOAL_TIMEOUT_S", "").strip()
+    if not raw:
+        return DEFAULT_GOAL_TIMEOUT_S
+    try:
+        value = float(raw)
+    except ValueError:
+        return DEFAULT_GOAL_TIMEOUT_S
+    if value <= 0:
+        return DEFAULT_GOAL_TIMEOUT_S
+    return min(value, MAX_GOAL_TIMEOUT_S)
+
+
+TEXT_MSG = "mobile-verify-text turn"
+TOOL_MSG = "mobile-verify-tool turn"
+CONSENT_REQ_MSG = "mobile-verify-consent request"
+ASK_MSG = "mobile-verify-ask user"
+ANSWER_MSG = "mobile-verify-answer: Option A"
+ERROR_MSG = "mobile-verify-trigger error"
+RETRY_MSG = "mobile-verify-retry"
+LIVE_MESSAGE = "mobile-verify-reply with the single word ok"
 
 
 class Results:
@@ -1069,6 +1091,8 @@ def run_checks(
                 )
 
             if fixture_mode:
+                from cortex.shared.access import parse_consent_reply
+
                 # Matrix: text turn (the common turn above is the text turn)
                 text_frames = initial_frames or []
                 text_names = frame_names(text_frames)
@@ -1106,15 +1130,13 @@ def run_checks(
                         f"tool={tool_name}; call_id={call_id}; paired={paired}",
                     )
 
-                # Matrix: consent options and each exact label in separate turns
+                # Matrix: consent options and every runtime CONSENT_OPTIONS label in separate turns
                 all_options_ok = True
                 first_options: list[str] | None = None
-                label_rows = [
-                    ("approve", M_CONSENT_APPROVE, "approve"),
-                    ("approve for this session", M_CONSENT_SESSION, "approve_session"),
-                    ("deny", M_CONSENT_DENY, "deny"),
-                ]
-                for label, row_name, expected_decision in label_rows:
+                for label in consent_options:
+                    row_name = consent_answer_check(label)
+                    expected = parse_consent_reply(label)
+                    expected_decision = expected.value if expected is not None else "unknown"
                     _response, request_frames, error = stream_turn(
                         client, token, sid, CONSENT_REQ_MSG
                     )
@@ -1291,7 +1313,7 @@ def run_checks(
             # Poll GET /goals/{id} to terminal status
             if goal_id:
                 last_status = "unknown"
-                deadline = time.monotonic() + 60.0
+                deadline = time.monotonic() + goal_poll_timeout_s()
                 try:
                     while time.monotonic() < deadline:
                         goal_polls += 1
@@ -1368,7 +1390,9 @@ def run_checks(
     finally:
         client.close()
 
-    expected = list(COMMON_CHECKS) + (list(MATRIX_CHECKS) if fixture_mode else [])
+    expected = list(COMMON_CHECKS) + (
+        matrix_checks(consent_options) if fixture_mode else []
+    )
     for name in expected:
         if name not in results.names:
             results.add(name, False, "not run: prerequisite failed")
@@ -1398,7 +1422,9 @@ def main(argv: list[str]) -> int:
             if token:
                 message = message.replace(token, "<redacted>")
             results.add("live runner", False, f"unexpected error: {type(exc).__name__}: {message}")
-            expected = list(COMMON_CHECKS) + (list(MATRIX_CHECKS) if fixture else [])
+            expected = list(COMMON_CHECKS) + (
+                matrix_checks(consent_options) if fixture else []
+            )
             for name in expected:
                 if name not in results.names:
                     results.add(name, False, "not run: runner error")
@@ -1418,7 +1444,7 @@ def main(argv: list[str]) -> int:
                 tmpdir.cleanup()
 
     title = "live --fixture" if fixture else "live"
-    print(results.render(title))
+    print(results.render(f"{title} ({base_url})"))
     return 0 if results.ok else 1
 
 

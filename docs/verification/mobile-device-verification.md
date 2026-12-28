@@ -127,14 +127,14 @@ blocks are printed by the script and pasted here verbatim.
 
 ### `tests/app/demo/mobile-device-verification.sh live --fixture`
 
-### Automated run — live --fixture — 2026-12-28 13:03 UTC
+### Automated run — live --fixture (http://127.0.0.1:55647) — 2026-12-28 13:26 UTC
 
 | Check | Result | Evidence |
 |---|---|---|
 | GET /health (no token) -> 200 components + version | PASS | HTTP 200; components=database,mqtt,llm; version=0.1.0 |
 | GET /sessions?limit=20 (no token) -> 401 | PASS | HTTP 401 |
 | GET /sessions?limit=20 (with token) -> 200 | PASS | HTTP 200; sessions=0 |
-| POST /sessions -> id | PASS | HTTP 200; id=c32df75c-e97e-4b5f-88c5-66651f450711 |
+| POST /sessions -> id | PASS | HTTP 200; id=91c798fe-3ac9-47ee-9db1-8e52544c1414 |
 | POST /sessions/{id}/resume -> 200 | PASS | HTTP 200; state=active |
 | POST /chat/stream -> SSE framing + done fields | PASS | HTTP 200; frames=thinking,text,text,done; done_fields=final_message,tool_calls,iterations; iterations=1 |
 | matrix: text turn -> thinking/text then done | PASS | frames=thinking,text,text,done; done_fields=final_message,tool_calls,iterations |
@@ -147,7 +147,7 @@ blocks are printed by the script and pasted here verbatim.
 | matrix: error frame -> session stays usable, retry succeeds | PASS | error_code=max_iterations; retry_done=True; same_session=True |
 | GET /sessions/{id}?limit=50 -> 200 messages list | PASS | HTTP 200; messages=23 |
 | POST /sessions/{id}/end -> state ended | PASS | HTTP 200; state=ended |
-| POST /goals (mobile-verify-) -> id | PASS | HTTP 200; id=33fb32a7-8567-451c-b1e1-0ee4c86d591a; description=mobile-verify-fixture-1798463034 |
+| POST /goals (mobile-verify-) -> id | PASS | HTTP 200; id=90add9f1-4843-4482-816c-26be6e137c31; description=mobile-verify-fixture-1798464402 |
 | GET /goals/{id} poll -> terminal status | PASS | terminal=completed; polls=2; last_status=running |
 | POST /sessions/{id}/resume after end -> 404 (terminal) | PASS | HTTP 404; state=ended |
 | matrix: session end/resume -> ended then resume 404 | PASS | resume_200=True; end_state=ended; resume_after_end=404 |
@@ -185,6 +185,8 @@ token and the live instance are available, run:
 CORTEX_BASE_URL=http://100.84.179.16:8000 CORTEX_TOKEN=<token> \
   tests/app/demo/mobile-device-verification.sh live
 ```
+
+Goal polling is bounded by `CORTEX_GOAL_TIMEOUT_S` seconds (default 120, capped at 600).
 
 ## Closing step
 

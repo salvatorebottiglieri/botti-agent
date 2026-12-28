@@ -402,11 +402,35 @@ def test_live_unreachable_base_url_exits_nonzero_and_never_prints_token():
     assert "| FAIL |" in output, "unreachable live run must report FAIL rows"
 
 
+def test_live_env_base_url_and_token_are_used_without_printing_token():
+    assert SCRIPT.is_file(), f"missing required script: {SCRIPT}"
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    base_url = f"http://127.0.0.1:{port}"
+    sentinel = "ctx_env_sentinel_secret_do_not_print_a7c2"
+    result = _run_script(
+        ["live"],
+        env={"CORTEX_BASE_URL": base_url, "CORTEX_TOKEN": sentinel},
+        timeout=30,
+    )
+    output = result.stdout + result.stderr
+    assert result.returncode != 0, "live against a closed env port must exit non-zero"
+    assert base_url in output, (
+        "live output must name the CORTEX_BASE_URL it resolved"
+    )
+    assert sentinel not in output, "script printed the CORTEX_TOKEN sentinel"
+    assert "Bearer" not in output and "Authorization" not in output
+    assert "| Check | Result | Evidence |" in output, "missing markdown result block"
+    assert "| FAIL |" in output, "unreachable live run must report FAIL rows"
+
+
 def test_help_and_unknown_args():
     assert SCRIPT.is_file(), f"missing required script: {SCRIPT}"
     help_result = _run_script(["--help"], timeout=15)
     assert help_result.returncode == 0
     assert "preflight" in help_result.stdout and "live" in help_result.stdout
+    assert "CORTEX_GOAL_TIMEOUT_S" in help_result.stdout
     bad_mode = _run_script(["not-a-mode"], timeout=15)
     assert bad_mode.returncode != 0
     bad_args = _run_script(["live", "--not-a-flag"], timeout=15)

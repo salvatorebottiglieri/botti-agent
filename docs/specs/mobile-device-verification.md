@@ -81,8 +81,9 @@ checked without a phone. No change to the app, the server, or any route.
      `tool_calls`, `iterations`), `GET /sessions/{id}?limit=50`, `POST /sessions/{id}/end`,
      `POST /sessions/{id}/resume`, `POST /goals`, `GET /goals/{id}` polled to a terminal status
      (`completed`/`failed`) — against `--base-url` + `--token` (`CORTEX_BASE_URL`,
-     `CORTEX_TOKEN`), default `http://127.0.0.1:8000`. Every artefact it creates is prefixed
-     `mobile-verify-`, and the session it opens is ended at the end.
+     `CORTEX_TOKEN`), default `http://127.0.0.1:8000`, with goal polling bounded by
+     `CORTEX_GOAL_TIMEOUT_S` (default 120 s, capped at 600 s). Every artefact it creates
+     is prefixed `mobile-verify-`, and the session it opens is ended at the end.
    - `live --fixture`: boots the real FastAPI app with a fake in-memory pool and a scripted LLM
      (the shape of `tests/app/demo/admin-panel-server.py`) and runs the deterministic matrix
      without touching the owner's data or credentials: a text turn, `tool_start`/`tool_done`, a
@@ -296,6 +297,6 @@ The states are documented outcomes in the checklist's results table, not code en
 | AC-1 | `tests/unit/test_mobile_device_verification.py::test_checklist_covers_every_scope_item` | — |
 | AC-2 | `tests/unit/test_mobile_device_verification.py::test_checklist_results_table_closing_step_and_automated_block` | — |
 | AC-3 | `tests/unit/test_mobile_device_verification.py::test_preflight_with_stub_flutter_runs_ci_commands_and_hashes_apk`, `tests/unit/test_mobile_device_verification.py::test_preflight_fails_when_flutter_test_fails` | — |
-| AC-4 | `tests/unit/test_mobile_device_verification.py::test_live_fixture_end_to_end_matrix_and_markdown_block`, `tests/unit/test_mobile_device_verification.py::test_live_unreachable_base_url_exits_nonzero_and_never_prints_token` | — |
+| AC-4 | `tests/unit/test_mobile_device_verification.py::test_live_fixture_end_to_end_matrix_and_markdown_block`, `tests/unit/test_mobile_device_verification.py::test_live_unreachable_base_url_exits_nonzero_and_never_prints_token`, `tests/unit/test_mobile_device_verification.py::test_live_env_base_url_and_token_are_used_without_printing_token` | — |
 | AC-5 | `tests/unit/test_mobile_device_verification.py::test_live_fixture_end_to_end_matrix_and_markdown_block` | — |
 | AC-6 | `tests/unit/test_mobile_device_verification.py::test_checklist_results_table_closing_step_and_automated_block` | — |
