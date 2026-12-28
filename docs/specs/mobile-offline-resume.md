@@ -489,6 +489,10 @@ informational for readers and pinned mechanically by that contract test.
 | AC-10 | `tests/unit/test_mobile_offline_resume_contract.py::test_no_resumable_turn_reconciles_from_history` | `mobile/test/chat_turn_test.dart` — "no_resumable_turn reconciles from history"; `mobile/test/api_client_test.dart` — "resumeTurn 404 no_resumable_turn carries the code before any event" | N-15 |
 | AC-11 | `tests/unit/test_mobile_offline_resume_contract.py::test_question_cards_survive_resume_and_app_resume_fires_once` | `mobile/test/chat_turn_test.dart` — "an answered ask card survives a resume"; "app resume attempts the resume once"; "app resume offline leaves the reconnect banner" | N-14, N-17 |
 
+## Delivery
+
+- #251 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/275 · Model: docs/models/mobile-offline-resume.md · Mutation: mobile-offline-resume-mutation
+
 ## Program Design
 
 _CLASSIFY: feature — a new server-side execution seam (turn buffer + resume route) and a new
