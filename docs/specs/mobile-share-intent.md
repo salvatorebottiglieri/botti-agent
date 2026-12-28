@@ -34,6 +34,43 @@ Approved: 2026-12-28, owner in chat — "Approva piani, review suggerito (Recomm
 | Decision | med |
 | Approved | 2026-12-28, owner in chat — "Approva piani, review suggerito (Recommended)" |
 
+## Product review
+
+Decision: **run** — the feature adds UI: a new way into the app (Android's share sheet), a composer
+state it does not have today (prefilled text the user did not type), and a notice on the pairing
+screen.
+
+Mockup: `.scratch/product-review/mobile-share-intent/index.html` (self-contained HTML, no JS, no
+images, no SVG; palette and geometry from `mobile/lib/design/tokens.dart`, the app's dark ramp, and
+its spacing/radii).
+
+The mockup renders the problem card, the success criteria — a group per persona in the user stories
+(paired Cortex user, unpaired Cortex user, maintainer) plus the edge-case states (ignored share, no
+loading state, missing channel / unpaired, long content, 320 dp at text scale 2.0) — and ten
+wireframe panels: (1) the Android share sheet with Cortex among the targets, (2) a shared URL
+prefilled in the composer with the cursor at the end and Send enabled, (3) a long shared note
+clamped to the field's five lines, (4) a share during a streaming turn with Send disabled, (5) a
+share into an ended session before/after, (6) a share into an idle session before/after, (7) a
+second share replacing a typed draft before/after, (8) the unpaired pairing screen with the waiting
+notice, (9) an ignored share (wrong type or blank) leaving the screen unchanged, and (10) the edge
+states: the first frame before the platform read answers, 320 dp at text scale 2.0 with a long URL,
+and a share arriving while the Goals tab is open landing on Chat.
+
+Product decisions taken here (copy and placement, inside the approved plan; L-007):
+
+- The waiting notice is one `CortexBanner` in the info tone at the top of the pairing screen, above
+  the mascot: “The text you shared is waiting. Pair Cortex and it lands in your composer.” No action
+  button — Pair is already on the screen.
+- No toast, snackbar, chip or “shared” mark: the prefilled field is the feedback.
+- An ignored share says nothing: a body the app never accepted is not an outcome worth a banner.
+- A second share replaces what is in the field, with no confirmation dialog.
+- No new button: the existing send control is the only action, and there is no “send shared text”
+  shortcut anywhere in the app.
+- No loading indicator for the drain: the normal screen is the loading state.
+- Sessions, Goals, Status, the consent card and the ask-user card are unchanged.
+
+No owner question is open: this review fixes copy and placement only.
+
 ## Problem Statement
 
 The Android client has one entry point — `MAIN`/`LAUNCHER`, and nothing else (P1) — so text and
