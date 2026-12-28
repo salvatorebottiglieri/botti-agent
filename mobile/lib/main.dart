@@ -8,11 +8,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app.dart';
+import 'src/state/notifications_bootstrap.dart';
 import 'src/state/providers.dart';
 import 'src/state/history_cache.dart';
 import 'src/storage/pairing_store.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
+  if (isUnifiedPushBackground(args)) {
+    await runUnifiedPushBackground();
+    return;
+  }
   WidgetsFlutterBinding.ensureInitialized();
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   SystemChrome.setSystemUIOverlayStyle(

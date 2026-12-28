@@ -87,7 +87,12 @@ def test_manifest_offers_cortex_in_the_share_sheet_for_text_plain() -> None:
         element.get(f"{ANDROID}name")
         for element in manifest.findall("uses-permission")
     ]
-    assert permissions == ["android.permission.INTERNET"], permissions
+    # The share entry adds no permission of its own: the only ones are the
+    # network permission and the notifications permission (#260).
+    assert permissions == [
+        "android.permission.INTERNET",
+        "android.permission.POST_NOTIFICATIONS",
+    ], permissions
 
 
 def test_channel_contract_agrees_between_kotlin_and_dart() -> None:

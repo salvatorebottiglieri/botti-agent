@@ -106,7 +106,7 @@ layers = [
     "cortex.agentic",
     "cortex.services",
     "cortex.hostaccess",
-    "cortex.sessions : cortex.memory : cortex.validation : cortex.goals : cortex.minions : cortex.rules : cortex.learning",
+    "cortex.sessions : cortex.memory : cortex.validation : cortex.goals : cortex.minions : cortex.rules : cortex.learning : cortex.notifications",
     "cortex.events : cortex.llm : cortex.tools : cortex.db",
     "cortex.config : cortex.logging : cortex.safety",
     "cortex.shared",
@@ -209,6 +209,15 @@ protected_modules = ["cortex.goals.repository"]
 allowed_importers = ["cortex.goals", "cortex.main", "cortex.cli"]
 
 [[tool.importlinter.contracts]]
+name = "notifications internals are private to notifications"
+type = "protected"
+protected_modules = [
+    "cortex.notifications.repository",
+    "cortex.notifications.publisher",
+]
+allowed_importers = ["cortex.notifications", "cortex.main", "cortex.cli"]
+
+[[tool.importlinter.contracts]]
 name = "trace internals are private to trace"
 type = "protected"
 protected_modules = [
@@ -254,6 +263,7 @@ forbidden_modules = [
     "cortex.main",
     "cortex.memory",
     "cortex.minions",
+    "cortex.notifications",
     "cortex.rules",
     "cortex.safety",
     "cortex.services",
@@ -278,6 +288,7 @@ source_modules = [
     "cortex.execution",
     "cortex.interaction",
     "cortex.main",
+    "cortex.notifications",
     "cortex.services",
     "cortex.tools",
     "cortex.trace",

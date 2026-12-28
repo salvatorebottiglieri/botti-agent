@@ -143,7 +143,7 @@ presses Send. Nothing is sent by the share itself — sending is a model call an
 
 ## Acceptance
 
-- [ ] AC-1: `text/plain` shares list Cortex — the manifest puts an `ACTION_SEND` + `CATEGORY_DEFAULT` + `text/plain` filter on the exported `singleTop` `MainActivity`, and `INTERNET` is still the only permission.
+- [ ] AC-1: `text/plain` shares list Cortex — the manifest puts an `ACTION_SEND` + `CATEGORY_DEFAULT` + `text/plain` filter on the exported `singleTop` `MainActivity`, and the share entry adds no permission (`INTERNET` and notifications' `POST_NOTIFICATIONS` are the only ones).
 - [ ] AC-2: the channel contract — Android answers `cortex/share` → `takeSharedContent` with `{mimeType, text}` taken from `ACTION_SEND` (`intent.type`, `EXTRA_TEXT`) and clears the pending share on that answer; the Kotlin and Dart halves name the same channel, method and keys.
 - [ ] AC-3: the prefill — a `text/plain` share fills the composer with the text verbatim (a URL keeps its query and fragment), leaves the cursor at the end, does not open the keyboard, enables Send and selects the Chat tab.
 - [ ] AC-4: never auto-send — the share creates no session and calls no `POST /chat/stream`; only the Send button (or the keyboard's submit) starts a turn.
@@ -288,7 +288,7 @@ review ends up behind the keyboard.
 `launchMode="singleTop"` and `taskAffinity=""` stay as they are (P3). *Why:* the manifest filter
 is what puts Cortex in the share sheet at all (P1: it is not there today), and `singleTop` is what
 delivers a share to the running activity through `onNewIntent` instead of starting a second
-instance over a live stream. No permission is added; `INTERNET` stays the only one.
+instance over a live stream. No permission is added by the share entry; `INTERNET` and notifications' `POST_NOTIFICATIONS` are the only ones.
 
 **D13 — The server is untouched.** No route, no field, no frame; nothing in `src/` mentions
 sharing (P16). The shared text becomes an ordinary message through `POST /chat/stream`.

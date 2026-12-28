@@ -14,10 +14,12 @@ import 'package:cortex_mobile/design/theme.dart';
 import 'package:cortex_mobile/src/api/cortex_api.dart';
 import 'package:cortex_mobile/src/api/models.dart';
 import 'package:cortex_mobile/src/api/turn_event.dart';
+import 'package:cortex_mobile/src/platform/notifications.dart';
 import 'package:cortex_mobile/src/state/chat_controller.dart';
 import 'package:cortex_mobile/src/state/chat_state.dart';
 import 'package:cortex_mobile/src/state/providers.dart';
 import 'package:cortex_mobile/src/state/history_cache.dart';
+import 'package:cortex_mobile/src/state/notification_center.dart';
 import 'package:cortex_mobile/src/storage/pairing_store.dart';
 import 'package:cortex_mobile/src/ui/chat/chat_screen.dart';
 import 'package:cortex_mobile/src/ui/chat/parts.dart';
@@ -107,6 +109,12 @@ class _ShellHarness {
           pairingStoreProvider.overrideWithValue(MemoryPairingStore(_pairing)),
           cortexApiProvider.overrideWithValue(api),
           historyCacheProvider.overrideWithValue(cache ?? MemoryHistoryCache()),
+          // The shell's notification seams stay fake here: the one-time
+          // rationale is already answered and no plugin is touched.
+          notificationGatewayProvider.overrideWithValue(FakeNotificationGateway()),
+          pushSubscriptionStoreProvider.overrideWithValue(
+            MemoryPushSubscriptionStore(rationaleShown: true),
+          ),
         ],
         child: const CortexApp(),
       ),

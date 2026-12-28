@@ -286,6 +286,56 @@ class Goal {
   }
 }
 
+/// One device's UnifiedPush endpoint registered with Cortex
+/// (`POST /notifications/subscriptions`).
+class PushSubscription {
+  const PushSubscription({required this.id, required this.endpoint, this.deviceLabel});
+
+  factory PushSubscription.fromJson(Map<String, dynamic> json) {
+    return PushSubscription(
+      id: _str(json['id']),
+      endpoint: _str(json['endpoint']),
+      deviceLabel: _strOrNull(json['device_label']),
+    );
+  }
+
+  final String id;
+  final String endpoint;
+  final String? deviceLabel;
+}
+
+/// `GET /sessions/{id}/pending-consent`: the frozen card a reopened session
+/// rebuilds from the server's own truth. `options` are the server's labels, in
+/// order; the app never invents one.
+class PendingConsent {
+  const PendingConsent({
+    required this.sessionId,
+    required this.toolName,
+    required this.toolCallId,
+    required this.question,
+    required this.options,
+  });
+
+  factory PendingConsent.fromJson(Map<String, dynamic> json) {
+    final rawOptions = json['options'];
+    return PendingConsent(
+      sessionId: _str(json['session_id']),
+      toolName: _str(json['tool_name']),
+      toolCallId: _str(json['tool_call_id']),
+      question: _str(json['question']),
+      options: rawOptions is List
+          ? rawOptions.whereType<String>().toList(growable: false)
+          : const <String>[],
+    );
+  }
+
+  final String sessionId;
+  final String toolName;
+  final String toolCallId;
+  final String question;
+  final List<String> options;
+}
+
 /// Goal timestamps are epoch seconds (`float`) while session timestamps are
 /// ISO strings; a goal parsed as a date is null rather than 1970.
 DateTime? _epoch(Object? value) {

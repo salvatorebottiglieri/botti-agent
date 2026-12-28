@@ -3,6 +3,7 @@ library;
 
 import 'package:cortex_mobile/app.dart';
 import 'package:cortex_mobile/src/api/models.dart';
+import 'package:cortex_mobile/src/state/notification_center.dart';
 import 'package:cortex_mobile/src/state/providers.dart';
 import 'package:cortex_mobile/src/storage/pairing_store.dart';
 import 'package:cortex_mobile/src/ui/home_shell.dart';
@@ -38,6 +39,9 @@ Future<MemoryPairingStore> pumpApp(
     ProviderScope(
       overrides: <Override>[
         pairingStoreProvider.overrideWithValue(pairing),
+        pushSubscriptionStoreProvider.overrideWithValue(
+          MemoryPushSubscriptionStore(rationaleShown: true),
+        ),
         cortexApiProvider.overrideWithValue(api ?? FakeCortexApi()),
         connectionTesterProvider.overrideWithValue(
           tester0 ?? (url, token) async => _healthy,

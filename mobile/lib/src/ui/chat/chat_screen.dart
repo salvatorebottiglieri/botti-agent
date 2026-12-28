@@ -14,6 +14,7 @@ import '../../state/share.dart';
 import '../../state/tabs.dart';
 import '../format.dart';
 import '../presence_mascot.dart';
+import 'parts.dart';
 import 'turn_view.dart';
 
 /// The screen one turn of the loop plays on.
@@ -255,7 +256,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         ),
       );
     }
-    if (chat.turns.isEmpty) {
+    if (chat.turns.isEmpty && !chat.checkingConsent) {
       return _scrollWithBanners(
         banners,
         Padding(
@@ -282,10 +283,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     return ListView.builder(
       controller: _scroll,
       padding: const EdgeInsets.symmetric(vertical: CortexSpace.sm),
-      itemCount: banners.length + chat.turns.length,
+      itemCount: banners.length + chat.turns.length + (chat.checkingConsent ? 1 : 0),
       itemBuilder: (context, index) {
         if (index < banners.length) return banners[index];
-        final turn = chat.turns[index - banners.length];
+        final turnIndex = index - banners.length;
+        if (turnIndex >= chat.turns.length) {
+          // The pending-consent read is in flight: the loading card sits after
+          // the turns, and no card with guessed options is drawn.
+          return const Padding(
+            padding: EdgeInsets.fromLTRB(
+              CortexSpace.pageGutter,
+              0,
+              CortexSpace.pageGutter,
+              CortexSpace.partGap,
+            ),
+            child: ConsentCheckingCard(),
+          );
+        }
+        final turn = chat.turns[turnIndex];
         return Padding(
           padding: const EdgeInsets.symmetric(horizontal: CortexSpace.pageGutter),
           child: TurnView(key: ValueKey<String>(turn.id), turn: turn),

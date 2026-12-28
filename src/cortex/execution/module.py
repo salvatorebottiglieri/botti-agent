@@ -416,6 +416,7 @@ class ExecutionModule:
             await self._goal_repository.update(goal)
 
             await self._emit_goal_event(goal_id, "completed", {
+                "description": goal.description,
                 "message": result.message,
                 "iterations": result.iterations,
                 "timestamp": goal.completed_at,
@@ -434,6 +435,7 @@ class ExecutionModule:
             await self._goal_repository.update(goal)
 
             await self._emit_goal_event(goal_id, "failed", {
+                "description": goal.description,
                 "error": goal.error,
                 "timestamp": goal.completed_at,
             })
@@ -455,6 +457,7 @@ class ExecutionModule:
             await self._goal_repository.update(goal)
 
             await self._emit_goal_event(goal_id, "failed", {
+                "description": goal.description,
                 "error": goal.error,
                 "timestamp": goal.completed_at,
             })

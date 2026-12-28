@@ -79,6 +79,7 @@ List<String> dartPrefsOffenders(Map<String, String> sources) {
     }
     final ownsDeviceStorage =
         entry.key == 'lib/src/storage/pairing_store.dart' ||
+        entry.key == 'lib/src/storage/push_subscription_store.dart' ||
         entry.key == 'lib/src/state/history_cache.dart' ||
         entry.key == 'lib/main.dart';
     if (!ownsDeviceStorage &&
