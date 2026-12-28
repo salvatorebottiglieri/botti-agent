@@ -141,6 +141,46 @@ presses Send. Nothing is sent by the share itself — sending is a model call an
 20. As a maintainer, I want the channel name, the method and the payload shape pinned by a test,
     so that the Kotlin and Dart halves cannot drift apart unnoticed.
 
+## Acceptance
+
+- [ ] AC-1: `text/plain` shares list Cortex — the manifest puts an `ACTION_SEND` + `CATEGORY_DEFAULT` + `text/plain` filter on the exported `singleTop` `MainActivity`, and `INTERNET` is still the only permission.
+- [ ] AC-2: the channel contract — Android answers `cortex/share` → `takeSharedContent` with `{mimeType, text}` taken from `ACTION_SEND` (`intent.type`, `EXTRA_TEXT`) and clears the pending share on that answer; the Kotlin and Dart halves name the same channel, method and keys.
+- [ ] AC-3: the prefill — a `text/plain` share fills the composer with the text verbatim (a URL keeps its query and fragment), leaves the cursor at the end, does not open the keyboard, enables Send and selects the Chat tab.
+- [ ] AC-4: never auto-send — the share creates no session and calls no `POST /chat/stream`; only the Send button (or the keyboard's submit) starts a turn.
+- [ ] AC-5: an ignored share — a body that is not `text/plain`, or is blank, leaves the composer and the app untouched: no text, no notice.
+- [ ] AC-6: a share during a streaming turn — the composer is filled and Send stays disabled until the turn ends.
+- [ ] AC-7: a share into an ended or idle session — an empty conversation appears with the shared text in the composer, and no session is resumed or created.
+- [ ] AC-8: a second share replaces the draft in the composer — nothing is appended and no dialog appears.
+- [ ] AC-9: an unpaired share — the share is kept and the pairing screen shows one info-tone notice saying why; after pairing the text is in the composer without sharing again.
+
+## Traceability
+
+The acceptance criteria above are pinned at the app seam by the Dart suite
+(`mobile/test/share_intent_test.dart`, `mobile/test/share_prefill_test.dart`), which the `mobile`
+CI job runs with `flutter test`. `guards/check_traceability.py` resolves Python test nodeids only,
+so the resolvable check named in each row is the Python contract test in
+`tests/unit/test_mobile_share_contract.py`: it reads this table and asserts that every Dart test
+named here exists as a `testWidgets(...)`/`test(...)` in the file named beside it, and that CI runs
+`flutter test` on the mobile suite. AC-1 and AC-2 are verified in Python directly: the manifest
+filter is read from `AndroidManifest.xml`, and the channel name, method and payload keys are read
+from both `MainActivity.kt` and `share_intent.dart` (no Dart test can read the Kotlin source).
+
+| RF | Tests | Mobile test (Dart, run by the `mobile` CI job) | NFR |
+|---|---|---|---|
+| AC-1 | `tests/unit/test_mobile_share_contract.py::test_manifest_offers_cortex_in_the_share_sheet_for_text_plain` | - | — |
+| AC-2 | `tests/unit/test_mobile_share_contract.py::test_channel_contract_agrees_between_kotlin_and_dart` | - | — |
+| AC-3 | `tests/unit/test_mobile_share_contract.py::test_the_acceptance_criterion_names_a_mobile_test_that_exists[AC-3]` | `mobile/test/share_prefill_test.dart` — "a share fills the composer with the text and selects Chat" | — |
+| AC-4 | `tests/unit/test_mobile_share_contract.py::test_the_acceptance_criterion_names_a_mobile_test_that_exists[AC-4]` | `mobile/test/share_prefill_test.dart` — "a share fills the composer and sends nothing" | — |
+| AC-5 | `tests/unit/test_mobile_share_contract.py::test_the_acceptance_criterion_names_a_mobile_test_that_exists[AC-5]` | `mobile/test/share_intent_test.dart` — "sharedTextOf rejects other mime types and blank text"; `mobile/test/share_prefill_test.dart` — "a non-text share leaves the composer untouched" | — |
+| AC-6 | `tests/unit/test_mobile_share_contract.py::test_the_acceptance_criterion_names_a_mobile_test_that_exists[AC-6]` | `mobile/test/share_prefill_test.dart` — "a share during a streaming turn fills the field and disables Send" | — |
+| AC-7 | `tests/unit/test_mobile_share_contract.py::test_the_acceptance_criterion_names_a_mobile_test_that_exists[AC-7]` | `mobile/test/share_prefill_test.dart` — "a share into an ended or idle session prefills an empty conversation" | — |
+| AC-8 | `tests/unit/test_mobile_share_contract.py::test_the_acceptance_criterion_names_a_mobile_test_that_exists[AC-8]` | `mobile/test/share_prefill_test.dart` — "a second share replaces the composer draft" | — |
+| AC-9 | `tests/unit/test_mobile_share_contract.py::test_the_acceptance_criterion_names_a_mobile_test_that_exists[AC-9]` | `mobile/test/share_prefill_test.dart` — "unpaired a share waits on the pairing screen and prefills after pairing" | — |
+
+No `N-n` row is referenced: phase 3 is skipped by the approved plan, so the spec carries no
+`### System invariants` table; the design's contracts and their exits are the phase-5 artefact
+(`docs/design/mobile-share-intent.md`).
+
 ## Implementation decisions
 
 Decisions taken inside the approved plan (L-007); where the codebase had no precedent, the shapes

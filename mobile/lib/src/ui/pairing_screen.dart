@@ -12,6 +12,7 @@ import '../../design/theme.dart';
 import '../../design/tokens.dart';
 import '../storage/pairing_store.dart';
 import '../state/providers.dart';
+import '../state/share.dart';
 import 'status_screen.dart';
 
 /// Pair with one Cortex: the base URL in preferences, the token in the
@@ -99,14 +100,27 @@ class _PairingScreenState extends ConsumerState<PairingScreen> {
     setState(() => _saving = false);
   }
 
+  /// The waiting notice while a share is pending; the screen only watches it.
+  Widget? _waitingNotice() {
+    if (ref.watch(pendingShareProvider) == null) return null;
+    return const CortexBanner(
+      message:
+          'The text you shared is waiting. Pair Cortex and it lands in your composer.',
+      tone: BannerTone.info,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.cortex;
+    final notice = _waitingNotice();
     return Scaffold(
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(CortexSpace.pageGutter),
           children: [
+            ?notice,
+            if (notice != null) const SizedBox(height: CortexSpace.lg),
             const SizedBox(height: CortexSpace.xl),
             const Center(child: Mascot(state: MascotState.idle, size: MascotSize.hero)),
             const SizedBox(height: CortexSpace.lg),
