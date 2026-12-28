@@ -319,14 +319,15 @@ Fitness-function deltas the implementation carries (all under CI's `uv run lint-
 | Home (`mobile/lib/src/`) | Holds | Kind |
 |---|---|---|
 | `api/cortex_api.dart`, `api/models.dart` | `registerPushSubscription(endpoint, deviceLabel)`, `removePushSubscription(id)`, `pendingConsent(sessionId)` (404 → null); `PushSubscription` and `PendingConsent` parsed leniently | API client |
-| `notifications/payload.dart` | the `NotificationKind` constants, `decodeNotificationPayload(String)` (unknown kind or missing field → null, never throws), `notificationText(...)` composing title and clamped body | pure Dart |
-| `notifications/background.dart` | the `--unifiedpush-bg` headless entrypoint: `isUnifiedPushBackground`, `appNotificationFromPayload` (decoded payload → `AppNotification`, the one mapping the notification center shares), `runUnifiedPushBackground` (starts the UnifiedPush registrar and posts each payload through the gateway) | entry point |
+| `platform/payload.dart` | the `NotificationKind` constants, `decodeNotificationPayload(String)` (unknown kind or missing field → null, never throws), `notificationText(...)` composing title and clamped body | pure Dart |
+| `platform/background.dart` | the `--unifiedpush-bg` headless entrypoint: `isUnifiedPushBackground`, `appNotificationFromPayload` (decoded payload → `AppNotification`, the one mapping the notification center shares), `runUnifiedPushBackground` (starts the UnifiedPush registrar and posts each payload through the gateway) | entry point |
 | `platform/notifications.dart` | `AppNotification`, `NotificationTarget`, `NotificationGateway` interface, `LocalNotificationGateway` (plugin behind the seam), permission read/request/open-system-settings | platform seam |
 | `platform/unified_push.dart` | `PushEndpointRegistrar` interface and `UnifiedPushRegistrar` (UnifiedPush SDK behind the seam) | platform seam |
 | `platform/presence.dart` | `AppPresence` — the `resumed` flag fed by `HomeShell.didChangeAppLifecycleState` | app state |
+| `state/notifications_bootstrap.dart` | the thin `main.dart`-visible wrapper over `platform/background.dart` (module map: `main` imports `state`, not `platform`) | entry point |
 | `state/notification_center.dart` | `NotificationCenter` (Riverpod notifier): the D3 keys and notification ids, suppression while resumed, tap navigation, device register/unregister, push receive | app state |
 | `state/providers.dart` | permission and push-subscription providers read by Status and pairing | app state |
-| `storage/pairing_store.dart` or a sibling store seam | the subscription id beside the pair (`cortex.push_subscription_id`) | storage |
+| `storage/push_subscription_store.dart` | the subscription id beside the pair (`cortex.push_subscription_id`) and the one-time rationale flag (`cortex.notifications_rationale_shown`) | storage |
 
 New runtime packages: `flutter_local_notifications` (local notifications, tap payload and launch
 details) and the UnifiedPush Flutter SDK; both sit behind the seams above, so widget tests never
@@ -628,7 +629,7 @@ Design-time rows are marked; the phase 3 architecture named their code homes (th
 | `NotificationGateway` | module | design-time — `mobile/lib/src/platform/notifications.dart` | — |
 | `PushEndpointRegistrar` | module | design-time — `mobile/lib/src/platform/unified_push.dart` | — |
 | `NotificationCenter` | module | design-time — `mobile/lib/src/state/notification_center.dart` | — |
-| `NotificationPayload` | module | design-time — `mobile/lib/src/notifications/payload.dart` | — |
+| `NotificationPayload` | module | design-time — `mobile/lib/src/platform/payload.dart` | — |
 | `Notifications` | module | design-time — `src/cortex/notifications/` (`repository`, `publisher`) | — |
 | `ExecutionModule` | module | `src/cortex/execution/module.py` | `module.py:310`, `:328`, `:349` |
 | `AgentLoop` | module | `src/cortex/agentic/loop.py` | `loop.py:414` |

@@ -11,7 +11,7 @@ import 'package:cortex_mobile/design/components.dart';
 import 'package:cortex_mobile/src/api/cortex_api.dart';
 import 'package:cortex_mobile/src/api/models.dart';
 import 'package:cortex_mobile/src/api/turn_event.dart';
-import 'package:cortex_mobile/src/notifications/payload.dart';
+import 'package:cortex_mobile/src/platform/payload.dart';
 import 'package:cortex_mobile/src/platform/notifications.dart';
 import 'package:cortex_mobile/src/platform/presence.dart';
 import 'package:cortex_mobile/src/platform/unified_push.dart';

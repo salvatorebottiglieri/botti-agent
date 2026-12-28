@@ -6,7 +6,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:cortex_mobile/src/notifications/payload.dart';
+import 'package:cortex_mobile/src/platform/payload.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 String goalJson({

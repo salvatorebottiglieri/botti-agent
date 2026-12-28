@@ -4,8 +4,8 @@ library;
 
 import 'dart:convert';
 
-import 'package:cortex_mobile/src/notifications/background.dart';
-import 'package:cortex_mobile/src/notifications/payload.dart';
+import 'package:cortex_mobile/src/platform/background.dart';
+import 'package:cortex_mobile/src/platform/payload.dart';
 import 'package:cortex_mobile/src/platform/notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 

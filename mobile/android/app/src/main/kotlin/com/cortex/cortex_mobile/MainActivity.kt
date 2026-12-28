@@ -7,6 +7,9 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var pendingTab: String? = null
+    private var launchChannel: MethodChannel? = null
+    private var widgetChannel: WidgetChannel? = null
     private var pendingShare: Map<String, String?>? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -48,6 +51,28 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        // Launcher shortcuts (see lib/src/platform/launch_source.dart):
+        // a cold start answers `initialTab` once; a warm `onNewIntent`
+        // invokes `openTab` into Dart.
+        pendingTab = LaunchIntents.tabIdFrom(intent)
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cortex/launch")
+        launchChannel = channel
+        channel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "initialTab" -> {
+                    result.success(pendingTab)
+                    pendingTab = null
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        // Home widget presence mirror (see lib/src/platform/widget_bridge.dart):
+        // one-way writes the native snapshot stores and re-renders.
+        val widget = WidgetChannel(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
+        widgetChannel = widget
+        widget.attach()
         // A cold start from the share sheet: the share is the launch intent
         // (see lib/src/platform/share_intent.dart).
         pendingShare = shareFrom(intent)
@@ -56,7 +81,23 @@ class MainActivity : FlutterActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         pendingShare = shareFrom(intent)
+        val tab = LaunchIntents.tabIdFrom(intent) ?: return
+        val channel = launchChannel
+        if (channel == null) {
+            pendingTab = tab
+        } else {
+            channel.invokeMethod("openTab", tab)
+        }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        widgetChannel?.detach()
+        widgetChannel = null
+        launchChannel?.setMethodCallHandler(null)
+        launchChannel = null
+        super.cleanUpFlutterEngine(flutterEngine)
     }
 
     private fun shareFrom(intent: Intent?): Map<String, String?>? {

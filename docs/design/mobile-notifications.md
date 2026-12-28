@@ -164,12 +164,14 @@ Client (Dart, `mobile/`):
  tests/unit/test_module_doors.py        # MODIFIED — notifications door rows
  mobile/lib/src/api/cortex_api.dart     # MODIFIED — register/remove subscription, pendingConsent
  mobile/lib/src/api/models.dart         # MODIFIED — PushSubscription, PendingConsent
- mobile/lib/src/notifications/payload.dart   # NEW — kinds, decoder, notificationText, notificationIdFor
+ mobile/lib/src/platform/payload.dart       # NEW — kinds, decoder, notificationText, notificationIdFor
  mobile/lib/src/platform/notifications.dart  # NEW — NotificationGateway seam + local plugin impl
+ mobile/lib/src/platform/background.dart     # NEW — UnifiedPush headless entrypoint (--unifiedpush-bg)
  mobile/lib/src/platform/presence.dart       # NEW — AppPresence
  mobile/lib/src/platform/unified_push.dart   # NEW — PushEndpointRegistrar seam + UnifiedPush impl
  mobile/lib/src/storage/push_subscription_store.dart # NEW — subscription id store seam
  mobile/lib/src/state/notification_center.dart # NEW — NotificationCenter + permission/subscription providers
+ mobile/lib/src/state/notifications_bootstrap.dart # NEW — main-visible wrapper over platform/background.dart
  mobile/lib/src/state/chat_controller.dart    # MODIFIED — turn-end hook; pending-consent on openSession
  mobile/lib/src/state/providers.dart          # MODIFIED — GoalDetailController terminal hook; pairing register/unregister
  mobile/lib/src/ui/home_shell.dart            # MODIFIED — presence on every lifecycle state; navigation listener
@@ -592,7 +594,7 @@ Future<PushSubscription> registerPushSubscription({required String endpoint, Str
 Future<void> removePushSubscription(String subscriptionId);       // 204 and 404 both succeed
 Future<PendingConsent?> pendingConsent(String sessionId);         // 404 -> null; other errors throw
 
-// mobile/lib/src/notifications/payload.dart — pure Dart, no Flutter import
+// mobile/lib/src/platform/payload.dart — pure Dart, no Flutter import
 const String goalTerminalKind = 'goal_terminal';
 const String consentPendingKind = 'consent_pending';
 sealed class IncomingNotification { String get key; }
@@ -668,7 +670,7 @@ final FutureProvider<NotificationPermissionState> notificationPermissionProvider
 // Status watches notificationCenterProvider.select((s) => (s.registered, s.subscriptionId));
 // (no separate PushRegistrationState mirror)
 
-// mobile/lib/src/notifications/background.dart — UnifiedPush background entrypoint
+// mobile/lib/src/platform/background.dart — UnifiedPush background entrypoint
 bool isUnifiedPushBackground(List<String> args);  // args.contains('--unifiedpush-bg')
 AppNotification? appNotificationFromPayload(String payload); // decode + compose -> AppNotification
 Future<void> runUnifiedPushBackground({PushEndpointRegistrar? registrar, NotificationGateway? gateway});

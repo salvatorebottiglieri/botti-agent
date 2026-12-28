@@ -7,8 +7,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'design/mascot.dart';
 import 'design/theme.dart';
+import 'src/state/launch_controller.dart';
 import 'src/state/providers.dart';
 import 'src/state/tabs.dart';
+import 'src/state/widget_presence.dart';
 import 'src/ui/home_shell.dart';
 import 'src/ui/pairing_screen.dart';
 import 'src/ui/share_intake.dart';
@@ -21,6 +23,10 @@ class CortexApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final pairing = ref.watch(pairingProvider);
     final mode = ref.watch(themeModeProvider);
+    // Installs the shortcut listener and consumes any cold-start tab.
+    ref.watch(launchControllerProvider);
+    // Mirrors pairing, mascot presence and health into the home widget.
+    ref.watch(widgetPresenceControllerProvider);
 
     final Widget home;
     if (pairing.isLoading && !pairing.hasValue) {

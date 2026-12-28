@@ -9,7 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../notifications/payload.dart';
+import 'payload.dart';
 
 /// Where a tap goes: a chat session, or a goal's detail screen by id.
 sealed class NotificationTarget {

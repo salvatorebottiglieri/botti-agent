@@ -18,7 +18,7 @@ from cortex.shared.access import CONSENT_OPTIONS
 
 ROOT = Path(__file__).parents[2]
 MOBILE = ROOT / "mobile"
-PAYLOAD_DART = MOBILE / "lib" / "src" / "notifications" / "payload.dart"
+PAYLOAD_DART = MOBILE / "lib" / "src" / "platform" / "payload.dart"
 CONSENT_DART = MOBILE / "lib" / "src" / "api" / "consent.dart"
 PLATFORM_NOTIFICATIONS_DART = MOBILE / "lib" / "src" / "platform" / "notifications.dart"
 NOTIFICATION_CENTER_DART = MOBILE / "lib" / "src" / "state" / "notification_center.dart"
@@ -101,7 +101,7 @@ def test_dart_consent_options_equal_python_source() -> None:
 def test_dart_consent_flow_has_no_notification_actions() -> None:
     """N-1: no consent answer path lives in the notification files."""
     notification_sources = {
-        "notifications/payload.dart": _read(PAYLOAD_DART),
+        "platform/payload.dart": _read(PAYLOAD_DART),
         "platform/notifications.dart": _read(PLATFORM_NOTIFICATIONS_DART),
         "state/notification_center.dart": _read(NOTIFICATION_CENTER_DART),
     }

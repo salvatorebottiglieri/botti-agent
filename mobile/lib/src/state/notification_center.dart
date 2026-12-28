@@ -12,8 +12,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/cortex_api.dart';
 import '../api/models.dart';
-import '../notifications/background.dart';
-import '../notifications/payload.dart';
+import '../platform/background.dart';
+import '../platform/payload.dart';
 import '../platform/notifications.dart';
 import '../platform/presence.dart';
 import '../platform/unified_push.dart';

@@ -7,8 +7,8 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 
-import '../platform/notifications.dart';
-import '../platform/unified_push.dart';
+import 'notifications.dart';
+import 'unified_push.dart';
 import 'payload.dart';
 
 /// Whether the Dart executor was started by UnifiedPush in the background.

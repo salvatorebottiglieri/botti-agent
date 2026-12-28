@@ -7,23 +7,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../design/mascot.dart';
 import '../platform/haptics.dart';
-import '../state/chat_state.dart';
 import '../state/chat_controller.dart';
+import '../state/presence.dart';
 import '../state/providers.dart';
-
-/// The chat's presence, as a mascot state.
-MascotState presenceState(ChatState chat) {
-  final turn = chat.lastTurn;
-  if (turn == null) return MascotState.idle;
-  return switch (turn.status) {
-    TurnStatus.streaming => turn.parts.any((part) => part is ToolPart && !part.resolved)
-        ? MascotState.acting
-        : MascotState.thinking,
-    TurnStatus.awaitingAnswer => MascotState.idle,
-    TurnStatus.failed || TurnStatus.disconnected => MascotState.error,
-    TurnStatus.complete || TurnStatus.incomplete => MascotState.idle,
-  };
-}
 
 /// The header's mascot: the loop's state, with a haptic accent on each change
 /// that the system's haptics setting permits.
