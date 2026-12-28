@@ -1,0 +1,741 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Product Review — mobile-theme-health</title>
+<style>
+  :root {
+    /* Palette derived from mobile/lib/design/tokens.dart (CortexColors). */
+    --d-canvas: #12100F;
+    --d-surface: #1B1817;
+    --d-raised: #241F1E;
+    --d-outline: #3A3230;
+    --d-text: #F5EFEA;
+    --d-text2: #C4B7B0;
+    --d-muted: #9A8E86;
+    --d-accent: #E0867B;
+    --d-accent-soft: #38221F;
+    --d-success: #6DC79A;
+    --d-warning: #E7B75B;
+    --d-danger: #EC7A72;
+    --d-neutral: #9A8E86;
+
+    --l-canvas: #FBF6F2;
+    --l-surface: #FFFFFF;
+    --l-raised: #F3E9E3;
+    --l-outline: #E0D2C9;
+    --l-text: #221B18;
+    --l-text2: #5B4C45;
+    --l-muted: #726259;
+    --l-accent: #B0524C;
+    --l-accent-soft: #F6E1DC;
+    --l-success: #2E7D5B;
+    --l-warning: #8A6114;
+    --l-danger: #B3342C;
+    --l-neutral: #6B5B53;
+
+    --page-bg: #EDE8E3;
+    --ink: #221B18;
+    --ink-soft: #5B4C45;
+    --panel: #FFFFFF;
+    --panel-line: #D9CFC7;
+    --wire: #999;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 32px 20px 64px;
+    background: var(--page-bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-size: 15px;
+    line-height: 1.5;
+  }
+  main { max-width: 1040px; margin: 0 auto; }
+  header.page { margin-bottom: 28px; }
+  header.page .eyebrow {
+    text-transform: uppercase;
+    letter-spacing: .08em;
+    font-size: 11px;
+    color: var(--ink-soft);
+    margin: 0 0 4px;
+  }
+  header.page h1 { margin: 0 0 6px; font-size: 26px; line-height: 1.2; }
+  header.page p.meta { margin: 0; color: var(--ink-soft); font-size: 13px; }
+
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--panel-line);
+    border-radius: 12px;
+    padding: 20px 22px;
+    margin-bottom: 20px;
+  }
+  .card h2 { margin: 0 0 10px; font-size: 17px; }
+  .card.problem { border-left: 5px solid var(--l-accent); }
+  .card.criteria { border-left: 5px solid var(--l-success); }
+
+  .criteria h3 {
+    margin: 16px 0 6px;
+    font-size: 13px;
+    text-transform: uppercase;
+    letter-spacing: .05em;
+    color: var(--ink-soft);
+  }
+  ul.checklist { list-style: none; margin: 0; padding: 0; }
+  ul.checklist li {
+    display: flex;
+    gap: 9px;
+    align-items: flex-start;
+    padding: 4px 0;
+    font-size: 14px;
+  }
+  ul.checklist input { margin-top: 3px; accent-color: var(--l-success); }
+  ul.checklist li.done span { color: var(--ink-soft); }
+
+  h2.section {
+    font-size: 19px;
+    margin: 32px 0 4px;
+  }
+  p.section-note { color: var(--ink-soft); font-size: 13px; margin: 0 0 16px; }
+
+  .panels {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 26px;
+    align-items: flex-start;
+    justify-content: center;
+  }
+  .panel { width: 375px; max-width: 100%; }
+  .panel.small { width: 320px; }
+  .panel h3 {
+    font-size: 13px;
+    margin: 0 0 8px;
+    color: var(--ink-soft);
+    text-transform: uppercase;
+    letter-spacing: .05em;
+  }
+  .panel .caption { font-size: 12px; color: var(--ink-soft); margin: 8px 2px 0; }
+
+  /* Phone mockup, brand palette from CortexColors. */
+  .phone {
+    border: 2px dashed var(--wire);
+    border-radius: 20px;
+    overflow: hidden;
+    box-shadow: 0 6px 18px rgba(30, 20, 16, .10);
+  }
+  .phone.dark { background: var(--d-canvas); color: var(--d-text); }
+  .phone.light { background: var(--l-canvas); color: var(--l-text); }
+  .phone * { line-height: 1.45; }
+
+  .statusbar {
+    font-size: 10px;
+    padding: 5px 14px 3px;
+    display: flex;
+    justify-content: space-between;
+    opacity: .8;
+  }
+  .phone.dark .statusbar { color: var(--d-text); }
+  .phone.light .statusbar { color: var(--l-text); }
+
+  .appbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px 8px;
+    font-size: 17px;
+    font-weight: 600;
+  }
+  .appbar .icon {
+    font-size: 15px;
+    font-weight: 400;
+    opacity: .75;
+  }
+
+  .screen { padding: 4px 14px 14px; }
+
+  .m-card {
+    border-radius: 10px;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+  }
+  .phone.dark .m-card { background: var(--d-surface); border: 1px solid var(--d-outline); }
+  .phone.light .m-card { background: var(--l-surface); border: 1px solid var(--l-outline); }
+
+  .section-label {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: .07em;
+    margin: 12px 0 6px;
+  }
+  .phone.dark .section-label { color: var(--d-muted); }
+  .phone.light .section-label { color: var(--l-muted); }
+
+  .paired-label { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; opacity: .75; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+  .btn-outline {
+    display: inline-block;
+    border-radius: 8px;
+    padding: 4px 10px;
+    font-size: 12px;
+    margin-top: 8px;
+  }
+  .phone.dark .btn-outline { border: 1px solid var(--d-outline); color: var(--d-danger); }
+  .phone.light .btn-outline { border: 1px solid var(--l-outline); color: var(--l-danger); }
+
+  /* Component row (before / after). */
+  .component-row { display: flex; align-items: flex-start; gap: 9px; }
+  .dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    margin-top: 4px;
+    flex: 0 0 auto;
+  }
+  .dot.ok { background: var(--l-success); }
+  .dot.bad { background: var(--l-danger); }
+  .dot.unknown { background: var(--l-neutral); }
+  .phone.dark .dot.ok { background: var(--d-success); }
+  .phone.dark .dot.bad { background: var(--d-danger); }
+  .phone.dark .dot.unknown { background: var(--d-neutral); }
+
+  .comp-main { flex: 1 1 auto; min-width: 0; }
+  .comp-name { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+  .comp-latency { font-size: 12px; white-space: nowrap; margin-left: auto; padding-left: 8px; }
+  .phone.dark .comp-latency { color: var(--d-text2); }
+  .phone.light .comp-latency { color: var(--l-text2); }
+
+  .history-line {
+    font-size: 11px;
+    margin-top: 2px;
+    overflow-wrap: anywhere;
+  }
+  .phone.dark .history-line { color: var(--d-muted); }
+  .phone.light .history-line { color: var(--l-muted); }
+  .history-line .changed-ok { color: var(--l-success); }
+  .phone.dark .history-line .changed-ok { color: var(--d-success); }
+  .history-line .changed-bad { color: var(--l-danger); }
+  .phone.dark .history-line .changed-bad { color: var(--d-danger); }
+
+  .new-badge {
+    display: inline-block;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    padding: 1px 5px;
+    border-radius: 999px;
+    margin-left: 6px;
+    vertical-align: middle;
+  }
+  .phone.dark .new-badge { background: var(--d-accent-soft); color: var(--d-accent); }
+  .phone.light .new-badge { background: var(--l-accent-soft); color: var(--l-accent); }
+
+  .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .switch-title { font-size: 13px; }
+  .switch-sub { font-size: 11px; margin-top: 1px; }
+  .phone.dark .switch-sub { color: var(--d-muted); }
+  .phone.light .switch-sub { color: var(--l-muted); }
+  .switch {
+    width: 38px;
+    height: 22px;
+    border-radius: 999px;
+    position: relative;
+    flex: 0 0 auto;
+  }
+  .switch.off { background: #5A4F4A; }
+  .phone.light .switch.off { background: #C6B8AF; }
+  .switch.on { background: var(--l-accent); }
+  .switch::after {
+    content: "";
+    position: absolute;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #fff;
+    top: 3px;
+  }
+  .switch.off::after { left: 3px; }
+  .switch.on::after { right: 3px; }
+
+  .footnote { font-size: 11px; margin-top: 10px; }
+  .phone.dark .footnote { color: var(--d-muted); }
+  .phone.light .footnote { color: var(--l-muted); }
+
+  .version-line { font-size: 11px; margin: 6px 0 0; }
+  .phone.dark .version-line { color: var(--d-text2); }
+  .phone.light .version-line { color: var(--l-text2); }
+
+  /* Error / loading panels */
+  .error-card {
+    border-radius: 10px;
+    padding: 12px;
+    border: 1px solid var(--d-danger);
+  }
+  .phone.dark .error-card { background: var(--d-surface); }
+  .phone.light .error-card { background: var(--l-surface); }
+  .error-title { font-size: 13px; font-weight: 600; }
+  .error-msg { font-size: 12px; margin: 6px 0 10px; }
+  .phone.dark .error-msg { color: var(--d-text2); }
+  .phone.light .error-msg { color: var(--l-text2); }
+  .btn-retry {
+    display: inline-block;
+    font-size: 12px;
+    padding: 6px 12px;
+    border-radius: 8px;
+  }
+  .phone.dark .btn-retry { border: 1px solid var(--d-outline); color: var(--d-text); }
+  .phone.light .btn-retry { border: 1px solid var(--l-outline); color: var(--l-text); }
+
+  .thinking-dot {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    border: 2px solid var(--d-accent);
+    margin: 18px auto 8px;
+  }
+  .phone.light .thinking-dot { border-color: var(--l-accent); }
+  .loading-text { text-align: center; font-size: 12px; margin-bottom: 16px; }
+
+  .annotation {
+    border-left: 3px solid var(--l-accent);
+    padding: 8px 10px;
+    font-size: 12px;
+    color: var(--ink-soft);
+    background: #FBF6F2;
+    border-radius: 0 8px 8px 0;
+    margin-top: 10px;
+  }
+
+  .flow-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    align-items: center;
+    justify-content: center;
+  }
+  .flow-arrow { font-size: 22px; color: var(--ink-soft); }
+  .flow-row .panel { width: 375px; }
+  .panel .tag {
+    display: inline-block;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    padding: 2px 7px;
+    border-radius: 999px;
+    margin-bottom: 6px;
+  }
+  .tag.before { background: #E8E1DB; color: #5B4C45; }
+  .tag.after { background: #F6E1DC; color: #8F3E39; }
+</style>
+</head>
+<body>
+<main>
+
+<header class="page">
+  <p class="eyebrow">Product review · mobile-theme-health · issue #255</p>
+  <h1>Persisted theme choice and per-component health history</h1>
+  <p class="meta">Android client (`mobile/`) · palette from <code>mobile/lib/design/tokens.dart</code> (<code>CortexColors</code> dark/light) · wireframes at 375 dp, stress panel at 320 dp</p>
+</header>
+
+<div class="card problem">
+  <h2>Problem</h2>
+  <p>The light theme chosen from Status lasts only for the process. On every cold start the app
+  opens dark again, and the first frame is always dark even when the user chose light. Separately,
+  Status shows only the latest <code>/health</code> snapshot: a component that flapped between two
+  refreshes, or whose latency has been creeping while it still reports <code>healthy</code>, looks
+  identical to one that has been steady all along. Every check the phone already performed is
+  thrown away on the next refresh.</p>
+</div>
+
+<div class="card criteria">
+  <h2>Success Criteria</h2>
+
+  <h3>Personas — phone owner</h3>
+  <ul class="checklist">
+    <li><input type="checkbox" disabled> After choosing light in Status and cold-starting the app, the first frame renders light (no dark flash).</li>
+    <li><input type="checkbox" disabled> After switching back to dark, the next cold start opens dark.</li>
+    <li><input type="checkbox" disabled> Unpairing keeps the chosen theme (only the server credential is deleted).</li>
+    <li><input type="checkbox" disabled> Under each component with at least two checks, Status shows its last status change (old → new, how many checks ago) or <code>stable &lt;status&gt; for N checks</code>.</li>
+    <li><input type="checkbox" disabled> Under each component with two latencies, Status shows faster / slower / unchanged versus the previous check.</li>
+    <li><input type="checkbox" disabled> Pull-to-refresh and app resume add a check and update the caption; a failed check shows the error card and keeps the earlier history.</li>
+    <li><input type="checkbox" disabled> Only the last 12 checks per component are kept; after unpairing and pairing another server the old server's history is gone.</li>
+  </ul>
+
+  <h3>Personas — first-time user</h3>
+  <ul class="checklist">
+    <li><input type="checkbox" disabled> With nothing stored the app starts dark, and with a single health check no history caption is drawn under a component.</li>
+    <li><input type="checkbox" disabled> With an unrecognised stored theme value or unavailable storage, the app still starts dark without crashing.</li>
+  </ul>
+
+  <h3>Personas — developer</h3>
+  <ul class="checklist">
+    <li><input type="checkbox" disabled> The change stays in <code>mobile/lib/</code> and <code>mobile/test/</code>; no server change, no new dependency, <code>Health</code>/<code>HealthComponent</code> models unchanged.</li>
+    <li><input type="checkbox" disabled> No widget outside <code>lib/design/</code> introduces a raw construction number; <code>test/design_system_test.dart</code> stays green.</li>
+    <li><input type="checkbox" disabled> <code>flutter analyze</code> is clean and the full <code>flutter test</code> suite passes, including new widget tests for persisted theme and history captions.</li>
+  </ul>
+
+  <h3>Edge-case states</h3>
+  <ul class="checklist">
+    <li><input type="checkbox" disabled> Loading: the existing “Asking your Cortex how it is…” state is unchanged and no trend is faked before an answer.</li>
+    <li><input type="checkbox" disabled> Error: the “Your Cortex did not answer” card with Try again is unchanged; history is not erased by the failure.</li>
+    <li><input type="checkbox" disabled> Empty: a server reporting no components still shows “This server reports no components.”</li>
+    <li><input type="checkbox" disabled> Long content: a long component name and a long caption wrap inside the card without overflow or ellipsis clipping the status.</li>
+    <li><input type="checkbox" disabled> Small viewport: at 320 dp and text scale 2.0 the history caption wraps and every row still fits.</li>
+    <li><input type="checkbox" disabled> Both themes: the status-bar/navigation-bar icons follow the active theme (dark icons on light, light icons on dark).</li>
+  </ul>
+
+  <h3>Already true today (regression guard)</h3>
+  <ul class="checklist">
+    <li class="done"><input type="checkbox" disabled checked> Status has the Appearance section with a “Light theme” switch and dark as the default.</li>
+    <li class="done"><input type="checkbox" disabled checked> Each component row shows status dot, name and latency from GET /health.</li>
+    <li class="done"><input type="checkbox" disabled checked> The app posts no request except /health on build, refresh and resume.</li>
+  </ul>
+</div>
+
+<h2 class="section">Delta — Status screen, component history</h2>
+<p class="section-note">Before is the current single snapshot. After adds one muted caption line under each component when two or more checks exist; the dot, name and latency layout is unchanged.</p>
+
+<div class="flow-row">
+  <div class="panel">
+    <span class="tag before">Before</span>
+    <h3>Status · dark · one snapshot</h3>
+    <div class="phone dark">
+      <div class="statusbar"><span>9:41</span><span>▮▮▮ 100%</span></div>
+      <div class="appbar"><span>Status</span><span class="icon">↻</span></div>
+      <div class="screen">
+        <div class="m-card">
+          <div class="paired-label">Paired with</div>
+          <div class="mono">http://192.168.1.10:8000</div>
+          <span class="btn-outline">Unpair</span>
+        </div>
+        <div class="section-label">Components</div>
+        <div class="m-card">
+          <div class="component-row">
+            <span class="dot ok"></span>
+            <div class="comp-main"><div class="comp-name">database</div></div>
+            <div class="comp-latency">3 ms</div>
+          </div>
+        </div>
+        <div class="m-card">
+          <div class="component-row">
+            <span class="dot ok"></span>
+            <div class="comp-main"><div class="comp-name">llm</div></div>
+            <div class="comp-latency">42 ms</div>
+          </div>
+        </div>
+        <div class="m-card">
+          <div class="component-row">
+            <span class="dot unknown"></span>
+            <div class="comp-main"><div class="comp-name">mqtt</div></div>
+          </div>
+        </div>
+        <p class="version-line">version 0.1.0 · answered in 84 ms</p>
+        <div class="section-label">Appearance</div>
+        <div class="m-card">
+          <div class="switch-row">
+            <div>
+              <div class="switch-title">Light theme</div>
+              <div class="switch-sub">Dark is the default.</div>
+            </div>
+            <div class="switch off"></div>
+          </div>
+        </div>
+        <p class="footnote">No analytics and no background traffic: this app calls your Cortex, and /health is the only call it makes on its own.</p>
+      </div>
+    </div>
+    <p class="caption">A component that flapped to unhealthy and back is indistinguishable from a steady one.</p>
+  </div>
+
+  <div class="panel">
+    <span class="tag after">After</span>
+    <h3>Status · dark · with history captions</h3>
+    <div class="phone dark">
+      <div class="statusbar"><span>9:41</span><span>▮▮▮ 100%</span></div>
+      <div class="appbar"><span>Status</span><span class="icon">↻</span></div>
+      <div class="screen">
+        <div class="m-card">
+          <div class="paired-label">Paired with</div>
+          <div class="mono">http://192.168.1.10:8000</div>
+          <span class="btn-outline">Unpair</span>
+        </div>
+        <div class="section-label">Components</div>
+        <div class="m-card">
+          <div class="component-row">
+            <span class="dot ok"></span>
+            <div class="comp-main">
+              <div class="comp-name">database</div>
+              <div class="history-line">stable healthy for 5 checks · 1 ms faster</div>
+            </div>
+            <div class="comp-latency">3 ms</div>
+          </div>
+        </div>
+        <div class="m-card">
+          <div class="component-row">
+            <span class="dot ok"></span>
+            <div class="comp-main">
+              <div class="comp-name">llm <span class="new-badge">flapped</span></div>
+              <div class="history-line">last change: <span class="changed-bad">unhealthy</span> → <span class="changed-ok">healthy</span>, 1 check ago · 38 ms slower</div>
+            </div>
+            <div class="comp-latency">42 ms</div>
+          </div>
+        </div>
+        <div class="m-card">
+          <div class="component-row">
+            <span class="dot unknown"></span>
+            <div class="comp-main">
+              <div class="comp-name">mqtt</div>
+              <div class="history-line">stable unknown for 4 checks</div>
+            </div>
+          </div>
+        </div>
+        <p class="version-line">version 0.1.0 · answered in 84 ms</p>
+        <div class="section-label">Appearance</div>
+        <div class="m-card">
+          <div class="switch-row">
+            <div>
+              <div class="switch-title">Light theme</div>
+              <div class="switch-sub">Dark is the default.</div>
+            </div>
+            <div class="switch off"></div>
+          </div>
+        </div>
+        <p class="footnote">No analytics and no background traffic: this app calls your Cortex, and /health is the only call it makes on its own.</p>
+      </div>
+    </div>
+    <p class="caption">Captions are muted <code>labelSmall</code> text; they only appear from the second check onwards. “flapped” badge is an annotation for this review, not part of the UI.</p>
+  </div>
+</div>
+
+<h2 class="section">Delta — persisted theme at cold start</h2>
+<p class="section-note">Choosing light saves it on the phone; the next launch's very first frame is already light, and status-bar icons flip to dark so they stay legible.</p>
+
+<div class="flow-row">
+  <div class="panel">
+    <span class="tag before">Before</span>
+    <h3>Cold start after choosing light</h3>
+    <div class="phone dark">
+      <div class="statusbar"><span>9:41</span><span>▮▮▮ 100%</span></div>
+      <div class="appbar"><span>Chat</span><span class="icon">＋</span></div>
+      <div class="screen">
+        <div class="m-card">
+          <div class="comp-name">[first frame opens dark again]</div>
+          <p class="footnote" style="margin-top:8px;">The choice lived in <code>themeModeProvider</code> only; every launch resets to dark.</p>
+        </div>
+        <div class="m-card">
+          <div class="switch-row">
+            <div>
+              <div class="switch-title">Light theme</div>
+              <div class="switch-sub">Dark is the default.</div>
+            </div>
+            <div class="switch off"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="caption">User must re-select light after every cold start.</p>
+  </div>
+
+  <div class="panel">
+    <span class="tag after">After</span>
+    <h3>Cold start · first frame already light</h3>
+    <div class="phone light">
+      <div class="statusbar"><span>9:41</span><span>▮▮▮ 100%</span></div>
+      <div class="appbar"><span>Status</span><span class="icon">↻</span></div>
+      <div class="screen">
+        <div class="m-card">
+          <div class="paired-label">Paired with</div>
+          <div class="mono">http://192.168.1.10:8000</div>
+          <span class="btn-outline">Unpair</span>
+        </div>
+        <div class="section-label">Components</div>
+        <div class="m-card">
+          <div class="component-row">
+            <span class="dot ok"></span>
+            <div class="comp-main">
+              <div class="comp-name">database <span class="new-badge">new</span></div>
+              <div class="history-line">stable healthy for 2 checks · 1 ms faster</div>
+            </div>
+            <div class="comp-latency">3 ms</div>
+          </div>
+        </div>
+        <div class="m-card">
+          <div class="component-row">
+            <span class="dot ok"></span>
+            <div class="comp-main">
+              <div class="comp-name">llm</div>
+              <div class="history-line">stable healthy for 2 checks · unchanged</div>
+            </div>
+            <div class="comp-latency">42 ms</div>
+          </div>
+        </div>
+        <p class="version-line">version 0.1.0 · answered in 84 ms</p>
+        <div class="section-label">Appearance</div>
+        <div class="m-card">
+          <div class="switch-row">
+            <div>
+              <div class="switch-title">Light theme</div>
+              <div class="switch-sub">Dark is the default.</div>
+            </div>
+            <div class="switch on"></div>
+          </div>
+        </div>
+        <p class="footnote">No analytics and no background traffic: this app calls your Cortex, and /health is the only call it makes on its own.</p>
+      </div>
+    </div>
+    <p class="caption">First frame is light from <code>cortex.theme_mode</code> read before <code>runApp</code>; status-bar icons are dark. The switch “Light theme” label and subtitle stay as today.</p>
+    <div class="annotation">Persisted key: <code>cortex.theme_mode</code> = <code>light</code> | <code>dark</code>, in the same shared_preferences store as <code>cortex.base_url</code>. Unpairing leaves it untouched.</div>
+  </div>
+</div>
+
+<h2 class="section">Edge-case states</h2>
+<p class="section-note">These states must keep working with history present: a failure never erases previous checks, loading never fakes a trend, and one check never draws a caption.</p>
+
+<div class="panels">
+  <div class="panel">
+    <h3>Loading · first visit</h3>
+    <div class="phone dark">
+      <div class="statusbar"><span>9:41</span><span>▮▮▮ 100%</span></div>
+      <div class="appbar"><span>Status</span><span class="icon">↻</span></div>
+      <div class="screen">
+        <div class="section-label">Components</div>
+        <div class="thinking-dot"></div>
+        <p class="loading-text">Asking your Cortex how it is…</p>
+      </div>
+    </div>
+    <p class="caption">Unchanged. No placeholder history line while loading.</p>
+  </div>
+
+  <div class="panel">
+    <h3>Error after earlier checks</h3>
+    <div class="phone dark">
+      <div class="statusbar"><span>9:41</span><span>▮▮▮ 100%</span></div>
+      <div class="appbar"><span>Status</span><span class="icon">↻</span></div>
+      <div class="screen">
+        <div class="section-label">Components</div>
+        <div class="error-card">
+          <div class="error-title">Your Cortex did not answer</div>
+          <div class="error-msg">HTTP 502: upstream unavailable</div>
+          <span class="btn-retry">Try again</span>
+        </div>
+        <p class="footnote">The last samples stay in memory and reappear with their captions on the next successful check.</p>
+      </div>
+    </div>
+    <p class="caption">Error card unchanged; failure records no sample.</p>
+  </div>
+
+  <div class="panel">
+    <h3>First check (empty history)</h3>
+    <div class="phone dark">
+      <div class="statusbar"><span>9:41</span><span>▮▮▮ 100%</span></div>
+      <div class="appbar"><span>Status</span><span class="icon">↻</span></div>
+      <div class="screen">
+        <div class="section-label">Components</div>
+        <div class="m-card">
+          <div class="component-row">
+            <span class="dot ok"></span>
+            <div class="comp-main"><div class="comp-name">database</div></div>
+            <div class="comp-latency">3 ms</div>
+          </div>
+        </div>
+        <div class="m-card">
+          <div class="component-row">
+            <span class="dot unknown"></span>
+            <div class="comp-main"><div class="comp-name">mqtt</div></div>
+          </div>
+        </div>
+        <p class="version-line">version 0.1.0 · answered in 84 ms</p>
+      </div>
+    </div>
+    <p class="caption">With one sample there is no caption row — no “0 checks ago” noise.</p>
+  </div>
+
+  <div class="panel">
+    <h3>No components reported</h3>
+    <div class="phone dark">
+      <div class="statusbar"><span>9:41</span><span>▮▮▮ 100%</span></div>
+      <div class="appbar"><span>Status</span><span class="icon">↻</span></div>
+      <div class="screen">
+        <div class="section-label">Components</div>
+        <p class="loading-text" style="margin-top:10px;margin-bottom:10px;">This server reports no components.</p>
+        <p class="version-line">version 0.9.0 · answered in 12 ms</p>
+      </div>
+    </div>
+    <p class="caption">Unchanged copy, no empty history cards.</p>
+  </div>
+</div>
+
+<h2 class="section">Long content and small viewport</h2>
+<p class="section-note">320 dp simulated width with scaled type (≈2.0×): a long component name and a long last-change caption wrap inside the card; the latency stays right-aligned and never overflows.</p>
+
+<div class="panels">
+  <div class="panel small">
+    <h3>320 dp · long name · 2.0× text</h3>
+    <div class="phone dark">
+      <div class="statusbar"><span>9:41</span><span>▮▮▮</span></div>
+      <div class="appbar"><span>Status</span><span class="icon">↻</span></div>
+      <div class="screen">
+        <div class="section-label">Components</div>
+        <div class="m-card">
+          <div class="component-row">
+            <span class="dot ok"></span>
+            <div class="comp-main">
+              <div class="comp-name" style="font-size:22px;">host_access_sidecar_gateway</div>
+              <div class="history-line" style="font-size:19px;">last change: <span class="changed-bad">unhealthy</span> → <span class="changed-ok">healthy</span>, 2 checks ago · 120 ms faster</div>
+            </div>
+            <div class="comp-latency" style="font-size:18px;">1.2 s</div>
+          </div>
+        </div>
+        <div class="m-card">
+          <div class="component-row">
+            <span class="dot ok"></span>
+            <div class="comp-main">
+              <div class="comp-name" style="font-size:22px;">llm</div>
+              <div class="history-line" style="font-size:19px;">stable healthy for 12 checks · unchanged</div>
+            </div>
+            <div class="comp-latency" style="font-size:18px;">42 ms</div>
+          </div>
+        </div>
+        <p class="version-line">version 0.1.0</p>
+      </div>
+    </div>
+    <p class="caption">Caption wraps under the name, the row grows vertically, nothing clips or scrolls sideways. At the 12-sample cap the caption still reads “for 12 checks”.</p>
+  </div>
+
+  <div class="panel small">
+    <h3>Light theme · error contrast</h3>
+    <div class="phone light">
+      <div class="statusbar"><span>9:41</span><span>▮▮▮</span></div>
+      <div class="appbar"><span>Status</span><span class="icon">↻</span></div>
+      <div class="screen">
+        <div class="section-label">Components</div>
+        <div class="m-card">
+          <div class="component-row">
+            <span class="dot bad"></span>
+            <div class="comp-main">
+              <div class="comp-name">mqtt</div>
+              <div class="history-line">last change: <span class="changed-ok">healthy</span> → <span class="changed-bad">unhealthy</span>, 1 check ago · 4 ms slower</div>
+            </div>
+            <div class="comp-latency">14 ms</div>
+          </div>
+        </div>
+        <div class="section-label">Appearance</div>
+        <div class="m-card">
+          <div class="switch-row">
+            <div>
+              <div class="switch-title">Light theme</div>
+              <div class="switch-sub">Dark is the default.</div>
+            </div>
+            <div class="switch on"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="caption">Status colours come from the light ramp (<code>success</code> / <code>danger</code> / <code>textMuted</code>); no raw colours or sizes in the widget.</p>
+  </div>
+</div>
+
+</main>
+</body>
+</html>

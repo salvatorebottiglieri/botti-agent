@@ -119,17 +119,24 @@ class StatusDot extends StatelessWidget {
   Widget build(BuildContext context) {
     return Semantics(
       label: label,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: CortexSize.dot,
-            height: CortexSize.dot,
-            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: CortexSpace.sm),
-          Text(label, style: context.cortexText.labelMedium),
-        ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final text = Text(label, style: context.cortexText.labelMedium);
+          return Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: CortexSize.dot,
+                height: CortexSize.dot,
+                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+              ),
+              const SizedBox(width: CortexSpace.sm),
+              // Wrap a long label when the parent bounds the row; stay loose
+              // when an unconstrained Row leaves the width unbounded.
+              if (constraints.hasBoundedWidth) Flexible(child: text) else text,
+            ],
+          );
+        },
       ),
     );
   }

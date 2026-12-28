@@ -6,6 +6,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:cortex_mobile/app.dart';
+import 'package:cortex_mobile/design/theme.dart';
 import 'package:cortex_mobile/src/api/cortex_api.dart';
 import 'package:cortex_mobile/src/api/models.dart';
 import 'package:cortex_mobile/src/api/turn_event.dart';
@@ -16,12 +18,25 @@ import 'package:cortex_mobile/src/platform/presence.dart';
 import 'package:cortex_mobile/src/platform/share_intent.dart';
 import 'package:cortex_mobile/src/platform/unified_push.dart';
 import 'package:cortex_mobile/src/platform/voice.dart';
+import 'package:cortex_mobile/src/state/health_history.dart';
 import 'package:cortex_mobile/src/state/history_cache.dart';
+import 'package:cortex_mobile/src/state/notification_center.dart';
+import 'package:cortex_mobile/src/state/providers.dart';
 import 'package:cortex_mobile/src/storage/pairing_store.dart';
 import 'package:cortex_mobile/src/storage/push_subscription_store.dart';
+import 'package:cortex_mobile/src/storage/theme_store.dart';
+import 'package:cortex_mobile/src/ui/status_screen.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+/// The pairing the Status and demo tests use.
+const Pairing testPairing = Pairing(baseUrl: 'http://10.0.2.2:8000', token: 'ctx_test');
+
+/// The fixed observation time the health-history tests pass to `record`.
+final DateTime testObservedAt = DateTime.utc(2026, 12, 28, 12, 30);
 
 /// An in-memory `PairingStore`.
 class MemoryPairingStore implements PairingStore {
@@ -337,6 +352,144 @@ class FakeCortexApi implements CortexApi {
 
   @override
   void close() {}
+}
+
+/// A fake API whose health route can be told to fail.
+class FlakyHealthApi extends FakeCortexApi {
+  FlakyHealthApi({super.healthResponse});
+
+  bool failHealth = false;
+
+  @override
+  Future<Health> health() async {
+    if (failHealth) {
+      throw const CortexApiException(message: 'health unreachable');
+    }
+    return super.health();
+  }
+}
+
+/// A healthy `/health` answer carrying [components].
+Health healthOf(Map<String, HealthComponent> components) {
+  return Health(status: 'healthy', components: components, version: '0.1.0');
+}
+
+/// One health component row.
+HealthComponent componentOf(String name, String status, [double? latencyMs]) {
+  return HealthComponent(name: name, status: status, latencyMs: latencyMs);
+}
+
+/// One buffered health sample at [testObservedAt].
+HealthSample sampleAt(String status, {double? latencyMs}) {
+  return HealthSample(
+    status: status,
+    latencyMs: latencyMs,
+    observedAt: testObservedAt,
+  );
+}
+
+/// A theme store whose save fails, either synchronously or through the returned
+/// future, to prove the in-memory choice stands.
+class ThrowingThemeStore implements ThemeStore {
+  ThrowingThemeStore({this.sync = false});
+
+  /// Whether `save` throws synchronously instead of returning a failed future.
+  final bool sync;
+
+  /// The modes `save` was asked to write, in order.
+  final List<ThemeMode> saves = <ThemeMode>[];
+
+  @override
+  ThemeMode load() => ThemeMode.dark;
+
+  @override
+  Future<void> save(ThemeMode mode) {
+    saves.add(mode);
+    if (sync) {
+      throw StateError('storage unavailable');
+    }
+    return Future<void>.error(StateError('storage unavailable'));
+  }
+}
+
+/// Pump the real `CortexApp` with fake seams, a chosen theme store and an
+/// optional pairing, at the viewport the theme tests use.
+Future<void> pumpCortexApp(
+  WidgetTester tester, {
+  required ThemeStore themeStore,
+  Pairing? pairing,
+}) async {
+  tester.view.physicalSize = const Size(420, 1400);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+  final registrar = FakePushEndpointRegistrar();
+  addTearDown(registrar.dispose);
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: <Override>[
+        pairingStoreProvider.overrideWithValue(MemoryPairingStore(pairing)),
+        themeStoreProvider.overrideWithValue(themeStore),
+        cortexApiProvider.overrideWithValue(FakeCortexApi()),
+        pushSubscriptionStoreProvider.overrideWithValue(
+          MemoryPushSubscriptionStore(rationaleShown: true),
+        ),
+        notificationGatewayProvider.overrideWithValue(FakeNotificationGateway()),
+        pushEndpointRegistrarProvider.overrideWithValue(registrar),
+        appPresenceProvider.overrideWithValue(presenceOf(resumed: true)),
+      ],
+      child: const CortexApp(),
+    ),
+  );
+}
+
+/// Pump the Status screen with fake seams and a chosen theme, viewport and
+/// text scale.
+Future<void> pumpStatusScreen(
+  WidgetTester tester, {
+  required FakeCortexApi api,
+  ThemeMode mode = ThemeMode.dark,
+  Size size = const Size(420, 1400),
+  double textScale = 1.0,
+}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: <Override>[
+        pairingStoreProvider.overrideWithValue(MemoryPairingStore(testPairing)),
+        cortexApiProvider.overrideWithValue(api),
+        notificationGatewayProvider.overrideWithValue(FakeNotificationGateway()),
+        pushSubscriptionStoreProvider.overrideWithValue(
+          MemoryPushSubscriptionStore(rationaleShown: true),
+        ),
+      ],
+      child: MaterialApp(
+        theme: CortexTheme.light(),
+        darkTheme: CortexTheme.dark(),
+        themeMode: mode,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child!,
+        ),
+        home: const StatusScreen(),
+      ),
+    ),
+  );
+  await pumpFrames(tester, frames: 8);
+}
+
+/// The `AnnotatedRegion<SystemUiOverlayStyle>` wrapping `MaterialApp`.
+final Finder overlayRegions = find.byWidgetPredicate(
+  (Widget widget) => widget is AnnotatedRegion<SystemUiOverlayStyle>,
+);
+
+/// The overlay style `CortexApp` applies around its `MaterialApp`.
+SystemUiOverlayStyle appOverlayStyle(WidgetTester tester) {
+  final region = tester.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+    find.ancestor(of: find.byType(MaterialApp), matching: overlayRegions),
+  );
+  return region.value;
 }
 
 /// A notification gateway that records what it was asked to show, and whose
