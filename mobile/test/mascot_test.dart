@@ -7,6 +7,7 @@ import 'package:cortex_mobile/design/tokens.dart';
 import 'package:cortex_mobile/src/platform/haptics.dart';
 import 'package:cortex_mobile/src/state/chat_controller.dart';
 import 'package:cortex_mobile/src/state/chat_state.dart';
+import 'package:cortex_mobile/src/state/presence.dart';
 import 'package:cortex_mobile/src/state/providers.dart';
 import 'package:cortex_mobile/src/ui/presence_mascot.dart';
 import 'package:flutter/material.dart';

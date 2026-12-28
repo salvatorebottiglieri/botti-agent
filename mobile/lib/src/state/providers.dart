@@ -8,6 +8,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../api/cortex_api.dart';
 import '../api/models.dart';
 import '../platform/haptics.dart';
+import '../platform/launch_source.dart';
+import '../platform/widget_bridge.dart';
 import '../storage/pairing_store.dart';
 
 /// Overridden at bootstrap with a [DevicePairingStore] when device storage is
@@ -49,6 +51,16 @@ final Provider<ConnectionTester> connectionTesterProvider = Provider<ConnectionT
 
 /// Haptics, gated on the system setting.
 final Provider<Haptics> hapticsProvider = Provider<Haptics>((ref) => Haptics());
+
+/// The launcher shortcut source; overridden with a fake in tests.
+final Provider<LaunchSource> launchSourceProvider = Provider<LaunchSource>(
+  (ref) => const SystemLaunchSource(),
+);
+
+/// The home-widget bridge; overridden with a fake in tests.
+final Provider<WidgetBridge> widgetBridgeProvider = Provider<WidgetBridge>(
+  (ref) => const SystemWidgetBridge(),
+);
 
 /// The reads and writes of the pairing.
 class PairingController extends AsyncNotifier<Pairing?> {
