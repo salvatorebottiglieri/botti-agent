@@ -27,7 +27,6 @@ at ``--out`` is its by-product. Plain Python 3, stdlib only.
 from __future__ import annotations
 
 import argparse
-import re
 import subprocess
 import sys
 import time
