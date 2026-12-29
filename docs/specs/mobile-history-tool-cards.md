@@ -217,6 +217,38 @@ flowchart LR
   Turn --> Reconcile[Reconcile after resume, same structure]
 ```
 
+### Sequence
+
+```mermaid
+sequenceDiagram
+  participant Chat as ChatController
+  participant API as GET /sessions/{id}
+  participant Repo as SessionRepository
+  participant Conv as SessionConversation
+  participant Msg as ChatMessage
+  participant From as ChatState.fromConversation
+  participant Turn as Turn / ToolPart / TextPart
+  participant UI as ChatScreen / TurnView
+  participant Cache as HistoryCache
+
+  Chat->>API: openSession(id) / _reconcileFromServer
+  API->>Repo: policy.get_conversation(id, limit)
+  Repo->>Repo: SELECT id, role, content, tool_calls, tool_call_id, created_at
+  Repo-->>API: Message[] in stored order
+  API-->>Chat: MessageResponse[] with tool_calls + tool_call_id
+  Chat->>Conv: SessionConversation.fromJson
+  Conv->>Msg: ChatMessage.fromJson (toolCalls, toolCallId, lenient)
+  Chat->>From: fromConversation
+  From->>Turn: one user Turn; ToolPart per call; match tool_result by tool_call_id; TextPart + reasoning
+  Turn-->>Chat: ChatState.turns (complete)
+  Chat->>Cache: save TurnParts (ToolPart.arguments round-trips)
+  Chat-->>UI: TurnView renders ToolCard(s) then the answer
+```
+
+The same reconstruction serves the cached-first open (`openSession`) and the server-truth
+reconcile (`_reconcileFromServer`); a cached turn holds the same `ToolPart` fields, including the
+serialized `arguments`, so the saved-banner swap does not change the card list or duplicate it.
+
 ### State machines
 
 ### ToolPart
@@ -353,6 +385,100 @@ under `tests/unit/api/`. Client: `mobile/lib/src/api/models.dart` (`ChatMessage`
 `mobile/lib/src/state/history_cache.dart` (codec), `mobile/lib/src/ui/chat/parts.dart`
 (argument block), tests under `mobile/test/`. Phase 3 writes the endpoint contract, the data
 model and `### System invariants`; the sequence diagram is added there by `uml-modeling`.
+
+## System Architecture
+
+Classification: a bug fix across one existing server read projection (`src/cortex/api`) and the
+Flutter client (`mobile/lib`), no new module, no new endpoint, no migration, no new dependency.
+The server keeps its existing `api` → `sessions` dependency and the client keeps its existing
+layers (`api`, `state`, `ui`); no area boundary moves.
+
+### Endpoint contracts
+
+```text
+GET /sessions/{session_id}?limit=50
+  Request:  path session_id (UUID), optional limit (default 50); Authorization: Bearer ctx_...
+  Response: {
+    session: SessionResponse,
+    messages: [{
+      id: UUID, role: "user" | "assistant" | "tool_result" | ...,
+      content: string,
+      tool_calls: [{ id: string, name: string, arguments: object }] | null,
+      tool_call_id: string | null,
+      created_at: datetime
+    }]
+  }
+  Errors:   401 unauthorized
+            404 not_found
+            422 invalid UUID / limit
+  Additive: tool_call_id was stored on Message since migration 006 and is now projected;
+            tool_calls was already exposed (P2). No field is renamed or removed.
+
+POST /sessions/{session_id}/messages
+  Request:  { role: "user" | "assistant" | "tool_result", content: string,
+              tool_calls?: [{ id, name, arguments }] }   (unchanged)
+  Response: MessageResponse — the same shape as a GET message, tool_call_id included
+  Errors:   401 unauthorized, 404 not_found, 409 session_ended, 422 validation
+  Additive: the response gains the nullable tool_call_id; the request is unchanged.
+```
+
+### Data model
+
+No database table, column or index changes. The existing `messages` row (migrations 002/004/006)
+is the source of truth; this feature only projects one already-stored column through the API.
+
+```text
+messages (existing)
+  id            UUID primary key
+  session_id    UUID
+  role          "user" | "assistant" | "tool_result" | "system"
+  content       text        (tool_result: result.output, or "Error: <result.error>")
+  tool_calls    JSONB null  [{"id": "call_<hex>", "name": "file_read",
+                              "arguments": {"path": "README.md"}}]
+  tool_call_id  VARCHAR(255) null   (tool_result: the call id being answered)
+  created_at    timestamptz
+```
+
+Client projection (Dart, `mobile/lib/src/api/models.dart` and `chat_state.dart`):
+
+```text
+ToolCall      { String id; String name; Map<String, Object?> arguments }
+ChatMessage   { String id; String role; String content;
+                List<ToolCall> toolCalls; String? toolCallId; DateTime? createdAt }
+ToolPart      { String toolName; String toolCallId; Map<String, Object?>? arguments;
+                DateTime startedAt; double? durationMs; bool? success;
+                String? output; String? error }
+```
+
+`ToolCall.arguments` is a decoded JSON map (a JSON-object string is decoded, anything else is an
+empty map); `ChatMessage` and `ToolCall` parse leniently (missing fields default, never throw).
+`ToolPart.success`/`output`/`error` are reconstructed from the matching `tool_result` content as
+decided in D6; the stored row keeps no separate success flag.
+
+### System invariants
+
+| ID | Invariant (law) | Negation → test | Verified in | Scope |
+|---|---|---|---|---|
+| N-1 | The read projection is faithful and additive: `GET /sessions/{id}` returns each message's stored `tool_call_id` (call id on `tool_result`, null elsewhere) and every `tool_calls` entry's `id`/`name`/`arguments` unchanged; no new route, column, migration or loop storage write is added. | a stored `tool_result` comes back without its `tool_call_id`, a `tool_calls` field is lost or renamed, or the diff adds a route/migration/loop write | `tests/unit/api/test_sessions_routes.py::test_get_session_exposes_tool_call_id_and_tool_calls` | local |
+| N-2 | History reconstruction groups per user turn: every message between one user row and the next belongs to that user's `Turn`; a `tool_result` never becomes a `TextPart` or an assistant bubble, and no empty or duplicate turn is emitted. | a stored `tool_result` renders as its own assistant text bubble, a tool round splits into extra turns, or an empty assistant turn is emitted | `tests/unit/test_mobile_history_tool_cards_contract.py::test_invariant_n2_groups_per_user_turn_without_tool_result_text` | local |
+| N-3 | Tool cards match by call id: each assistant `tool_calls` entry creates one `ToolPart` in order with tool name, call id, arguments and start time; the matching `tool_result` resolves it in place to `success: true` + output, or `success: false` + error (the loop's `Error: ` prefix); a legacy id-less result pairs in order, an orphan result is dropped and an unmatched call stays unresolved without an invented outcome. | two calls swap outcomes, a failed `Error: ` result resolves as success, an id-less legacy result creates a text bubble, or an unmatched call is marked success/failed | `tests/unit/test_mobile_history_tool_cards_contract.py::test_invariant_n3_tool_cards_match_by_call_id_and_success_error` | local |
+| N-4 | The final answer and reasoning are kept apart: an assistant text row splits by `ThinkText` into reasoning and one answer `TextPart` on the same turn; `answerMarkdown`/read-aloud contain only the answer text, never tool output or errors. | a tool output appears in `answerMarkdown`, reasoning leaks into the answer text, or the answer lands on a separate turn | `tests/unit/test_mobile_history_tool_cards_contract.py::test_invariant_n4_final_answer_and_reasoning_keep_tool_output_out` | local |
+| N-5 | One reconstruction path and a lossless cache: `ToolPart.arguments` round-trips through the history cache codec, and the cached-first open and the server-truth reconcile both come from `ChatState.fromConversation` with no duplicate tool card after a resume. | reopening a cached session loses arguments, reconcile adds a second card per call, or a rebuild path bypasses `fromConversation` | `tests/unit/test_mobile_history_tool_cards_contract.py::test_invariant_n5_arguments_round_trip_and_reconcile_no_duplicates` | local |
+| N-6 | Backward compatibility is lenient: an old server response without `tool_call_id` or `tool_calls`, a malformed `tool_calls` entry or a non-map `arguments` never throws and the session still opens; the feature adds no package, route or migration. | a missing/null field crashes `fromJson` or `fromConversation`, or `pubspec.yaml`/routes/migrations gain an entry | `tests/unit/test_mobile_history_tool_cards_contract.py::test_invariant_n6_missing_tool_fields_are_lenient` | local |
+
+### Architecture notes
+
+- **ADR-0036** records the amendment of ADR-0032's "adds no field" clause for this existing read
+  field (the owner's #279 decision): the route, query and stored row already carry the data; only
+  `MessageResponse`/its route serializer expose `tool_call_id`. The client still consumes the
+  shipped API and owns no policy.
+- **The error convention is storage, not wire invention.** `AgentLoop._persist_round` and
+  `run_goal` write `Error: {result.error}` for failures and raw output for successes; D6 reads
+  exactly that convention. Changing the loop's stored shape is out of scope.
+- **Cache and reconcile share the model.** `HistoryCache` serializes `ToolPart` fields explicitly
+  (P13); adding `arguments` keeps cached and server-reconstructed turns equal. `_mergeReconciledTurns`
+  preserves only local ask/consent cards and uses `fromConversation` server truth for tool cards,
+  so no duplicate appears.
 
 ## Testing decisions
 
