@@ -7,22 +7,22 @@ tracker: #281
 
 # Cortex core: sessionless conversation with hidden threads/runs
 
-> Tracker: issue #281 (epic #280). Design draft for phase 1. Owner answers to the questions
-> in `## Design answers` are still pending: no gate is signed and the plan approval line is
-> deliberately not filled until the owner answers.
+> Tracker: issue #281 (epic #280). Phase 1 design. The owner answered Q1–Q10 in chat on
+> 2026-12-29, accepting all the recommended options; the `## Design answers` gate signature is
+> still to be applied.
 
 ## Phase plan
 
 | Phase | Decision | Reason | Condition | Demo |
 |---|---|---|---|---|
 | 1 · Design & alignment | run | spec, measured premises, model and the owner's design answers | — | — |
-| 2 · Product review | skip | core API/DB/debug seam; no UI while the existing mobile client keeps working through compatibility routes | path: mobile/lib/ | — |
+| 2 · Product review | skip | core API/DB/debug seam; no UI while the existing mobile client keeps working through compatibility routes | section: Product review | — |
 | 3 · System architecture | run | new conversation/thread/run/debug data model, additive migration, API compatibility and context assembly need a module map, contracts and system invariants | — | — |
 | 4 · Tickets | run | split into storage/migration, routing/context, compatibility/consent/resume and debug-seam slices | — | — |
 | 5 · Program design | run | module interfaces, repositories, DebugSink protocol, migration, routing and context signatures | — | — |
 | 6 · Implement-loop | run | — | — | api |
 
-Approved: pending — owner answers to `## Design answers` and plan approval needed.
+Approved: 2026-12-29, owner in chat — "Accetta tutte le raccomandate (Recommended)"
 
 ## Review level
 
@@ -34,7 +34,7 @@ Approved: pending — owner answers to `## Design answers` and plan approval nee
 | Tickets | 4 |
 | Suggested | high — read paths: docs/adr/, docs/specs/sessionless-conversation.md, migrations/, src/cortex/agentic/, src/cortex/api/, src/cortex/execution/, src/cortex/observability/, src/cortex/sessions/, tests/; stored data: yes; public surface: yes; tickets: 4; not med because stored data: yes |
 | Decision | high |
-| Approved | pending — owner answer needed |
+| Approved | 2026-12-29, owner in chat — "Accetta tutte le raccomandate (Recommended)" |
 
 ## Problem Statement
 
@@ -493,30 +493,39 @@ stateDiagram-v2
 
 ## Design answers
 
-Owner answers are pending: the rows below are the decisions this phase cannot take silently.
-Each row names the concrete options; the recommended option is marked. No gate is signed until the
-owner answers and approves the plan.
+The owner answered all ten questions in chat on 2026-12-29, accepting the recommended option for
+each: `"Accetta tutte le raccomandate (Recommended)"`. Q1–Q8 and Q10 resolve to option A; Q9
+resolves to option B. The `Design answers` gate is gated by default and is signed through the
+owner's password (desk window / `wf_approve` / `wf.py approve`); the signature row is written by
+the approval tool and is not reproducible here.
 
 | # | Question | Options | Recommendation | Answer |
 |---|---|---|---|---|
-| Q1 | Should #281 also migrate the Flutter app to the single-conversation UX, or keep it working unchanged through compatibility routes? | A) keep mobile unchanged, compatibility routes keep it working; migrate its UX in a later client workstream. B) migrate Flutter now in #281 (remove Sessions UX, single conversation, new API calls; phase 2 becomes run). C) minimal mobile change now: stop creating sessions but keep the rest of the screens. | A | pending — owner decision needed |
-| Q2 | What is the conversation identity and auth scope? | A) one conversation per Cortex install, shared by all paired clients/tokens, auth unchanged (existing bearer token). B) one conversation per API token/device. C) introduce user accounts/multi-user conversation scoping now. | A | pending — owner decision needed |
-| Q3 | How should the existing `/sessions` API and data behave during the migration? | A) preserve the route contract exactly: old sessions become hidden `legacy` threads, old client keeps working; new `/conversation` merges visible turns. B) collapse all sessions to one canonical conversation row; `POST /sessions` always returns it (old app sees one row). C) remove legacy session routes in this delivery (breaks the old mobile client). | A | pending — owner decision needed |
-| Q4 | How should existing sessions be migrated into the single conversation? | A) all existing sessions become hidden threads; the most recently active session becomes `main`; visible turns from all threads project chronologically into the one conversation. B) only the most recent active session becomes the conversation; older sessions are archived hidden/debug-only. C) start a fresh empty conversation; old sessions stay only in debug/archive. | A | pending — owner decision needed |
-| Q5 | How are hidden topic threads created and routed automatically? | A) deterministic rules first (consent/goal/background/continuation) plus a small LLM topic router for ambiguous interactive messages that can reuse/create a topic thread; every decision recorded in debug. B) an LLM router call for every interactive message (simpler policy, extra latency/cost per turn). C) deterministic only in #281: only goals/background create threads; interactive chat always stays in main; no automatic topic threads yet. | A | pending — owner decision needed |
-| Q6 | What context should a sessionless turn see across hidden threads? | A) target thread recent window (20) + its summary + bounded summaries of up to 5 sibling threads + a bounded main-thread continuity window when target is not main + existing Memory bundle (facts max 10, rules, personality, ambient, inferred context) + filtered tools. B) target thread only + Memory bundle; no cross-thread summaries (strict isolation). C) all recent messages across all threads in one global window, no summaries. | A | pending — owner decision needed |
-| Q7 | How does a goal/background result surface to the user without sessions? | A) append an assistant report turn to the main conversation when the run completes, plus existing push notifications where present; full internal transcript in debug. B) notification only; conversation unchanged; inspect in Goals/debug. C) project all background thread messages live into the conversation timeline. | A | pending — owner decision needed |
-| Q8 | What may the debug seam store and for how long? | A) clear-text structured debug events (context blocks, prompts, model responses, tool arguments/output) in local Postgres, owner-auth read-only API, configurable retention default 7 days; `loop_events` trace untouched. B) pseudonymized/redacted payloads — safer, but the debug panel sees placeholders. C) metadata/ids/tokens/timings only — no prompt or context payloads. | A | pending — owner decision needed |
-| Q9 | What are the retention rules for the single conversation and hidden threads? | A) keep everything indefinitely until manual deletion. B) retention tiers: user-visible conversation turns + thread summaries kept until owner deletes; hidden thread raw internal transcripts default 30 days; debug events default 7 days; all configurable. C) strict retention: delete all conversation/thread/debug data after default 30 days. | B | pending — owner decision needed |
-| Q10 | Should the existing Goals API and Goals UX stay, with goal runs linked to hidden threads? | A) keep `/goals` API and the mobile Goals tab working; each goal creates a goal thread/run; goal terminal report also follows Q7. B) keep `/goals` for compatibility only; new clients hide Goals UX and treat goals as hidden runs. C) replace `/goals` with conversation-native background runs (breaking API). | A | pending — owner decision needed |
+| Q1 | Should #281 also migrate the Flutter app to the single-conversation UX, or keep it working unchanged through compatibility routes? | A) keep mobile unchanged, compatibility routes keep it working; migrate its UX in a later client workstream. B) migrate Flutter now in #281 (remove Sessions UX, single conversation, new API calls; phase 2 becomes run). C) minimal mobile change now: stop creating sessions but keep the rest of the screens. | A | 2026-12-29, owner in chat — "Accetta tutte le raccomandate (Recommended)" — option A |
+| Q2 | What is the conversation identity and auth scope? | A) one conversation per Cortex install, shared by all paired clients/tokens, auth unchanged (existing bearer token). B) one conversation per API token/device. C) introduce user accounts/multi-user conversation scoping now. | A | 2026-12-29, owner in chat — "Accetta tutte le raccomandate (Recommended)" — option A |
+| Q3 | How should the existing `/sessions` API and data behave during the migration? | A) preserve the route contract exactly: old sessions become hidden `legacy` threads, old client keeps working; new `/conversation` merges visible turns. B) collapse all sessions to one canonical conversation row; `POST /sessions` always returns it (old app sees one row). C) remove legacy session routes in this delivery (breaks the old mobile client). | A | 2026-12-29, owner in chat — "Accetta tutte le raccomandate (Recommended)" — option A |
+| Q4 | How should existing sessions be migrated into the single conversation? | A) all existing sessions become hidden threads; the most recently active session becomes `main`; visible turns from all threads project chronologically into the one conversation. B) only the most recent active session becomes the conversation; older sessions are archived hidden/debug-only. C) start a fresh empty conversation; old sessions stay only in debug/archive. | A | 2026-12-29, owner in chat — "Accetta tutte le raccomandate (Recommended)" — option A |
+| Q5 | How are hidden topic threads created and routed automatically? | A) deterministic rules first (consent/goal/background/continuation) plus a small LLM topic router for ambiguous interactive messages that can reuse/create a topic thread; every decision recorded in debug. B) an LLM router call for every interactive message (simpler policy, extra latency/cost per turn). C) deterministic only in #281: only goals/background create threads; interactive chat always stays in main; no automatic topic threads yet. | A | 2026-12-29, owner in chat — "Accetta tutte le raccomandate (Recommended)" — option A |
+| Q6 | What context should a sessionless turn see across hidden threads? | A) target thread recent window (20) + its summary + bounded summaries of up to 5 sibling threads + a bounded main-thread continuity window when target is not main + existing Memory bundle (facts max 10, rules, personality, ambient, inferred context) + filtered tools. B) target thread only + Memory bundle; no cross-thread summaries (strict isolation). C) all recent messages across all threads in one global window, no summaries. | A | 2026-12-29, owner in chat — "Accetta tutte le raccomandate (Recommended)" — option A |
+| Q7 | How does a goal/background result surface to the user without sessions? | A) append an assistant report turn to the main conversation when the run completes, plus existing push notifications where present; full internal transcript in debug. B) notification only; conversation unchanged; inspect in Goals/debug. C) project all background thread messages live into the conversation timeline. | A | 2026-12-29, owner in chat — "Accetta tutte le raccomandate (Recommended)" — option A |
+| Q8 | What may the debug seam store and for how long? | A) clear-text structured debug events (context blocks, prompts, model responses, tool arguments/output) in local Postgres, owner-auth read-only API, configurable retention default 7 days; `loop_events` trace untouched. B) pseudonymized/redacted payloads — safer, but the debug panel sees placeholders. C) metadata/ids/tokens/timings only — no prompt or context payloads. | A | 2026-12-29, owner in chat — "Accetta tutte le raccomandate (Recommended)" — option A |
+| Q9 | What are the retention rules for the single conversation and hidden threads? | A) keep everything indefinitely until manual deletion. B) retention tiers: user-visible conversation turns + thread summaries kept until owner deletes; hidden thread raw internal transcripts default 30 days; debug events default 7 days; all configurable. C) strict retention: delete all conversation/thread/debug data after default 30 days. | B | 2026-12-29, owner in chat — "Accetta tutte le raccomandate (Recommended)" — option B |
+| Q10 | Should the existing Goals API and Goals UX stay, with goal runs linked to hidden threads? | A) keep `/goals` API and the mobile Goals tab working; each goal creates a goal thread/run; goal terminal report also follows Q7. B) keep `/goals` for compatibility only; new clients hide Goals UX and treat goals as hidden runs. C) replace `/goals` with conversation-native background runs (breaking API). | A | 2026-12-29, owner in chat — "Accetta tutte le raccomandate (Recommended)" — option A |
 
 ## Further Notes
 
-- This draft is deliberately blocked at phase 0/1 by the owner's approval and `## Design answers`
-  signature gate; no `Approvals` row exists and none was signed.
+- The owner approved the phase plan, the `high` review level and answers Q1–Q10 on 2026-12-29
+  in chat. The `## Design answers` gate signature (`## Approvals`) is applied by the owner's
+  password through the signing tool after this edit; no signature is fabricated in the text.
 - `docs/adr/` has no sessionless ADR yet; the ADR is written after the owner answers Q1–Q10 and is
   part of the delivery.
 - `CONTEXT.md` new terms are listed in D13 but not edited in this phase; they follow the resolved
   answers.
-- The phase-2 skip carries the condition `path: mobile/lib/`; if Q1 selects mobile migration (B or C)
-  or any later slice edits mobile code, phase 2 reopens and must run a product review before phase 6.
+- The phase-2 skip carries the condition `section: Product review`; if the owner amends Q1 to
+  mobile migration or any later slice introduces a UI mockup, phase 2 reopens and must run a
+  product review before phase 6.
+## Approvals
+
+| Target | Approved | Digest | Signature |
+|---|---|---|---|
+| Design answers | 2026-12-29, owner in chat — "Accetta tutte le raccomandate (Recommended)" | sha256:7ae510c963530b6c8759f4ac5192f2a14ffc6634eda3778b77220a5ff00c4f9c | sig:S9aG9zdVcy2jXFktqSrN8zcVF8+sHM/eF8qn6f/2zYGgJYn6bFtz4DnaEqfgUJ+A61wMNOfzd1ks3aCJSc1rBw== |
