@@ -16,10 +16,11 @@ double? _double(Object? value) => value is num ? value.toDouble() : null;
 
 DateTime? _date(Object? value) => value is String ? DateTime.tryParse(value) : null;
 
-/// A string-keyed view of a JSON map, keeping only string keys.
-Map<String, Object?> _stringKeyedMap(Object? value) {
+/// A string-keyed view of a JSON map, keeping only string keys; null when
+/// [value] is not a map.
+Map<String, Object?>? stringKeyedMap(Object? value) {
+  if (value is! Map) return null;
   final result = <String, Object?>{};
-  if (value is! Map) return result;
   for (final entry in value.entries) {
     final key = entry.key;
     if (key is String) result[key] = entry.value;
@@ -37,14 +38,14 @@ Map<String, Object?> _arguments(Object? value) {
       return <String, Object?>{};
     }
   }
-  return _stringKeyedMap(decoded);
+  return stringKeyedMap(decoded) ?? <String, Object?>{};
 }
 
 List<ToolCall> _toolCalls(Object? value) {
   if (value is! List) return const <ToolCall>[];
   final calls = <ToolCall>[];
   for (final entry in value) {
-    if (entry is Map) calls.add(ToolCall.fromJson(_stringKeyedMap(entry)));
+    if (entry is Map) calls.add(ToolCall.fromJson(stringKeyedMap(entry)!));
   }
   return List<ToolCall>.unmodifiable(calls);
 }

@@ -34,12 +34,12 @@ Spec: [`docs/specs/mobile-history-tool-cards.md`](../specs/mobile-history-tool-c
 | `MessageResponse` | entity | `src.cortex.api.schemas.MessageResponse` | `src/cortex/api/schemas.py:105` |
 | `Message` | entity | `src.cortex.sessions.models.Message` | `src/cortex/sessions/models.py:27` |
 | `AgentLoop._persist_round` | symbol | `src.cortex.agentic.loop.AgentLoop._persist_round` | `src/cortex/agentic/loop.py:540` |
-| `ToolCall` | external | `mobile/lib/src/api/models.dart` | `mobile/lib/src/api/models.dart:158` |
-| `ChatMessage` | external | `mobile/lib/src/api/models.dart` | `mobile/lib/src/api/models.dart:179` |
-| `SessionConversation` | external | `mobile/lib/src/api/models.dart` | `mobile/lib/src/api/models.dart:219` |
+| `ToolCall` | external | `mobile/lib/src/api/models.dart` | `mobile/lib/src/api/models.dart:159` |
+| `ChatMessage` | external | `mobile/lib/src/api/models.dart` | `mobile/lib/src/api/models.dart:180` |
+| `SessionConversation` | external | `mobile/lib/src/api/models.dart` | `mobile/lib/src/api/models.dart:220` |
 | `ThinkText` | external | `mobile/lib/src/api/think.dart` | `mobile/lib/src/api/think.dart:36` |
-| `ToolPart` | external | `mobile/lib/src/state/chat_state.dart` | `mobile/lib/src/state/chat_state.dart:59` |
-| `ChatState.fromConversation` | external | `mobile/lib/src/state/chat_state.dart` | `mobile/lib/src/state/chat_state.dart:396` |
+| `ToolPart` | external | `mobile/lib/src/state/chat_state.dart` | `mobile/lib/src/state/chat_state.dart:63` |
+| `ChatState.fromConversation` | external | `mobile/lib/src/state/chat_state.dart` | `mobile/lib/src/state/chat_state.dart:400` |
 | `ChatController` | external | `mobile/lib/src/state/chat_controller.dart` | `mobile/lib/src/state/chat_controller.dart:32` |
 | `CachedTurn` | external | `mobile/lib/src/state/history_cache.dart` | `mobile/lib/src/state/history_cache.dart:30` |
 | `ToolCard` | external | `mobile/lib/src/ui/chat/parts.dart` | `mobile/lib/src/ui/chat/parts.dart:74` |

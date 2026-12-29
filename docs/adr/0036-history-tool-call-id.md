@@ -12,6 +12,8 @@ bubbles, no duplicates/empty bubbles." Spec:
 [`docs/specs/mobile-history-tool-cards.md`](../specs/mobile-history-tool-cards.md). Tracker: issue
 #279. Amends, for this read field only, ADR-0032's consequence that the client "adds no field":
 the server already stores the field on every message row and the route only projects it.
+Supersedes, for this feature, ADR-0032's "renders reopened turns as their text" clause, which
+rested on the premise that history carried no tool events.
 
 ## Context
 

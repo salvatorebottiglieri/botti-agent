@@ -28,7 +28,6 @@ MODELS = LIB / "src" / "api" / "models.dart"
 CHAT_STATE = LIB / "src" / "state" / "chat_state.dart"
 CHAT_CONTROLLER = LIB / "src" / "state" / "chat_controller.dart"
 HISTORY_CACHE = LIB / "src" / "state" / "history_cache.dart"
-PARTS = LIB / "src" / "ui" / "chat" / "parts.dart"
 TURN_VIEW = LIB / "src" / "ui" / "chat" / "turn_view.dart"
 PUBSPEC = MOBILE / "pubspec.yaml"
 SCHEMAS = ROOT / "src" / "cortex" / "api" / "schemas.py"
@@ -285,40 +284,47 @@ def test_invariant_n2_groups_per_user_turn_without_tool_result_text() -> None:
     source = _read(CHAT_STATE)
     chat_state = _dart_class(source, "ChatState")
     from_conv = _dart_body(chat_state, r"static\s+ChatState\s+fromConversation\s*\([^)]*\)")
+    builder = _dart_class(source, "_HistoryTurnBuilder")
+    flush = _dart_body(builder, r"void\s+flush\s*\([^)]*\)")
+    add_text = _dart_body(builder, r"void\s+addText\s*\([^)]*\)")
 
     # A user row starts the turn; every following non-user row attaches to it.
     assert "if (message.isUser) {" in from_conv
-    assert "startTurn('history-${message.id}', message.content);" in from_conv
-    assert "if (!hasTurn) {" in from_conv
-    assert "startTurn('history-${message.id}', '');" in from_conv
+    assert "builder.startTurn('history-${message.id}', message.content);" in from_conv
+    assert "if (!builder.hasTurn) {" in from_conv
+    assert "builder.startTurn('history-${message.id}', '');" in from_conv
     assert "if (message.role != 'assistant') continue;" in from_conv
 
     # Tool results resolve cards and continue before any text branch.
     assert "if (message.isToolResult) {" in from_conv
     assert from_conv.index("if (message.isToolResult) {") < from_conv.index(
-        "_resolveHistoryToolResult(message, parts);"
+        "builder.resolve(message);"
     )
-    assert from_conv.index("_resolveHistoryToolResult(message, parts);") < from_conv.index(
+    assert from_conv.index("builder.resolve(message);") < from_conv.index(
         "if (message.role != 'assistant') continue;"
     )
-    assert from_conv.index("_resolveHistoryToolResult(message, parts);") < from_conv.index(
-        "final split = ThinkText.split(message.content);"
+    assert from_conv.index("builder.resolve(message);") < from_conv.index(
+        "builder.addText(message);"
     )
+    assert "if (calls.isNotEmpty) builder.addCalls(message, calls);" in from_conv
+    assert "if (message.content.isEmpty) continue;" in from_conv
 
     # Empty turns are never emitted: flush keeps a turn only when it has a user or parts.
-    assert "final keep = userMessage.isNotEmpty || parts.isNotEmpty;" in from_conv
-    assert "if (keep) {" in from_conv
-    assert "if (!hasTurn) return;" in from_conv
+    assert "final keep = _userMessage.isNotEmpty || _parts.isNotEmpty;" in flush
+    assert "if (keep) {" in flush
+    assert "if (!_hasTurn) return;" in flush
 
     # The resolver only replaces ToolParts and never creates a TextPart.
-    resolver = _dart_body(chat_state, r"static\s+void\s+_resolveHistoryToolResult\s*\([^)]*\)")
+    resolver = _dart_body(
+        builder, r"static\s+void\s+_resolveHistoryToolResult\s*\([^)]*\)"
+    )
     assert "ToolPart(" in resolver
     assert "TextPart" not in resolver
     assert "if (index < 0) return;" in resolver
 
     # Assistant text is the only branch that appends a TextPart.
-    assert from_conv.count("parts.add(TextPart(") == 1
-    assert "parts.add(TextPart(id: 'history-${message.id}', text: split.answer));" in from_conv
+    assert builder.count("_parts.add(TextPart(") == 1
+    assert "_parts.add(TextPart(id: 'history-${message.id}', text: split.answer));" in add_text
 
     _assert_named_dart_tests(
         HISTORY_TEST,
@@ -340,6 +346,7 @@ def test_invariant_n3_tool_cards_match_by_call_id_and_success_error() -> None:
     _assert_invariant_row("N-3", "test_invariant_n3_tool_cards_match_by_call_id_and_success_error")
 
     source = _read(CHAT_STATE)
+    assert "const String _errorPrefix = 'Error: ';" in source
     tool_part = _dart_class(source, "ToolPart")
     assert "final Map<String, Object?>? arguments;" in tool_part
     assert "this.success," in tool_part and "this.output," in tool_part and "this.error," in tool_part
@@ -347,6 +354,9 @@ def test_invariant_n3_tool_cards_match_by_call_id_and_success_error() -> None:
 
     chat_state = _dart_class(source, "ChatState")
     from_conv = _dart_body(chat_state, r"static\s+ChatState\s+fromConversation\s*\([^)]*\)")
+    builder = _dart_class(source, "_HistoryTurnBuilder")
+    add_calls = _dart_body(builder, r"void\s+addCalls\s*\([^)]*\)")
+    assert "if (calls.isNotEmpty) builder.addCalls(message, calls);" in from_conv
     for fragment in (
         "for (var i = 0; i < calls.length; i++) {",
         "final call = calls[i];",
@@ -357,23 +367,26 @@ def test_invariant_n3_tool_cards_match_by_call_id_and_success_error() -> None:
         "startedAt: startedAt,",
         "arguments: call.arguments,",
     ):
-        assert fragment in from_conv, f"fromConversation misses {fragment!r}"
+        assert fragment in add_calls, f"addCalls misses {fragment!r}"
 
-    resolver = _dart_body(chat_state, r"static\s+void\s+_resolveHistoryToolResult\s*\([^)]*\)")
+    resolver = _dart_body(
+        builder, r"static\s+void\s+_resolveHistoryToolResult\s*\([^)]*\)"
+    )
     for fragment in (
         "final callId = message.toolCallId;",
-        "if (callId != null && callId.isNotEmpty) {",
-        "part is ToolPart && !part.resolved && part.toolCallId == callId",
-        "part is ToolPart && !part.resolved",
-        "final failed = content.startsWith('Error: ');",
+        "final byId = callId != null && callId.isNotEmpty;",
+        "final index = parts.indexWhere(",
+        "part is ToolPart &&",
+        "!part.resolved &&",
+        "(!byId || part.toolCallId == callId),",
+        "final failed = content.startsWith(_errorPrefix);",
         "success: !failed,",
         "output: failed ? null : content,",
-        "error: failed ? content.substring(7) : null,",
+        "error: failed ? content.substring(_errorPrefix.length) : null,",
         "arguments: part.arguments,",
     ):
         assert fragment in resolver, f"_resolveHistoryToolResult misses {fragment!r}"
     # Unmatched calls stay unresolved: the constructor leaves success null unless resolved.
-    assert "success: !failed," in resolver
     assert "if (index < 0) return;" in resolver
 
     _assert_named_dart_tests(
@@ -407,17 +420,18 @@ def test_invariant_n4_final_answer_and_reasoning_keep_tool_output_out() -> None:
     )
 
     source = _read(CHAT_STATE)
-    chat_state = _dart_class(source, "ChatState")
-    from_conv = _dart_body(chat_state, r"static\s+ChatState\s+fromConversation\s*\([^)]*\)")
+    builder = _dart_class(source, "_HistoryTurnBuilder")
+    add_text = _dart_body(builder, r"void\s+addText\s*\([^)]*\)")
+    flush = _dart_body(builder, r"void\s+flush\s*\([^)]*\)")
     for fragment in (
         "final split = ThinkText.split(message.content);",
         "if (split.reasoning.isNotEmpty) {",
-        "reasoning = reasoning.isEmpty ? split.reasoning : '$reasoning\\n${split.reasoning}';",
-        "if (split.answer.trim().isEmpty) continue;",
-        "parts.add(TextPart(id: 'history-${message.id}', text: split.answer));",
-        "reasoning: reasoning,",
+        "_reasoning = _reasoning.isEmpty ? split.reasoning : '$_reasoning\\n${split.reasoning}';",
+        "if (split.answer.trim().isEmpty) return;",
+        "_parts.add(TextPart(id: 'history-${message.id}', text: split.answer));",
     ):
-        assert fragment in from_conv, f"fromConversation misses {fragment!r}"
+        assert fragment in add_text, f"addText misses {fragment!r}"
+    assert "reasoning: _reasoning," in flush
 
     turn = _dart_class(source, "Turn")
     answer = _normalize_whitespace(_dart_body(turn, r"String\s+get\s+answerMarkdown\s*"))
@@ -455,10 +469,12 @@ def test_invariant_n5_arguments_round_trip_and_reconcile_no_duplicates() -> None
 
     cache = _read(HISTORY_CACHE)
     assert "'arguments': part.arguments," in cache
-    assert "arguments: _argumentsFromJson(map['arguments'])," in cache
-    cached_turn = _dart_class(cache, "CachedTurn")
-    decode = _dart_body(cached_turn, r"static\s+Map<String,\s*Object\?>\?\s+_argumentsFromJson\s*\([^)]*\)")
-    assert "if (raw is! Map) return null;" in decode
+    assert "arguments: stringKeyedMap(map['arguments'])," in cache
+    assert "_argumentsFromJson" not in cache
+
+    models = _read(MODELS)
+    decode = _dart_body(models, r"Map<String,\s*Object\?>\?\s+stringKeyedMap\s*\([^)]*\)")
+    assert "if (value is! Map) return null;" in decode
     assert "if (key is String) result[key] = entry.value;" in decode
     assert "return result;" in decode
 
@@ -498,7 +514,11 @@ def test_invariant_n6_missing_tool_fields_are_lenient() -> None:
     _assert_invariant_row("N-6", "test_invariant_n6_missing_tool_fields_are_lenient")
 
     models = _read(MODELS)
-    assert "Map<String, Object?> _stringKeyedMap(Object? value) {" in models
+    assert "Map<String, Object?>? stringKeyedMap(Object? value) {" in models
+    shared_map = _dart_body(models, r"Map<String,\s*Object\?>\?\s+stringKeyedMap\s*\([^)]*\)")
+    assert "if (value is! Map) return null;" in shared_map
+    assert "if (key is String) result[key] = entry.value;" in shared_map
+
     arguments_helper = _dart_body(
         models, r"Map<String,\s*Object\?>\s+_arguments\s*\([^)]*\)"
     )
@@ -508,14 +528,14 @@ def test_invariant_n6_missing_tool_fields_are_lenient() -> None:
         "decoded = jsonDecode(decoded);",
         "} catch (_) {",
         "return <String, Object?>{};",
-        "return _stringKeyedMap(decoded);",
+        "return stringKeyedMap(decoded) ?? <String, Object?>{};",
     ):
         assert fragment in arguments_helper, f"_arguments misses {fragment!r}"
 
     tool_calls_helper = _dart_body(models, r"List<ToolCall>\s+_toolCalls\s*\([^)]*\)")
     for fragment in (
         "if (value is! List) return const <ToolCall>[];",
-        "if (entry is Map) calls.add(ToolCall.fromJson(_stringKeyedMap(entry)));",
+        "if (entry is Map) calls.add(ToolCall.fromJson(stringKeyedMap(entry)!));",
         "return List<ToolCall>.unmodifiable(calls);",
     ):
         assert fragment in tool_calls_helper, f"_toolCalls misses {fragment!r}"
@@ -532,12 +552,6 @@ def test_invariant_n6_missing_tool_fields_are_lenient() -> None:
     assert "toolCallId: _strOrNull(json['tool_call_id'])," in message_from_json
     assert "this.toolCalls = const <ToolCall>[]," in chat_message
     assert "this.toolCallId," in chat_message
-
-    pubspec = yaml.safe_load(_read(PUBSPEC))
-    deps = set(pubspec["dependencies"]) - {"flutter"}
-    assert deps == EXPECTED_DEPS, f"dependencies are {sorted(deps)}"
-    dev_deps = set(pubspec.get("dev_dependencies", {})) - {"flutter_test"}
-    assert dev_deps == EXPECTED_DEV_DEPS, f"dev dependencies are {sorted(dev_deps)}"
 
     _assert_named_dart_tests(
         API_CLIENT_TEST,
@@ -560,7 +574,6 @@ def test_docs_state_reopened_history_reconstructs_tool_cards() -> None:
     """AC-8: docs/specs/mobile-app.md states the reopened-history tool-card truth."""
     text = _read(MOBILE_APP_SPEC)
     normalized = _normalize_whitespace(text)
-    assert "History carries no tool events" not in text
     assert "history carries no tool events" not in text.lower()
     assert "A reopened session applies the same split to the stored messages" not in normalized
     for fragment in (

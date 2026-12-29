@@ -193,13 +193,9 @@ class TestSessionMessageToolFields:
             "tool_result",
             "assistant",
         ]
-        assert all("tool_call_id" in m for m in messages)
         assert messages[0]["tool_call_id"] is None
         assert messages[1]["tool_call_id"] is None
         assert messages[1]["tool_calls"] == [call]
-        assert messages[1]["tool_calls"][0]["id"] == "call_1"
-        assert messages[1]["tool_calls"][0]["name"] == "file_read"
-        assert messages[1]["tool_calls"][0]["arguments"] == {"path": "README.md"}
         assert messages[2]["tool_call_id"] == "call_1"
         assert messages[3]["tool_call_id"] is None
 

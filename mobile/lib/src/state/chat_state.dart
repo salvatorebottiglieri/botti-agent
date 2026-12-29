@@ -6,6 +6,10 @@ library;
 import '../api/models.dart';
 import '../api/think.dart';
 
+/// The loop's literal failure prefix on a stored `tool_result`. History has no
+/// success flag; the prefix is the storage convention.
+const String _errorPrefix = 'Error: ';
+
 /// Where a turn stands.
 enum TurnStatus {
   /// Frames are arriving.
@@ -394,134 +398,31 @@ class ChatState {
   /// them by call id (legacy rows pair in order), and the final answer is split
   /// by [ThinkText] with its reasoning kept beside it.
   static ChatState fromConversation(SessionConversation conversation, {String? currentSessionId}) {
-    final turns = <Turn>[];
-    String? turnId;
-    var userMessage = '';
-    List<TurnPart> parts = <TurnPart>[];
-    var reasoning = '';
-    var hasTurn = false;
-
-    void flush() {
-      if (!hasTurn) return;
-      final keep = userMessage.isNotEmpty || parts.isNotEmpty;
-      if (keep) {
-        turns.add(
-          Turn(
-            id: turnId ?? 'history-turn',
-            userMessage: userMessage,
-            parts: List<TurnPart>.of(parts),
-            reasoning: reasoning,
-            status: TurnStatus.complete,
-          ),
-        );
-      }
-      hasTurn = false;
-      parts = <TurnPart>[];
-      reasoning = '';
-    }
-
-    void startTurn(String id, String user) {
-      flush();
-      turnId = id;
-      userMessage = user;
-      parts = <TurnPart>[];
-      reasoning = '';
-      hasTurn = true;
-    }
-
+    final builder = _HistoryTurnBuilder();
     for (final message in conversation.messages) {
       if (message.isUser) {
-        startTurn('history-${message.id}', message.content);
+        builder.startTurn('history-${message.id}', message.content);
         continue;
       }
-      if (!hasTurn) {
-        startTurn('history-${message.id}', '');
+      if (!builder.hasTurn) {
+        builder.startTurn('history-${message.id}', '');
       }
       if (message.isToolResult) {
-        _resolveHistoryToolResult(message, parts);
+        builder.resolve(message);
         continue;
       }
       if (message.role != 'assistant') continue;
 
       final calls = message.toolCalls;
-      if (calls.isNotEmpty) {
-        final startedAt =
-            message.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
-        for (var i = 0; i < calls.length; i++) {
-          final call = calls[i];
-          final key = call.id.isNotEmpty ? call.id : '$i';
-          parts.add(
-            ToolPart(
-              id: 'history-${message.id}-tool-$key',
-              toolName: call.name,
-              toolCallId: call.id,
-              startedAt: startedAt,
-              arguments: call.arguments,
-            ),
-          );
-        }
-      }
+      if (calls.isNotEmpty) builder.addCalls(message, calls);
       if (message.content.isEmpty) continue;
-
-      final split = ThinkText.split(message.content);
-      if (split.reasoning.isNotEmpty) {
-        reasoning = reasoning.isEmpty ? split.reasoning : '$reasoning\n${split.reasoning}';
-      }
-      if (split.answer.trim().isEmpty) continue;
-      final last = parts.isEmpty ? null : parts.last;
-      if (last is TextPart) {
-        parts[parts.length - 1] = last.appended(split.answer);
-      } else {
-        parts.add(TextPart(id: 'history-${message.id}', text: split.answer));
-      }
+      builder.addText(message);
     }
-    flush();
+    builder.flush();
     return ChatState(
       sessionId: conversation.session.id,
       sessionState: conversation.session.state,
-      turns: turns,
-    );
-  }
-
-  /// Resolve the first matching unresolved [ToolPart] in [parts], in place.
-  /// A result without a call id (legacy row) pairs with the next unresolved
-  /// card; an id that matches no card, or a legacy result with no card, is
-  /// dropped without becoming text.
-  static void _resolveHistoryToolResult(ChatMessage message, List<TurnPart> parts) {
-    final callId = message.toolCallId;
-    var index = -1;
-    if (callId != null && callId.isNotEmpty) {
-      for (var i = 0; i < parts.length; i++) {
-        final part = parts[i];
-        if (part is ToolPart && !part.resolved && part.toolCallId == callId) {
-          index = i;
-          break;
-        }
-      }
-    } else {
-      for (var i = 0; i < parts.length; i++) {
-        final part = parts[i];
-        if (part is ToolPart && !part.resolved) {
-          index = i;
-          break;
-        }
-      }
-    }
-    if (index < 0) return;
-
-    final part = parts[index] as ToolPart;
-    final content = message.content;
-    final failed = content.startsWith('Error: ');
-    parts[index] = ToolPart(
-      id: part.id,
-      toolName: part.toolName,
-      toolCallId: part.toolCallId,
-      startedAt: part.startedAt,
-      durationMs: part.durationMs,
-      success: !failed,
-      output: failed ? null : content,
-      error: failed ? content.substring(7) : null,
-      arguments: part.arguments,
+      turns: builder.turns,
     );
   }
 
@@ -531,4 +432,110 @@ class ChatState {
         state: sessionState ?? 'active',
         lastActivityAt: turns.isEmpty ? null : DateTime.now(),
       );
+}
+
+/// Walks a stored conversation into one [Turn] per user row, with tool cards
+/// in order and the final answer split from its reasoning.
+class _HistoryTurnBuilder {
+  final List<Turn> turns = <Turn>[];
+  String? _turnId;
+  String _userMessage = '';
+  List<TurnPart> _parts = <TurnPart>[];
+  String _reasoning = '';
+  bool _hasTurn = false;
+
+  bool get hasTurn => _hasTurn;
+
+  void startTurn(String id, String user) {
+    flush();
+    _turnId = id;
+    _userMessage = user;
+    _hasTurn = true;
+  }
+
+  void flush() {
+    if (!_hasTurn) return;
+    final keep = _userMessage.isNotEmpty || _parts.isNotEmpty;
+    if (keep) {
+      turns.add(
+        Turn(
+          id: _turnId ?? 'history-turn',
+          userMessage: _userMessage,
+          parts: List<TurnPart>.of(_parts),
+          reasoning: _reasoning,
+          status: TurnStatus.complete,
+        ),
+      );
+    }
+    _hasTurn = false;
+    _parts = <TurnPart>[];
+    _reasoning = '';
+  }
+
+  void addCalls(ChatMessage message, List<ToolCall> calls) {
+    final startedAt =
+        message.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+    for (var i = 0; i < calls.length; i++) {
+      final call = calls[i];
+      final key = call.id.isNotEmpty ? call.id : '$i';
+      _parts.add(
+        ToolPart(
+          id: 'history-${message.id}-tool-$key',
+          toolName: call.name,
+          toolCallId: call.id,
+          startedAt: startedAt,
+          arguments: call.arguments,
+        ),
+      );
+    }
+  }
+
+  void resolve(ChatMessage message) {
+    _resolveHistoryToolResult(message, _parts);
+  }
+
+  void addText(ChatMessage message) {
+    final split = ThinkText.split(message.content);
+    if (split.reasoning.isNotEmpty) {
+      _reasoning = _reasoning.isEmpty ? split.reasoning : '$_reasoning\n${split.reasoning}';
+    }
+    if (split.answer.trim().isEmpty) return;
+    final last = _parts.isEmpty ? null : _parts.last;
+    if (last is TextPart) {
+      _parts[_parts.length - 1] = last.appended(split.answer);
+    } else {
+      _parts.add(TextPart(id: 'history-${message.id}', text: split.answer));
+    }
+  }
+
+  /// Resolve the first matching unresolved [ToolPart] in [parts], in place.
+  /// A result without a call id (legacy row) pairs with the next unresolved
+  /// card; an id that matches no card, or a legacy result with no card, is
+  /// dropped without becoming text.
+  static void _resolveHistoryToolResult(ChatMessage message, List<TurnPart> parts) {
+    final callId = message.toolCallId;
+    final byId = callId != null && callId.isNotEmpty;
+    final index = parts.indexWhere(
+      (part) =>
+          part is ToolPart &&
+          !part.resolved &&
+          (!byId || part.toolCallId == callId),
+    );
+    if (index < 0) return;
+
+    final part = parts[index] as ToolPart;
+    final content = message.content;
+    final failed = content.startsWith(_errorPrefix);
+    parts[index] = ToolPart(
+      id: part.id,
+      toolName: part.toolName,
+      toolCallId: part.toolCallId,
+      startedAt: part.startedAt,
+      durationMs: part.durationMs,
+      success: !failed,
+      output: failed ? null : content,
+      error: failed ? content.substring(_errorPrefix.length) : null,
+      arguments: part.arguments,
+    );
+  }
 }

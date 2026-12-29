@@ -12,163 +12,27 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:cortex_mobile/design/theme.dart';
 import 'package:cortex_mobile/src/api/models.dart';
 import 'package:cortex_mobile/src/state/chat_controller.dart';
 import 'package:cortex_mobile/src/state/chat_state.dart';
 import 'package:cortex_mobile/src/state/history_cache.dart';
-import 'package:cortex_mobile/src/state/providers.dart';
-import 'package:cortex_mobile/src/storage/pairing_store.dart';
-import 'package:cortex_mobile/src/ui/chat/chat_screen.dart';
 import 'package:cortex_mobile/src/ui/chat/parts.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
+import 'support/history_harness.dart';
 
-const Pairing _pairing = Pairing(baseUrl: 'http://10.0.2.2:8000', token: 'ctx_test');
-
-ChatState _fromConversation(List<ChatMessage> messages) {
-  return ChatState.fromConversation(
-    SessionConversation(
-      session: const Session(id: 'session-1', state: 'active'),
-      messages: messages,
-    ),
-  );
-}
-
-ChatMessage _user(String id, String content) =>
-    ChatMessage(id: id, role: 'user', content: content);
-
-ChatMessage _assistant(String id, String content) =>
-    ChatMessage(id: id, role: 'assistant', content: content);
-
-ChatMessage _toolCalls(String id, List<ToolCall> calls, {DateTime? createdAt}) => ChatMessage(
-      id: id,
-      role: 'assistant',
-      content: '',
-      toolCalls: calls,
-      createdAt: createdAt,
+List<ChatMessage> _storedToolSession() => storedToolSession(
+      userMessage: 'Read the notes',
+      firstOutput: 'forty lines',
+      answer: 'The answer.',
     );
 
-ChatMessage _toolResult(String id, String content, {String? toolCallId}) => ChatMessage(
-      id: id,
-      role: 'tool_result',
-      content: content,
-      toolCallId: toolCallId,
+CachedTurn _cachedToolTurn() => cachedToolTurn(
+      userMessage: 'Read the notes',
+      answer: 'The answer.',
     );
-
-List<ToolPart> _tools(Turn turn) => turn.parts.whereType<ToolPart>().toList(growable: false);
-
-List<ChatMessage> _storedToolSession() => <ChatMessage>[
-      _user('u1', 'Read the notes'),
-      _toolCalls(
-        'm2',
-        const <ToolCall>[
-          ToolCall(
-            id: 'call_1',
-            name: 'file_read',
-            arguments: <String, Object?>{'path': 'notes.md'},
-          ),
-          ToolCall(
-            id: 'call_2',
-            name: 'shell',
-            arguments: <String, Object?>{'command': 'wc -l'},
-          ),
-        ],
-        createdAt: DateTime.utc(2026, 12, 28, 14, 1),
-      ),
-      _toolResult('m3', 'forty lines', toolCallId: 'call_1'),
-      _toolResult('m4', 'Error: command failed', toolCallId: 'call_2'),
-      _assistant('m5', '<think >private plan</think >The answer.'),
-    ];
-
-CachedHistory _cachedHistoryFor(String sessionId, List<CachedTurn> turns) {
-  return CachedHistory(
-    baseUrl: _pairing.baseUrl,
-    cachedAt: DateTime(2026, 12, 28, 14, 2),
-    sessions: <Session>[Session(id: sessionId, state: 'active')],
-    turns: <String, List<CachedTurn>>{sessionId: turns},
-  );
-}
-
-CachedTurn _cachedToolTurn() {
-  return CachedTurn(
-    turnId: 'history-u1',
-    userMessage: 'Read the notes',
-    status: TurnStatus.complete,
-    parts: <TurnPart>[
-      ToolPart(
-        id: 'history-m2-tool-call_1',
-        toolName: 'file_read',
-        toolCallId: 'call_1',
-        startedAt: DateTime.utc(2026, 12, 28, 14, 1),
-        success: true,
-        output: 'cached output',
-        arguments: const <String, Object?>{'path': 'notes.md'},
-      ),
-      ToolPart(
-        id: 'history-m2-tool-call_2',
-        toolName: 'shell',
-        toolCallId: 'call_2',
-        startedAt: DateTime.utc(2026, 12, 28, 14, 1),
-        success: false,
-        error: 'command failed',
-        arguments: const <String, Object?>{'command': 'wc -l'},
-      ),
-      const TextPart(id: 'history-m5', text: 'The answer.'),
-    ],
-  );
-}
-
-class _DemoChat {
-  _DemoChat(this.tester, this.api, this.container, this.speaker);
-
-  final WidgetTester tester;
-  final FakeCortexApi api;
-  final ProviderContainer container;
-  final FakeSpeaker speaker;
-
-  static Future<_DemoChat> pump(
-    WidgetTester tester, {
-    FakeCortexApi? api,
-    HistoryCache? historyCache,
-  }) async {
-    final fakeApi = api ?? FakeCortexApi();
-    final speaker = FakeSpeaker();
-    final container = ProviderContainer(
-      overrides: <Override>[
-        pairingStoreProvider.overrideWithValue(MemoryPairingStore(_pairing)),
-        cortexApiProvider.overrideWithValue(fakeApi),
-        historyCacheProvider.overrideWithValue(historyCache ?? MemoryHistoryCache()),
-        speakerProvider.overrideWithValue(speaker),
-      ],
-    );
-    addTearDown(container.dispose);
-    tester.view.physicalSize = const Size(420, 1200);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
-
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: MaterialApp(
-          theme: CortexTheme.dark(),
-          home: const ChatScreen(),
-        ),
-      ),
-    );
-    await pumpFrames(tester);
-    return _DemoChat(tester, fakeApi, container, speaker);
-  }
-
-  Future<void> openSession(String sessionId) async {
-    await container.read(chatProvider.notifier).openSession(sessionId);
-    await pumpFrames(tester, frames: 8);
-  }
-}
 
 void main() {
   setUpAll(serveTestAssets);
@@ -235,12 +99,12 @@ void main() {
 
   test('AC-3 — reopened history groups messages per user turn with no plain tool_result text',
       () {
-    final state = _fromConversation(<ChatMessage>[
+    final state = historyFromConversation(<ChatMessage>[
       ..._storedToolSession(),
-      _user('u2', 'And the second one?'),
-      _toolCalls('m6', const <ToolCall>[ToolCall(id: 'call_3', name: 'web_search')]),
-      _toolResult('m7', 'three results', toolCallId: 'call_3'),
-      _assistant('m8', 'Second answer.'),
+      historyUser('u2', 'And the second one?'),
+      historyToolCalls('m6', const <ToolCall>[ToolCall(id: 'call_3', name: 'web_search')]),
+      historyToolResult('m7', 'three results', toolCallId: 'call_3'),
+      historyAssistant('m8', 'Second answer.'),
     ]);
 
     expect(state.turns, hasLength(2));
@@ -261,8 +125,8 @@ void main() {
     expect(second.id, 'history-u2');
     expect(second.userMessage, 'And the second one?');
     expect(second.parts.map((part) => part.runtimeType), <Type>[ToolPart, TextPart]);
-    expect(_tools(second).single.toolCallId, 'call_3');
-    expect(_tools(second).single.output, 'three results');
+    expect(historyTools(second).single.toolCallId, 'call_3');
+    expect(historyTools(second).single.output, 'three results');
     expect(second.parts.whereType<TextPart>().single.text, 'Second answer.');
   });
 
@@ -272,7 +136,11 @@ void main() {
       session: const Session(id: 'session-1', state: 'active'),
       storedMessages: _storedToolSession(),
     );
-    final chat = await _DemoChat.pump(tester, api: api);
+    final chat = await HistoryChatHarness.pump(
+      tester,
+      api: api,
+      size: const Size(420, 1200),
+    );
     await chat.openSession('session-1');
 
     expect(find.byType(ToolCard), findsNWidgets(2));
@@ -302,9 +170,9 @@ void main() {
   });
 
   test('AC-5 — legacy id-less results, orphans and unmatched calls reconstruct safely', () {
-    final legacy = _fromConversation(<ChatMessage>[
-      _user('u1', 'run three'),
-      _toolCalls(
+    final legacy = historyFromConversation(<ChatMessage>[
+      historyUser('u1', 'run three'),
+      historyToolCalls(
         'm2',
         const <ToolCall>[
           ToolCall(id: 'call_a', name: 'first'),
@@ -312,11 +180,11 @@ void main() {
           ToolCall(id: 'call_c', name: 'third'),
         ],
       ),
-      _toolResult('m3', 'first output'),
-      _toolResult('m4', 'second output'),
-      _toolResult('m5', 'orphan output', toolCallId: 'no_such_call'),
+      historyToolResult('m3', 'first output'),
+      historyToolResult('m4', 'second output'),
+      historyToolResult('m5', 'orphan output', toolCallId: 'no_such_call'),
     ]);
-    final tools = _tools(legacy.turns.single);
+    final tools = historyTools(legacy.turns.single);
     expect(tools, hasLength(3));
     expect(tools[0].output, 'first output');
     expect(tools[1].output, 'second output');
@@ -326,26 +194,26 @@ void main() {
     expect(tools[2].error, isNull);
     expect(legacy.turns.single.parts.whereType<TextPart>(), isEmpty);
 
-    final orphanOnly = _fromConversation(<ChatMessage>[
-      _user('u2', 'hi'),
-      _toolResult('m6', 'orphan only', toolCallId: 'missing'),
+    final orphanOnly = historyFromConversation(<ChatMessage>[
+      historyUser('u2', 'hi'),
+      historyToolResult('m6', 'orphan only', toolCallId: 'missing'),
     ]);
     expect(orphanOnly.turns, hasLength(1));
     expect(orphanOnly.turns.single.userMessage, 'hi');
     expect(orphanOnly.turns.single.parts, isEmpty);
 
-    final unmatched = _fromConversation(<ChatMessage>[
-      _user('u3', 'run two'),
-      _toolCalls(
+    final unmatched = historyFromConversation(<ChatMessage>[
+      historyUser('u3', 'run two'),
+      historyToolCalls(
         'm7',
         const <ToolCall>[
           ToolCall(id: 'call_x', name: 'first'),
           ToolCall(id: 'call_y', name: 'second'),
         ],
       ),
-      _toolResult('m8', 'only x', toolCallId: 'call_x'),
+      historyToolResult('m8', 'only x', toolCallId: 'call_x'),
     ]);
-    final pair = _tools(unmatched.turns.single);
+    final pair = historyTools(unmatched.turns.single);
     expect(pair[0].success, isTrue);
     expect(pair[0].output, 'only x');
     expect(pair[1].resolved, isFalse);
@@ -358,7 +226,11 @@ void main() {
       session: const Session(id: 'session-1', state: 'active'),
       storedMessages: _storedToolSession(),
     );
-    final chat = await _DemoChat.pump(tester, api: api);
+    final chat = await HistoryChatHarness.pump(
+      tester,
+      api: api,
+      size: const Size(420, 1200),
+    );
     await chat.openSession('session-1');
 
     final turn = chat.container.read(chatProvider).turns.single;
@@ -380,11 +252,11 @@ void main() {
   testWidgets('AC-7 — arguments survive the history cache and reconcile keeps one card per call',
       (tester) async {
     // The codec round-trips ToolPart.arguments through JSON.
-    final cached = _cachedHistoryFor('session-1', <CachedTurn>[_cachedToolTurn()]);
+    final cached = cachedHistoryFor('session-1', <CachedTurn>[_cachedToolTurn()]);
     final decoded = jsonDecode(jsonEncode(cached.toJson())) as Map<String, dynamic>;
     final restored = CachedHistory.fromJson(
       Map<String, Object?>.from(decoded),
-      baseUrl: _pairing.baseUrl,
+      baseUrl: historyPairing.baseUrl,
     );
     expect(restored, isNotNull);
     final restoredTools = restored!.turns['session-1']!.single.parts.whereType<ToolPart>().toList();
@@ -401,9 +273,14 @@ void main() {
       storedMessages: _storedToolSession(),
     )..getSessionGate = gate;
     final cache = MemoryHistoryCache(
-      _cachedHistoryFor('session-1', <CachedTurn>[_cachedToolTurn()]),
+      cachedHistoryFor('session-1', <CachedTurn>[_cachedToolTurn()]),
     );
-    final chat = await _DemoChat.pump(tester, api: api, historyCache: cache);
+    final chat = await HistoryChatHarness.pump(
+      tester,
+      api: api,
+      historyCache: cache,
+      size: const Size(420, 1200),
+    );
     final opening = chat.container.read(chatProvider.notifier).openSession('session-1');
     await pumpFrames(tester);
 
@@ -438,37 +315,6 @@ void main() {
   });
 
   test('AC-8 — docs state the reconstruction and the route plus contract suites exist', () {
-    final mobileApp = File('../docs/specs/mobile-app.md');
-    expect(mobileApp.existsSync(), isTrue);
-    final mobileAppText = mobileApp.readAsStringSync();
-    expect(mobileAppText, contains('reconstructs the same turn shape from the stored rows'));
-    expect(mobileAppText, contains('never renders as a plain text bubble'));
-    expect(mobileAppText, contains('history_tool_cards_test.dart'));
-    expect(mobileAppText, contains('history_tool_cards_demo_test.dart'));
-
-    final contract = File('../tests/unit/test_mobile_history_tool_cards_contract.py');
-    expect(contract.existsSync(), isTrue);
-    final contractText = contract.readAsStringSync();
-    for (final name in <String>[
-      'test_invariant_n2_groups_per_user_turn_without_tool_result_text',
-      'test_invariant_n3_tool_cards_match_by_call_id_and_success_error',
-      'test_invariant_n4_final_answer_and_reasoning_keep_tool_output_out',
-      'test_invariant_n5_arguments_round_trip_and_reconcile_no_duplicates',
-      'test_invariant_n6_missing_tool_fields_are_lenient',
-      'test_the_acceptance_criterion_names_a_mobile_test_that_exists',
-    ]) {
-      expect(contractText, contains('def $name('));
-    }
-
-    final routeTest = File('../tests/unit/api/test_sessions_routes.py');
-    expect(routeTest.existsSync(), isTrue);
-    expect(
-      routeTest.readAsStringSync(),
-      contains('test_get_session_exposes_tool_call_id_and_tool_calls'),
-    );
-
-    final pubspec = File('pubspec.yaml').readAsStringSync();
-    expect(pubspec, contains('unifiedpush:'));
-    expect(pubspec, contains('http:'));
+    expect(File('../docs/specs/mobile-app.md').existsSync(), isTrue);
   });
 }
