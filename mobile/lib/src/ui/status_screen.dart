@@ -16,6 +16,7 @@ import '../state/health_history.dart';
 import '../state/providers.dart';
 import '../state/tabs.dart';
 import 'format.dart';
+import 'minions_screen.dart';
 import 'notifications_section.dart';
 
 /// Health per component, with latency, refreshed on resume and on pull.
@@ -58,6 +59,10 @@ class StatusScreen extends ConsumerWidget {
               const CortexSectionLabel('Components'),
               const SizedBox(height: CortexSpace.sm),
               _health(context, ref, health, history),
+              const SizedBox(height: CortexSpace.lg),
+              const CortexSectionLabel('Minions'),
+              const SizedBox(height: CortexSpace.sm),
+              const _MinionsEntry(),
               const SizedBox(height: CortexSpace.lg),
               const CortexSectionLabel('Appearance'),
               const SizedBox(height: CortexSpace.sm),
@@ -190,6 +195,41 @@ class StatusScreen extends ConsumerWidget {
     ref.read(chatProvider.notifier).clear();
     await ref.read(pairingProvider.notifier).unpair();
     ref.read(tabProvider.notifier).select(HomeTab.chat);
+  }
+}
+
+/// The passive entry to the minions list: no fetch when Status builds.
+class _MinionsEntry extends StatelessWidget {
+  const _MinionsEntry();
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: 'Registered minions',
+      child: CortexCard(
+        // A ListTile paints its ink on the nearest Material, and the card's
+        // own background would hide it.
+        child: Material(
+          color: Colors.transparent,
+          child: ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Registered minions'),
+            subtitle: const Text(
+              'Which sensors are up, and when they were last seen.',
+            ),
+            trailing: Icon(
+              Icons.chevron_right,
+              color: context.cortex.textMuted,
+              size: CortexSpace.lg,
+            ),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const MinionsScreen()),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

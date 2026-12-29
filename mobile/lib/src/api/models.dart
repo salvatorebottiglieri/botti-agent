@@ -286,6 +286,47 @@ class Goal {
   }
 }
 
+/// One minion row (`/admin/minions`, `/admin/minions/{id}`).
+class Minion {
+  const Minion({
+    required this.minionId,
+    required this.minionType,
+    required this.state,
+    this.minionVersion,
+    this.registeredAt,
+    this.lastHeartbeatAt,
+    this.lastKnownIp,
+    this.metadata = const <String, dynamic>{},
+  });
+
+  factory Minion.fromJson(Map<String, dynamic> json) {
+    final rawMetadata = json['metadata'];
+    return Minion(
+      minionId: _str(json['minion_id']),
+      minionType: _str(json['minion_type']),
+      minionVersion: _strOrNull(json['minion_version']),
+      state: _str(json['state'], 'unknown'),
+      registeredAt: _date(json['registered_at']),
+      lastHeartbeatAt: _date(json['last_heartbeat_at']),
+      lastKnownIp: _strOrNull(json['last_known_ip']),
+      metadata: rawMetadata is Map
+          ? <String, dynamic>{
+              for (final entry in rawMetadata.entries) entry.key.toString(): entry.value,
+            }
+          : const <String, dynamic>{},
+    );
+  }
+
+  final String minionId;
+  final String minionType;
+  final String? minionVersion;
+  final String state;
+  final DateTime? registeredAt;
+  final DateTime? lastHeartbeatAt;
+  final String? lastKnownIp;
+  final Map<String, dynamic> metadata;
+}
+
 /// One device's UnifiedPush endpoint registered with Cortex
 /// (`POST /notifications/subscriptions`).
 class PushSubscription {

@@ -3,6 +3,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:cortex_mobile/src/api/cortex_api.dart';
 import 'package:cortex_mobile/src/api/models.dart';
@@ -505,5 +506,230 @@ void main() {
     expect(goal.iterations, 7);
     expect(Goal.isResultShape(<String, dynamic>{'goal_id': 'g1'}), isTrue);
     expect(Goal.isResultShape(<String, dynamic>{'id': 'g1'}), isFalse);
+  });
+
+  group('minions', () {
+    test('Minion.fromJson parses a full row and null/missing fields leniently', () {
+      final full = Minion.fromJson(<String, dynamic>{
+        'id': 'uuid-not-modelled',
+        'minion_id': 'laptop-minion',
+        'minion_type': 'laptop',
+        'minion_version': '0.2.0',
+        'state': 'online',
+        'registered_at': '2026-01-01T10:00:00Z',
+        'last_heartbeat_at': '2026-01-01T10:02:00Z',
+        'last_known_ip': '192.168.1.5',
+        'metadata': <String, Object?>{'host': 'laptop', 'sensors': <String>['screen']},
+        'unexpected': true,
+      });
+      expect(full.minionId, 'laptop-minion');
+      expect(full.minionType, 'laptop');
+      expect(full.minionVersion, '0.2.0');
+      expect(full.state, 'online');
+      expect(full.registeredAt, DateTime.parse('2026-01-01T10:00:00Z'));
+      expect(full.lastHeartbeatAt, DateTime.parse('2026-01-01T10:02:00Z'));
+      expect(full.lastKnownIp, '192.168.1.5');
+      expect(full.metadata, <String, Object?>{
+        'host': 'laptop',
+        'sensors': <String>['screen'],
+      });
+
+      final partial = Minion.fromJson(<String, dynamic>{
+        'minion_id': 'phone-minion',
+        'minion_type': 'phone',
+        'minion_version': null,
+        'last_heartbeat_at': null,
+        'last_known_ip': null,
+      });
+      expect(partial.minionVersion, isNull);
+      expect(partial.state, 'unknown');
+      expect(partial.registeredAt, isNull);
+      expect(partial.lastHeartbeatAt, isNull);
+      expect(partial.lastKnownIp, isNull);
+      expect(partial.metadata, isEmpty);
+
+      final missing = Minion.fromJson(<String, dynamic>{});
+      expect(missing.minionId, '');
+      expect(missing.minionType, '');
+      expect(missing.state, 'unknown');
+      expect(missing.metadata, isEmpty);
+    });
+
+    test('listMinions GETs /admin/minions with bearer and base path in server order',
+        () async {
+      final seen = <http.Request>[];
+      final api = apiWith(
+        MockClient((request) async {
+          seen.add(request);
+          return http.Response(
+            jsonEncode(<Object?>[
+              <String, Object?>{
+                'id': 'uuid-1',
+                'minion_id': 'laptop-minion',
+                'minion_type': 'laptop',
+                'minion_version': '0.2.0',
+                'state': 'online',
+                'registered_at': '2026-01-01T10:00:00Z',
+                'last_heartbeat_at': '2026-01-01T10:02:00Z',
+                'last_known_ip': '192.168.1.5',
+                'metadata': <String, Object?>{'host': 'laptop'},
+              },
+              <String, Object?>{
+                'id': 'uuid-2',
+                'minion_id': 'phone-minion',
+                'minion_type': 'phone',
+                'minion_version': null,
+                'state': 'offline',
+                'registered_at': '2026-01-01T10:00:00Z',
+                'last_heartbeat_at': null,
+                'last_known_ip': null,
+                'metadata': null,
+              },
+            ]),
+            200,
+          );
+        }),
+        baseUrl: 'https://cortex.example.test/cortex/',
+      );
+
+      final minions = await api.listMinions();
+      expect(seen, hasLength(1));
+      expect(seen.single.method, 'GET');
+      expect(seen.single.url.toString(), 'https://cortex.example.test/cortex/admin/minions');
+      expect(seen.single.headers['authorization'], 'Bearer ctx_test');
+      expect(minions.map((m) => m.minionId), <String>['laptop-minion', 'phone-minion']);
+      expect(minions.first.minionVersion, '0.2.0');
+      expect(minions.first.lastKnownIp, '192.168.1.5');
+      expect(minions.first.metadata['host'], 'laptop');
+      expect(minions.last.minionVersion, isNull);
+      expect(minions.last.lastHeartbeatAt, isNull);
+      expect(minions.last.lastKnownIp, isNull);
+      expect(minions.last.metadata, isEmpty);
+    });
+
+    test('getMinion GETs /admin/minions/<encoded id> and parses the detail', () async {
+      final seen = <http.Request>[];
+      final api = apiWith(
+        MockClient((request) async {
+          seen.add(request);
+          return http.Response(
+            jsonEncode(<String, Object?>{
+              'id': 'uuid-1',
+              'minion_id': 'a b/c',
+              'minion_type': 'phone',
+              'minion_version': '1.0.0',
+              'state': 'offline',
+              'registered_at': '2026-01-01T10:00:00Z',
+              'last_heartbeat_at': null,
+              'last_known_ip': null,
+              'metadata': <String, Object?>{'note': 'edge'},
+            }),
+            200,
+          );
+        }),
+      );
+
+      final minion = await api.getMinion('a b/c');
+      expect(seen, hasLength(1));
+      expect(seen.single.method, 'GET');
+      expect(seen.single.url.toString(), 'http://10.0.2.2:8000/admin/minions/a%20b%2Fc');
+      expect(seen.single.headers['authorization'], 'Bearer ctx_test');
+      expect(minion.minionId, 'a b/c');
+      expect(minion.minionType, 'phone');
+      expect(minion.minionVersion, '1.0.0');
+      expect(minion.state, 'offline');
+      expect(minion.metadata['note'], 'edge');
+    });
+
+    test('minion error envelopes become CortexApiException with the server detail', () async {
+      final cases = <({int status, String code, String message})>[
+        (status: 404, code: 'not_found', message: 'Minion not found'),
+        (status: 401, code: 'unauthorized', message: 'Invalid API token'),
+        (status: 500, code: 'internal_error', message: 'Internal Server Error'),
+      ];
+      for (final c in cases) {
+        final api = apiWith(
+          MockClient(
+            (request) async => http.Response(
+              jsonEncode(<String, Object?>{
+                'detail': <String, Object?>{'error': c.code, 'detail': c.message},
+              }),
+              c.status,
+            ),
+          ),
+        );
+        await expectLater(
+          api.listMinions(),
+          throwsA(
+            isA<CortexApiException>()
+                .having((e) => e.statusCode, 'statusCode', c.status)
+                .having((e) => e.code, 'code', c.code)
+                .having((e) => e.message, 'message', c.message),
+          ),
+        );
+        await expectLater(
+          api.getMinion('laptop-minion'),
+          throwsA(
+            isA<CortexApiException>()
+                .having((e) => e.statusCode, 'statusCode', c.status)
+                .having((e) => e.code, 'code', c.code)
+                .having((e) => e.message, 'message', c.message),
+          ),
+        );
+      }
+    });
+
+    test('read-only guard: every minions request is a GET under /admin/minions with no token or config path',
+        () async {
+      final recorded = <String>[];
+      final api = apiWith(
+        MockClient((request) async {
+          recorded.add('${request.method} ${request.url.path}');
+          if (request.url.path.endsWith('/admin/minions')) {
+            return http.Response('[]', 200);
+          }
+          return http.Response(
+            jsonEncode(<String, Object?>{
+              'minion_id': 'laptop-minion',
+              'minion_type': 'laptop',
+              'state': 'online',
+            }),
+            200,
+          );
+        }),
+      );
+      await api.listMinions();
+      await api.getMinion('laptop-minion');
+      expect(recorded, isNotEmpty);
+      expect(recorded, hasLength(2));
+      expect(recorded.every((r) => r.startsWith('GET /admin/minions')), isTrue);
+      expect(
+        recorded.any((r) => RegExp(r'/(token|config)(/|$)').hasMatch(r)),
+        isFalse,
+        reason: 'write routes ${recorded.join(', ')}',
+      );
+    });
+
+    test('CortexApi declares only the two read minion methods and no write minion path', () {
+      final source = File('lib/src/api/cortex_api.dart').readAsStringSync();
+      final start = source.indexOf('abstract interface class CortexApi');
+      final end = source.indexOf('\n}', start);
+      final interfaceSource = source.substring(start, end);
+      final minionMethods = RegExp(r'\b(\w*[Mm]inion\w*)\s*\(')
+          .allMatches(interfaceSource)
+          .map((match) => match.group(1)!)
+          .toSet();
+      expect(minionMethods, <String>{'listMinions', 'getMinion'});
+      final adminPathLines = source
+          .split('\n')
+          .map((line) => line.split('//').first)
+          .where((line) => line.contains('admin/minions'))
+          .toList(growable: false);
+      expect(adminPathLines, isNotEmpty);
+      for (final line in adminPathLines) {
+        expect(line, isNot(contains('token')), reason: line);
+        expect(line, isNot(contains('config')), reason: line);
+      }
+    });
   });
 }
