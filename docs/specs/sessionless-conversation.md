@@ -8,8 +8,8 @@ tracker: #281
 # Cortex core: sessionless conversation with hidden threads/runs
 
 > Tracker: issue #281 (epic #280). Phase 1 design. The owner answered Q1–Q10 in chat on
-> 2026-12-29, accepting all the recommended options; the `## Design answers` gate signature is
-> still to be applied.
+> 2026-12-29, accepting all the recommended options; the `## Design answers` gate is signed in
+> `## Approvals`.
 
 ## Phase plan
 
@@ -960,6 +960,15 @@ marks a review-time law with the document the reviewer reads.
   policy.
 - Old sessions being deleted or rewritten destructively during migration.
 
+## Tickets
+
+Linear frontier in dependency order, published on the tracker with `ready-for-agent`; the existing parent issue #281 is untouched.
+
+- #285 — Conversation, hidden threads and additive migration: the default Conversation, threads linked to it, additive idempotent migration, `GET /conversation` read model and legacy `/sessions` compatibility. Blocked by: none.
+- #286 — Sessionless chat, thread routing and bounded context assembly: sessionless `POST /chat`/`POST /chat/stream`, `turn_id` resume, deterministic + topic-router routing, bounded context blocks/manifest and the Run lifecycle in the observability module. Blocked by: #285.
+- #287 — Goals, background runs, consent routing and report turn: goal/background hidden threads and runs, main-thread report turn, `/conversation/pending-consent` and consent/ask_user routing, legacy consent/resume regression. Blocked by: #285, #286.
+- #288 — Observability debug seam, read-only debug API and documentation: structured debug events for every run, searchable debug endpoints, retention tiers, boundary contracts and docs/ADR/demo. Blocked by: #285, #286, #287.
+
 ## Design answers
 
 The owner answered all ten questions in chat on 2026-12-29, accepting the recommended option for
@@ -986,8 +995,8 @@ the approval tool and is not reproducible here.
 - The owner approved the phase plan, the `high` review level and answers Q1–Q10 on 2026-12-29
   in chat. The `## Design answers` gate signature (`## Approvals`) is applied by the owner's
   password through the signing tool after this edit; no signature is fabricated in the text.
-- `docs/adr/` has no sessionless ADR yet; the ADR is written after the owner answers Q1–Q10 and is
-  part of the delivery.
+- `docs/adr/` has no sessionless ADR yet; the ADR records the sessionless model, migration and
+  compatibility decision in the delivery.
 - `CONTEXT.md` new terms are listed in D13 but not edited in this phase; they follow the resolved
   answers.
 - The phase-2 skip carries the condition `section: Product review`; if the owner amends Q1 to
