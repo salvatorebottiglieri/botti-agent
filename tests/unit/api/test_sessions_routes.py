@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from cortex.api.auth import get_api_key
 from cortex.api.dependencies import get_session_repository
 from cortex.main import create_app
-from cortex.sessions.models import Session, SessionState
+from cortex.sessions.models import Message, MessageRole, Session, SessionState
 
 AUTH_HEADERS = {"Authorization": "Bearer dummy-key"}
 
@@ -71,6 +71,7 @@ class TestCreateMessageOnEndedSession:
                 role="user",
                 content="hi",
                 tool_calls=None,
+                tool_call_id=None,
                 created_at=datetime.now(UTC),
             )
         )
@@ -138,6 +139,97 @@ class TestSessionCreateTraceFlag:
         assert response.status_code == 200, response.text
         assert response.json()["trace_enabled"] is False
         repo.create.assert_called_once_with(trace_enabled=False)
+
+
+class TestSessionMessageToolFields:
+    """GET and POST /sessions expose the stored tool link and tool calls."""
+
+    def test_get_session_exposes_tool_call_id_and_tool_calls(self):
+        """GET returns tool_call_id on tool_result rows (null elsewhere) and keeps
+        every tool_calls entry's id, name and arguments."""
+        session = Session(id=uuid4(), state=SessionState.ACTIVE)
+        call = {
+            "id": "call_1",
+            "name": "file_read",
+            "arguments": {"path": "README.md"},
+        }
+        repo = MagicMock()
+        repo.get = AsyncMock(return_value=session)
+        repo.get_messages = AsyncMock(
+            return_value=[
+                Message(
+                    session_id=session.id,
+                    role=MessageRole.USER,
+                    content="read the readme",
+                ),
+                Message(
+                    session_id=session.id,
+                    role=MessageRole.ASSISTANT,
+                    content="",
+                    tool_calls=[call],
+                ),
+                Message(
+                    session_id=session.id,
+                    role=MessageRole.TOOL_RESULT,
+                    content="hello",
+                    tool_call_id="call_1",
+                ),
+                Message(
+                    session_id=session.id,
+                    role=MessageRole.ASSISTANT,
+                    content="Here it is",
+                ),
+            ]
+        )
+        client = build_client(repo)
+
+        response = client.get(f"/sessions/{session.id}", headers=AUTH_HEADERS)
+
+        assert response.status_code == 200, response.text
+        messages = response.json()["messages"]
+        assert [m["role"] for m in messages] == [
+            "user",
+            "assistant",
+            "tool_result",
+            "assistant",
+        ]
+        assert all("tool_call_id" in m for m in messages)
+        assert messages[0]["tool_call_id"] is None
+        assert messages[1]["tool_call_id"] is None
+        assert messages[1]["tool_calls"] == [call]
+        assert messages[1]["tool_calls"][0]["id"] == "call_1"
+        assert messages[1]["tool_calls"][0]["name"] == "file_read"
+        assert messages[1]["tool_calls"][0]["arguments"] == {"path": "README.md"}
+        assert messages[2]["tool_call_id"] == "call_1"
+        assert messages[3]["tool_call_id"] is None
+
+    def test_create_message_response_maps_tool_call_id(self):
+        """POST /sessions/{id}/messages maps the stored message's tool_call_id."""
+        repo = _fake_repo(SessionState.ACTIVE)
+        message_id = uuid4()
+        repo.add_message = AsyncMock(
+            return_value=MagicMock(
+                id=message_id,
+                role="tool_result",
+                content="hello",
+                tool_calls=None,
+                tool_call_id="call_9",
+                created_at=datetime.now(UTC),
+            )
+        )
+        client = build_client(repo)
+        session_id = repo.get.return_value.id
+
+        response = client.post(
+            f"/sessions/{session_id}/messages",
+            headers=AUTH_HEADERS,
+            json={"role": "tool_result", "content": "hello"},
+        )
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["id"] == str(message_id)
+        assert body["tool_call_id"] == "call_9"
 
 
 class TestSessionGetTraceFlag:

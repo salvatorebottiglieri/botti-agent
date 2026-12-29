@@ -194,6 +194,7 @@ class CachedTurn {
           'error': part.error,
           'durationMs': part.durationMs,
           'startedAt': part.startedAt.toUtc().toIso8601String(),
+          'arguments': part.arguments,
         },
       AskUserPart() => <String, Object?>{
           'kind': 'ask',
@@ -253,6 +254,7 @@ class CachedTurn {
               success: success as bool?,
               output: map['output'] is String ? map['output'] as String : null,
               error: map['error'] is String ? map['error'] as String : null,
+              arguments: _argumentsFromJson(map['arguments']),
             ),
           );
         case 'ask':
@@ -285,6 +287,16 @@ class CachedTurn {
       }
     }
     return parts;
+  }
+
+  static Map<String, Object?>? _argumentsFromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final result = <String, Object?>{};
+    for (final entry in raw.entries) {
+      final key = entry.key;
+      if (key is String) result[key] = entry.value;
+    }
+    return result;
   }
 }
 

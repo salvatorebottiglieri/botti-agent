@@ -120,6 +120,7 @@ async def get_session(
                 role=m.role,
                 content=m.content,
                 tool_calls=m.tool_calls,
+                tool_call_id=m.tool_call_id,
                 created_at=m.created_at,
             )
             for m in result.messages
@@ -175,6 +176,7 @@ async def create_message(
         role=msg.role,
         content=msg.content,
         tool_calls=msg.tool_calls,
+        tool_call_id=msg.tool_call_id,
         created_at=msg.created_at,
     )
 

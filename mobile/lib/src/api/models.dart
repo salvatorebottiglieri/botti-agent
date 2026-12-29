@@ -2,6 +2,8 @@
 /// must not crash a screen.
 library;
 
+import 'dart:convert';
+
 String _str(Object? value, [String fallback = '']) => value is String ? value : fallback;
 
 String? _strOrNull(Object? value) => value is String && value.isNotEmpty ? value : null;
@@ -13,6 +15,39 @@ int _int(Object? value) => value is num ? value.toInt() : 0;
 double? _double(Object? value) => value is num ? value.toDouble() : null;
 
 DateTime? _date(Object? value) => value is String ? DateTime.tryParse(value) : null;
+
+/// A string-keyed view of a JSON map, keeping only string keys.
+Map<String, Object?> _stringKeyedMap(Object? value) {
+  final result = <String, Object?>{};
+  if (value is! Map) return result;
+  for (final entry in value.entries) {
+    final key = entry.key;
+    if (key is String) result[key] = entry.value;
+  }
+  return result;
+}
+
+/// Tool arguments: a decoded JSON object map; anything else is empty.
+Map<String, Object?> _arguments(Object? value) {
+  var decoded = value;
+  if (decoded is String) {
+    try {
+      decoded = jsonDecode(decoded);
+    } catch (_) {
+      return <String, Object?>{};
+    }
+  }
+  return _stringKeyedMap(decoded);
+}
+
+List<ToolCall> _toolCalls(Object? value) {
+  if (value is! List) return const <ToolCall>[];
+  final calls = <ToolCall>[];
+  for (final entry in value) {
+    if (entry is Map) calls.add(ToolCall.fromJson(_stringKeyedMap(entry)));
+  }
+  return List<ToolCall>.unmodifiable(calls);
+}
 
 /// One component of `GET /health`.
 class HealthComponent {
@@ -119,12 +154,35 @@ class Session {
   DateTime? get activity => lastActivityAt ?? createdAt;
 }
 
+/// One tool call stored on an assistant message: id, name and arguments.
+class ToolCall {
+  const ToolCall({
+    required this.id,
+    required this.name,
+    this.arguments = const <String, Object?>{},
+  });
+
+  factory ToolCall.fromJson(Map<String, dynamic> json) {
+    return ToolCall(
+      id: _str(json['id']),
+      name: _str(json['name']),
+      arguments: _arguments(json['arguments']),
+    );
+  }
+
+  final String id;
+  final String name;
+  final Map<String, Object?> arguments;
+}
+
 /// One message of a session's history.
 class ChatMessage {
   const ChatMessage({
     required this.id,
     required this.role,
     required this.content,
+    this.toolCalls = const <ToolCall>[],
+    this.toolCallId,
     this.createdAt,
   });
 
@@ -133,6 +191,8 @@ class ChatMessage {
       id: _str(json['id']),
       role: _str(json['role'], 'assistant'),
       content: _str(json['content']),
+      toolCalls: _toolCalls(json['tool_calls']),
+      toolCallId: _strOrNull(json['tool_call_id']),
       createdAt: _date(json['created_at']),
     );
   }
@@ -142,6 +202,12 @@ class ChatMessage {
   /// `user`, `assistant` or `tool_result`.
   final String role;
   final String content;
+
+  /// The structured calls stored on an assistant row.
+  final List<ToolCall> toolCalls;
+
+  /// The call id a `tool_result` answers, when the server exposes it.
+  final String? toolCallId;
   final DateTime? createdAt;
 
   bool get isUser => role == 'user';

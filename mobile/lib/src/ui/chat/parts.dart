@@ -2,6 +2,8 @@
 /// and the frozen ask/consent/error cards.
 library;
 
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import '../../api/consent.dart';
@@ -158,6 +160,35 @@ class _ToolCardState extends State<ToolCard> {
                   ),
                 ),
               ),
+              if (_expanded && (part.arguments?.isNotEmpty ?? false))
+                Padding(
+                  padding: const EdgeInsets.only(top: CortexSpace.sm),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Arguments', style: context.cortexText.labelSmall),
+                      const SizedBox(height: CortexSpace.xs),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(CortexSpace.md),
+                        decoration: BoxDecoration(
+                          color: colors.canvas,
+                          borderRadius: BorderRadius.circular(CortexRadius.sm),
+                          border: Border.all(
+                            color: colors.outline,
+                            width: CortexSize.hairline,
+                          ),
+                        ),
+                        child: SelectableText(
+                          jsonEncode(part.arguments),
+                          style: context.cortexText.bodySmall?.copyWith(
+                            fontFamily: CortexType.mono.fontFamily,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               if (_expanded && (part.output ?? '').trim().isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: CortexSpace.sm),
