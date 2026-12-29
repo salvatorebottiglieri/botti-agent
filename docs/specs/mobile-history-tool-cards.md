@@ -578,6 +578,33 @@ flutter build apk --release
 plus the focused Python session/route tests and the workflow guards. Measured at phase 1 on
 2026-12-29: `flutter test test/chat_reasoning_test.dart --reporter compact` → `+3: All tests
 passed!`; the full mobile suite, server suite and guards are re-run in phase 6 after the change.
+## Program Design
+
+The program design lives in `docs/design/mobile-history-tool-cards.md` (prose plus the machine
+`json design` block: call stack, file tree, signatures, exits and the load-bearing decision). It
+passes `python3 guards/check_design.py docs/design/mobile-history-tool-cards.md .` in full mode
+(exit 0) before this section was appended.
+
+Its shape, in one screen:
+
+- **Server**: `MessageResponse.tool_call_id: str | None = None`; `get_session` maps
+  `m.tool_call_id`, `create_message` maps `msg.tool_call_id`; `tool_calls` already exposed; no
+  route, query, migration or loop storage change.
+- **Dart models**: `ToolCall{id, name, arguments}` and `ChatMessage.toolCalls`/`toolCallId`,
+  parsed leniently (`arguments` decoded JSON map, malformed entries skipped).
+- **Reconstruction**: `ChatState.fromConversation` groups messages per user turn, appends one
+  `ToolPart` per stored call in order, resolves it by `tool_call_id` (legacy in-order fallback)
+  into success/output or `Error: ` failure/error, drops orphan results, leaves unmatched calls
+  unresolved, keeps the final `ThinkText` answer and reasoning on the same turn, and never emits a
+  `tool_result` as a text bubble or an empty turn.
+- **Card and cache**: `ToolPart.arguments` is serialized by `HistoryCache` and shown in the
+  existing expanded `ToolCard`; both `openSession` and `_reconcileFromServer` use the same
+  reconstruction with no duplicate card.
+- **Load-bearing choice** (external wire contract): *expose the stored `tool_call_id` on the
+  existing session read shape and rebuild history tool cards on the client*, with rejected
+  alternatives, consequences and the owner's sign-off of 2026-12-29 recorded in the design's
+  `## Decision`, matching ADR-0036.
+
 ## Approvals
 
 | Target | Approved | Digest | Signature |
