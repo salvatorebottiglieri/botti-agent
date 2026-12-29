@@ -480,6 +480,31 @@ decided in D6; the stored row keeps no separate success flag.
   preserves only local ask/consent cards and uses `fromConversation` server truth for tool cards,
   so no duplicate appears.
 
+## Tickets
+
+One tracer-bullet ticket, matching the approved plan (`Tickets: 1`) and review level `high`: the
+slice is one vertical path from the stored row through the read projection, the Dart model and
+reconstruction to the existing `ToolCard`, with its tests, docs and model, and fits one fresh
+context window.
+
+- #279 — Android and server: reconstruct reopened-session tool cards end to end. Blocked by:
+  none. Delivers `MessageResponse.tool_call_id` and its mapping in `get_session` /
+  `create_message`, lenient `ToolCall`/`ChatMessage` parsing, `ChatState.fromConversation`
+  grouping per user turn with `ToolPart` cards matched by `tool_call_id` (success/output vs the
+  stored `Error: ` prefix, legacy in-order fallback, orphan drop, unresolved unmatched call),
+  `ToolPart.arguments` plus the `ToolCard` argument block and history-cache round-trip, widget
+  tests for reopened cards and read-aloud, the Python route test, the Python contract test and
+  lib demo for traceability, `docs/specs/mobile-app.md` current truth and the as-built model
+  `docs/models/mobile-history-tool-cards.md`.
+
+| Piece | What lands | Pinned by |
+|---|---|---|
+| Server read projection | `MessageResponse.tool_call_id: str \| None = None`; `get_session` and `create_message` map `msg.tool_call_id`; `tool_calls` already exposed | `tests/unit/api/test_sessions_routes.py` route tests |
+| Dart models | `ToolCall{id,name,arguments}`; `ChatMessage.toolCalls` and `toolCallId`, lenient parsing | `mobile/test/api_client_test.dart` model tests |
+| History reconstruction | `ChatState.fromConversation` groups per user turn, builds `ToolPart`s in order, resolves by call id, keeps final answer + reasoning, never makes a `tool_result` a text bubble | `mobile/test/history_tool_cards_test.dart` and existing history tests |
+| Card and cache | `ToolPart.arguments` shown in the existing expandable `ToolCard`; cache codec round-trips it; reconcile keeps one card per call | widget test and `mobile/test/history_cache_test.dart` |
+| Docs and evidence | `docs/specs/mobile-app.md`; `docs/models/mobile-history-tool-cards.md`; contract test and lib demo | `tests/unit/test_mobile_history_tool_cards_contract.py`, `tests/app/demo/mobile-history-tool-cards.py` |
+
 ## Testing decisions
 
 A good test observes the wire bytes, the reconstructed state and what the user sees; no private
