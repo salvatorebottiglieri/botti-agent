@@ -637,3 +637,6 @@ six system invariants `N-1`..`N-6` are checked against the real sources by the s
 | Target | Approved | Digest | Signature |
 |---|---|---|---|
 | Design answers | 2026-12-29, owner in chat — "ok fammelo firmare" | sha256:213bb957e744e4c31f942631e847d9d088285d7f03f148cae389d999a2f17320 | sig:4Fr/8jGyiE6UCshDUXBoF3aqy+yjWFthscXOLTyY4jlq7CXx1dKx/VNqmLhXVmJi9hwkmIanLqazT5bz/LysCw== |
+## Delivery
+
+- #279 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/284 · Model: docs/models/mobile-history-tool-cards.md · Mutation: mobile-history-tool-cards-mutation
