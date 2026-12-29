@@ -220,7 +220,8 @@ Measured on 2026-12-29 from the worktree root on `feat-281-sessionless-conversat
 | `conversations`, `runs`, `debug_events` | entity | design-time — new additive tables | planned phase 6 |
 | `ThreadRouter` | symbol | design-time — `cortex.execution` routing seam | planned phase 6 |
 | `DebugRecorder` / `DebugSink` | symbol | design-time — `cortex.observability` recorder and `agentic` probe protocol | planned phase 6 |
-| `GET /debug/threads`, `GET /debug/runs/{run_id}/events` | route | design-time — read-only debug seam | planned phase 6 |
+| `GET /debug/threads`, `GET /debug/threads/{thread_id}`, `GET /debug/runs/{run_id}`, `GET /debug/runs/{run_id}/events` | route | design-time — read-only debug seam | planned phase 6 |
+| `ObservabilityService` / `DebugRecorder` | symbol | design-time — `cortex.observability` published interface | planned phase 6 |
 | `Flutter mobile client` | external | `cortex_mobile` HTTP client | `mobile/lib/src/api/cortex_api.dart` |
 | `LLM provider` | external | OpenAI-compatible provider | `cortex.llm` |
 
@@ -276,6 +277,109 @@ flowchart LR
   Loop --> Buffer[Per-thread TurnBuffer]
   OldClient -->|GET /chat/stream/resume session_id| Buffer
   OldClient -->|GET /sessions/{id}/pending-consent| Pending[PendingConsent keyed by thread id]
+```
+
+### Sequence
+
+Sessionless chat turn (new canonical path, Q1=A and Q5=A):
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant C as Client
+  participant API as API
+  participant EX as ExecutionModule
+  participant RT as ThreadRouter
+  participant S as sessions
+  participant O as observability
+  participant CB as ContextBuilder
+  participant M as memory
+  participant R as Reasoner
+  participant T as tools / ConsentGate
+  participant TB as TurnBuffer
+
+  C->>API: POST /chat/stream {message, no session_id}
+  API->>EX: start_sessionless_turn(message, ...)
+  EX->>RT: route(conversation, message)
+  RT->>S: find pending consent / ask_user / open threads
+  S-->>RT: thread candidates
+  RT-->>EX: target thread (existing or new topic)
+  EX->>S: ensure thread belongs to default Conversation
+  EX->>O: start_run(conversation_id, thread_id, "chat")
+  EX->>CB: build(thread_id, conversation_id, run_id, message, mode=CHAT)
+  CB->>S: read thread window + summaries + main continuity
+  CB->>M: get_memory_context(session_id=thread_id, query, max_facts=10)
+  M-->>CB: MemoryContext bundle
+  CB-->>EX: Context + block manifest
+  EX->>O: record(context_assembled, prompt)
+  EX->>R: reason_stream(context)
+  R-->>EX: Decision / text deltas
+  EX->>O: record(model_response, tool_start)
+  alt EXECUTE_TOOLS
+    EX->>T: execute tool calls
+    T-->>EX: ToolResult (or consent_required halt)
+    EX->>O: record(tool_done / consent_requested)
+    EX->>S: persist assistant tool_calls + tool_results (run_id)
+  else RESPOND
+    EX->>S: persist assistant answer (run_id)
+  end
+  EX->>O: finish_run(status, usage, latency)
+  EX->>TB: append wire frames / complete
+  TB-->>C: SSE frames (id: seq, turn, thinking, text, tool, done, error)
+```
+
+Goal/background hidden run and report turn (Q7=A and Q10=A):
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant C as Client
+  participant API as API
+  participant EX as ExecutionModule
+  participant S as sessions
+  participant O as observability
+  participant G as goals
+  participant L as AgentLoop
+
+  C->>API: POST /goals {description}
+  API->>EX: create_goal(description)
+  EX->>G: create(goal)
+  EX->>S: create thread kind=goal linked to default Conversation
+  EX->>O: start_run(conversation_id, goal_thread_id, "goal", goal_id)
+  EX->>L: run_goal(goal_id, thread_id)
+  L-->>EX: GoalResult (or failed)
+  EX->>O: record(run_finished) / finish_run
+  EX->>S: append assistant report turn to main thread
+  EX-->>API: Goal
+  API-->>C: goal response (existing shape)
+```
+
+Legacy compatibility turn (existing Flutter client, unchanged contract):
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant C as Existing Flutter client
+  participant API as API
+  participant IS as InteractionService
+  participant S as sessions
+  participant EX as ExecutionModule
+  participant TB as TurnBuffer
+  participant CG as ConsentGate
+
+  C->>API: POST /sessions
+  API->>S: create thread kind=legacy linked to Conversation
+  S-->>API: SessionResponse (unchanged)
+  C->>API: POST /chat/stream {message, session_id}
+  API->>IS: get_session + get_or_create_session (unchanged)
+  API->>EX: start_turn(session_id, ...) (unchanged)
+  EX->>S: legacy thread history + persistence
+  EX->>TB: per-thread buffer (unchanged)
+  TB-->>C: SSE frames (turn frame gains additive ids)
+  C->>API: GET /chat/stream/resume?session_id=&turn_id=&after=
+  API->>EX: resume_turn(session_id, turn_id, after)
+  C->>API: GET /sessions/{id}/pending-consent
+  API->>CG: pending_consent(thread_id) (unchanged)
 ```
 
 ### State machines
@@ -420,11 +524,11 @@ stateDiagram-v2
   `loop_events` and vice versa.
 - **D10 — Debug API (minimal seam for the future panel).** Add authenticated, read-only endpoints
   `GET /debug/threads` (filter by kind/status and search by title/summary/message text),
-  `GET /debug/threads/{thread_id}` (thread metadata, summary, runs and message references) and
-  `GET /debug/runs/{run_id}/events` (run record and ordered debug events), plus a run lookup by
-  thread. They read only through the observability door, return no policy and require the existing
-  bearer auth. Full debug panel UI and advanced filters belong to workstream 2. Payload content and
-  retention follow the owner's Q8/Q9 answers.
+  `GET /debug/threads/{thread_id}` (thread metadata, summary, runs and message references),
+  `GET /debug/runs/{run_id}` (run record) and `GET /debug/runs/{run_id}/events` (ordered debug
+  events). They read through the sessions and observability doors, return no policy and require the
+  existing bearer auth. Full debug panel UI and advanced filters belong to workstream 2. Payload
+  content and retention follow the owner's Q8/Q9 answers.
 - **D11 — Goal/background surfacing.** Goals create a goal thread/run and keep `/goals` and the
   mobile Goals tab working. How a terminal goal/background result appears in the single
   conversation (inline report turn, notification only, or full projection) follows the owner's
@@ -440,6 +544,371 @@ stateDiagram-v2
   `Thread`, `Run`, `Debug event`, `Thread summary`, `Legacy session` and the routing term chosen by
   the owner; `architecture.md`, `agentic-loop.md` and the sessions/API specs move with the code.
   An ADR records the sessionless model, the additive migration and the compatibility decision.
+
+## System Architecture
+
+### Module map
+
+Branch of `modular-monolith`: **FEATURE** on the existing monolith (fitness function in
+`pyproject.toml` `[tool.importlinter]`, tests in `tests/unit/test_module_boundaries.py`). `+` marks
+a new module, `~` a changed interface/data/edge, `-` removed; unchanged dependencies are named in
+`Depends on` without a marker.
+
+| Module | Bounded context (`CONTEXT.md`) | Published interface | Owns (stored data) | Depends on | Publishes events |
+|---|---|---|---|---|---|
+| `sessions` (`cortex.sessions`) `~` | Conversation · Thread · Message | `cortex.sessions`: existing `SessionRepository` / legacy `Session` surface unchanged, plus `Conversation`, `Thread`, `ThreadKind`, `ConversationRepository`, `ThreadRepository`, `ConversationReadModel` | `conversations`, `sessions` (threads; extended), `messages` (adds nullable `run_id`) | `db`, `shared` | — |
+| `observability` (`cortex.observability`) `+` | Observability & Debug — Run · Debug event | `cortex.observability`: `ObservabilityService`, `RunRepository`, `DebugEventRepository`, `Run`, `DebugEvent`, `RunKind`, `RunStatus`, `DebugEventType` | `runs`, `debug_events` | `db`, `config`, `shared` | — (called through the door; no bus event) |
+| `execution` (`cortex.execution`) `~` | Agentic Loop · Turn buffer · Thread routing | `cortex.execution`: `ExecutionModule` (existing chat/goal + sessionless turn resolution, `resume_turn`, `TurnBuffer`/`TurnStream`/`WireFrame`), `ThreadRouter` behind the door | the per-thread turn buffer (process memory, not a table) | `agentic`, `sessions`, `goals`, `observability` `+`, `trace` (unchanged) | `goal.*` (existing) |
+| `agentic` (`cortex.agentic`) `~` | Agentic Loop · Context | `ContextBuilder.build(...) -> Context` (adds run/thread/conversation context and the block manifest); `AgentLoop` accepts an injected `DebugSink` protocol and run context; `DebugSink` protocol lives here | — | `sessions`, `memory`, `tools`, `rules`, `llm`, `shared` (unchanged) | — |
+| `api` (`cortex.api`) `~` | Route layer | existing `/sessions*`, `/goals*`, `/notifications*` unchanged; sessionless `POST /chat`, `POST /chat/stream`, `GET /chat/stream/resume` (optional `session_id`), new `GET /conversation`, `GET /conversation/pending-consent`, read-only `/debug/threads*` and `/debug/runs*` | — | `execution`, `sessions`, `observability` `+`, `interaction`, `shared`, `tools` (ConsentGate injected; type-only) | — |
+| `goals` (`cortex.goals`) | Goals — Goal | unchanged (`GoalRepository`, `Goal`, `GoalStatus`) | `goals`, `goal_steps` | `db` | `goal.created` (consumed, existing) |
+| `trace` (`cortex.trace`) | Trace & Audit — Trace | unchanged (`TraceRecorder`, `TraceRepository`, `loop_events`) | `loop_events` | `db`, `llm` | — |
+
+Changed edges (a diff on `architecture.md` § module map):
+
+| Consumer | Was | Becomes | Edge |
+|---|---|---|---|
+| `execution` | imported `agentic`, `sessions`, `goals`, `trace` | also calls the `observability` door for run/debug lifecycle | `+ execution -> observability` |
+| `api` | imported `execution`, `sessions`, `interaction` | also reads `observability` for debug endpoints and calls `sessions` for the conversation read model | `+ api -> observability`; `~ api -> sessions` |
+| `sessions` | `SessionRepository` on sessions/messages | adds `ConversationRepository` / `ThreadRepository` / `ConversationReadModel` peer methods; legacy methods stay | `~ execution -> sessions`, `~ api -> sessions`, `~ agentic -> sessions` |
+| `agentic` | `ContextBuilder` read one session window | reads thread window + summaries + main continuity through the sessions door | `~ agentic -> sessions` |
+
+The `shared` kernel gains no domain concept: the `DebugSink` protocol belongs to `agentic`, is
+structurally satisfied by the observability recorder and is wired by `main`; there is **no** edge
+`agentic -> observability` and **no** edge `observability -> agentic` (both depend on
+`shared`/`db`/`config` only). The graph stays acyclic: `observability` sits in group 3 beside
+`eval` and `trace`; `execution` and `api` (group 2) import down to it, and `observability` imports
+only down to `db`, `config`, `shared`.
+
+```mermaid
+flowchart LR
+  api --> execution
+  api --> sessions
+  api --> interaction
+  api -->|+ new| observability
+  execution --> agentic
+  execution --> sessions
+  execution --> goals
+  execution --> trace
+  execution -->|+ new| observability
+  agentic --> sessions
+  agentic --> memory
+  agentic --> tools
+  agentic --> rules
+  observability --> db
+  observability --> config
+  sessions --> db
+```
+
+### Model
+
+The flow, sequence and state diagrams live in the spec's `## Model` (above); this section owns the
+contracts they refer to and does not duplicate the diagrams.
+
+### Endpoint contracts
+
+```text
+GET /conversation?limit=50&before=<instant>
+  Response: {
+    conversation: { id: UUID, title: string, created_at: instant },
+    turns: [ ConversationTurn ],
+    next_before: instant | null
+  }
+  ConversationTurn: {
+    thread_id: UUID,
+    run_id: UUID | null,
+    thread_kind: "main" | "topic" | "legacy",
+    started_at: instant,
+    messages: [ { id: UUID, role: string, content: string,
+                  tool_calls?: object[], tool_call_id?: string | null,
+                  created_at: instant } ]
+  }
+  Behaviour: the one Conversation of the installation; visible turns across its
+             `main`, `topic` and `legacy` threads, ordered chronologically and grouped
+             by (thread, run) so one run's messages never interleave with another's.
+             Internal `goal`/`background` thread transcripts are excluded; a completed
+             goal/background report is a message in the `main` thread. `limit` is the
+             number of turns (default 50, max 200); `before` is an exclusive upper bound
+             on a turn's first-message timestamp; `next_before` is null when no older
+             turn remains.
+  Errors:   401 — unauthorized
+            422 — malformed limit/before
+
+GET /conversation/pending-consent
+  Response: {
+    conversation_id: UUID, thread_id: UUID, session_id: UUID,
+    run_id: UUID | null, tool_name: string, tool_call_id: string,
+    question: string, options: [string]
+  }
+  Behaviour: the answerable pending consent across the conversation's interactive threads;
+             `session_id` equals `thread_id` (legacy wire name). If several are answerable,
+             returns the one with the earliest `expires_at`; `options` is exactly CONSENT_OPTIONS
+             (`approve`, `approve for this session`, `deny`). Read-only.
+  Errors:   401 — unauthorized
+            404 { error: "not_found", detail: "No pending consent" }
+
+POST /chat
+  Request:  { message: string, session_id?: UUID, mode?: "chat" | "goal",
+              max_iterations?: int, stream?: bool }  (existing ChatRequest shape)
+  Response: { session_id: UUID, conversation_id: UUID, thread_id: UUID, run_id: UUID,
+              message: string, iterations: int, tools_used: [string] }
+  Behaviour: session_id supplied -> legacy thread path, unchanged; session_id omitted ->
+             sessionless routing (pending consent/ask_user wait, else deterministic +
+             topic router) creates/uses a thread and a run in the default Conversation.
+             `session_id` in the response is the resolved thread id.
+  Errors:   401 — unauthorized
+            404 { error: "not_found", detail: "Session not found" } — supplied session_id unknown
+            422 — validation error
+            500 — internal error (existing shape)
+
+POST /chat/stream
+  Request:  same as POST /chat
+  Response: text/event-stream; every frame `id: <seq>` from 1; seq 1 event `turn` with
+            { turn_id: UUID, session_id: UUID, conversation_id: UUID,
+              thread_id: UUID, run_id: UUID };
+            then the shipped frames unchanged:
+            thinking | text | tool_start | tool_done | ask_user | consent_requested | done | error
+  Behaviour: detached turn in execution; sessionless routing when session_id is omitted;
+             one buffer per resolved thread; legacy session_id path unchanged; a new turn
+             supersedes that thread's previous buffer.
+  Errors:   401, 404 not_found (supplied unknown session_id), 422, same as POST /chat
+
+GET /chat/stream/resume?turn_id=<uuid>&after=<integer>[&session_id=<uuid>]
+  Response: text/event-stream; replays buffered frames with seq > after, then continues
+            live while the turn runs until done/error; same frame names and id: <seq>.
+  Behaviour: `session_id` stays accepted and optional. When omitted, the server resolves the
+             thread from `turn_id`; when supplied, the legacy per-thread check is unchanged.
+             Resume appends no user message and re-issues no tool call.
+  Errors:   401 — unauthorized
+            404 { error: "not_found", detail: "Session not found" } — supplied session_id unknown
+            404 { error: "no_resumable_turn", detail: … } — absent/expired/capped/superseded,
+                 wrong turn_id, after past the last frame, or unknown turn_id when session_id omitted
+            422 — missing or malformed turn_id/after/session_id
+
+GET /debug/threads?q=<text>&kind=<kind>&state=<state>&limit=50&before=<instant>
+  Response: { items: [ DebugThreadSummary ], next_before: instant | null }
+  DebugThreadSummary: { id: UUID, conversation_id: UUID, kind: string, state: string,
+                        title: string, summary: string | null, message_count: int,
+                        run_count: int, last_activity_at: instant, created_at: instant }
+  Behaviour: read-only search/filter over all hidden threads (main/topic/goal/background/legacy);
+             `q` searches title, summary and message content via Postgres full-text search;
+             `kind`/`state` filter exactly; `limit` default 50 max 200; `before` exclusive.
+  Errors:   401 — unauthorized
+            422 — malformed filter/limit
+
+GET /debug/threads/{thread_id}?limit=50&before=<instant>
+  Response: { thread: DebugThreadSummary, runs: [ Run ], messages: [ Conversation message with
+              thread_id/run_id ] }
+  Behaviour: full inspectable hidden thread; messages paginated by limit (default 50, max 200),
+             `runs` newest first; read-only.
+  Errors:   401, 404 { error: "not_found", detail: "Thread not found" }, 422
+
+GET /debug/runs/{run_id}
+  Response: { run: Run }
+  Run: { id, conversation_id, thread_id, kind, status, stop_reason, goal_id,
+         started_at, ended_at, latency_ms, prompt_tokens, completion_tokens,
+         total_tokens, error, metadata }
+  Errors:   401, 404 { error: "not_found", detail: "Run not found" }
+
+GET /debug/runs/{run_id}/events?after_seq=<int>&limit=500
+  Response: { events: [ DebugEvent ], next_after_seq: int | null }
+  DebugEvent: { id, run_id, conversation_id, thread_id, seq, event_type, payload, created_at }
+  Behaviour: ordered by seq; events with seq > after_seq; `limit` default 500 max 2000;
+             read-only; all debug routes require the existing bearer token and never accept a
+             mutating method.
+  Errors:   401, 404 { error: "not_found", detail: "Run not found" }, 422
+
+Existing routes kept unchanged:
+  POST /sessions | GET /sessions | GET /sessions/{id} | POST /sessions/{id}/messages |
+  POST /sessions/{id}/end | POST /sessions/{id}/resume | GET /sessions/{id}/pending-consent |
+  POST /goals | GET /goals | GET /goals/{id} | /notifications/subscriptions | /health
+```
+
+### Data model
+
+**Migration `014_sessionless_conversation.sql` — additive and idempotent.** Existing tables,
+columns, rows, `loop_events`, `goals` and the trace store are not renamed, dropped or rewritten.
+Cross-module references are bare UUIDs (module law 3); only same-module references use FKs.
+
+```sql
+-- conversations: one default conversation per install (deterministic id)
+CREATE TABLE IF NOT EXISTS conversations (
+    id UUID PRIMARY KEY,
+    title TEXT NOT NULL DEFAULT 'Cortex',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    metadata JSONB NOT NULL DEFAULT '{}'
+);
+INSERT INTO conversations (id, title)
+VALUES ('00000000-0000-0000-0000-000000000001', 'Cortex')
+ON CONFLICT (id) DO NOTHING;
+
+-- sessions become hidden threads (additive columns; existing rows backfilled)
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS conversation_id UUID REFERENCES conversations(id) ON DELETE CASCADE;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS kind VARCHAR(20) NOT NULL DEFAULT 'legacy';
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS title TEXT NOT NULL DEFAULT '';
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS summary TEXT;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS summary_through_message_id UUID REFERENCES messages(id) ON DELETE SET NULL;
+UPDATE sessions SET conversation_id = '00000000-0000-0000-0000-000000000001'
+ WHERE conversation_id IS NULL;
+ALTER TABLE sessions ALTER COLUMN conversation_id SET NOT NULL;
+-- one main thread per conversation; the busiest/latest active legacy session becomes main,
+-- otherwise insert a fresh active main row (idempotent guarded block in the migration).
+CREATE UNIQUE INDEX IF NOT EXISTS uq_sessions_one_main
+    ON sessions(conversation_id) WHERE kind = 'main';
+CREATE INDEX IF NOT EXISTS idx_sessions_conversation_activity
+    ON sessions(conversation_id, last_activity_at DESC);
+CREATE INDEX IF NOT EXISTS idx_sessions_conversation_kind ON sessions(conversation_id, kind);
+CREATE INDEX IF NOT EXISTS idx_sessions_search
+    ON sessions USING GIN (to_tsvector('simple', coalesce(title, '') || ' ' || coalesce(summary, '')));
+
+-- runs: owned by observability; thread/conversation/goal are bare UUID references (law 3)
+CREATE TABLE IF NOT EXISTS runs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    conversation_id UUID NOT NULL,
+    thread_id UUID NOT NULL,
+    kind VARCHAR(20) NOT NULL CHECK (kind IN ('chat', 'goal', 'background')),
+    status VARCHAR(20) NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'running', 'completed', 'failed', 'cancelled')),
+    stop_reason VARCHAR(40),
+    goal_id UUID,
+    started_at TIMESTAMPTZ,
+    ended_at TIMESTAMPTZ,
+    latency_ms INTEGER,
+    prompt_tokens INTEGER NOT NULL DEFAULT 0,
+    completion_tokens INTEGER NOT NULL DEFAULT 0,
+    total_tokens INTEGER NOT NULL DEFAULT 0,
+    error TEXT,
+    metadata JSONB NOT NULL DEFAULT '{}',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_runs_thread ON runs(thread_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_runs_conversation ON runs(conversation_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_runs_status ON runs(status);
+
+-- debug_events: owned by observability; append-only, per-run monotonic seq
+CREATE TABLE IF NOT EXISTS debug_events (
+    id BIGSERIAL PRIMARY KEY,
+    run_id UUID NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    conversation_id UUID NOT NULL,
+    thread_id UUID NOT NULL,
+    seq BIGINT NOT NULL,
+    event_type TEXT NOT NULL,
+    payload JSONB NOT NULL DEFAULT '{}',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (run_id, seq)
+);
+CREATE INDEX IF NOT EXISTS idx_debug_events_run ON debug_events(run_id, seq);
+CREATE INDEX IF NOT EXISTS idx_debug_events_thread ON debug_events(thread_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_debug_events_created ON debug_events(created_at);
+
+-- messages: which run produced a row (nullable for legacy rows); search support for debug
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS run_id UUID;
+CREATE INDEX IF NOT EXISTS idx_messages_run ON messages(run_id) WHERE run_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_messages_content_search
+    ON messages USING GIN (to_tsvector('simple', content));
+```
+
+**Run and debug-event vocabulary (payload shapes pinned in phase 5):**
+
+- `RunStatus`: `pending` → `running` → `completed` | `failed` | `cancelled`; a halted consent or
+  ask_user turn ends the run `completed` with `stop_reason` in `{responded, ask_user,
+  consent_requested, max_iterations, error}`.
+- `DebugEventType`: `run_started`, `thread_routed`, `context_assembled` (blocks + truncation
+  manifest), `prompt` (messages/tools/model), `model_response` (decision/text/reasoning, usage,
+  latency), `tool_start` / `tool_done` (name, call id, arguments, output/error, duration),
+  `consent_requested` / `consent_resolved`, `thread_summary_updated`, `error`, `run_finished`.
+- Retention (Q8/Q9): visible conversation turns + thread summaries stay until owner deletion;
+  hidden thread raw internal transcripts default 30 days; debug events default 7 days; all
+  configurable. Cleanup is a CLI job; no debug endpoint mutates data.
+
+### System invariants
+
+The seven laws of the module map, then the domain laws of the sessionless core. `Negation -> check`
+is the exact query/assertion that must fail when the law breaks. `[prompt — no mechanical check]`
+marks a review-time law with the document the reviewer reads.
+
+| Invariant (law) | Negation → test | Verified in |
+|---|---|---|
+| **Law 1** — every module is one bounded context, named by a `CONTEXT.md` term | a module name that needs "and" or a `CONTEXT.md` term with no owning module | `[prompt — no mechanical check]` `docs/specs/architecture.md` § module map |
+| **Law 2** — another module reaches a module only through its published interface | `uv run lint-imports` red on a `protected` contract, e.g. `api` importing `cortex.observability.repository` | `pyproject.toml` (one `protected` contract per module) · `tests/unit/test_module_boundaries.py::test_every_module_contract_matches_its_package` |
+| **Law 3** — each stored table belongs to one module, which alone reads and writes it; cross-module references are bare IDs | a second module writing `runs`/`debug_events` or a cross-module FK; the `## Persistence` owner table naming one owner per table | `[prompt — no mechanical check]` `docs/specs/architecture.md` § Persistence · `tests/unit/test_module_boundaries.py::test_every_module_contract_matches_its_package` |
+| **Law 4** — the module dependency graph is acyclic | `uv run lint-imports` `acyclic_siblings` red on a two-module cycle, or `layers` red on `observability -> execution/agentic` | `pyproject.toml` `acyclic_siblings` and `layers` · `.github/workflows/ci.yml` `Boundaries` job |
+| **Law 5** — a call when the answer is needed, an event when others only react | a debug process step published on the bus, or a goal completion turned into a return value | `[prompt — no mechanical check]` `CONTEXT.md` (`LoopEvent` vs `System Event`) |
+| **Law 6** — `shared/` holds technical vocabulary only and imports no module | `cortex.shared` importing `cortex.observability` or any other module at runtime | `pyproject.toml` `forbidden` contract for `cortex.shared` · `tests/unit/test_module_boundaries.py::test_the_shared_kernel_imports_no_module` |
+| **Law 7** — a module's tests exercise it through its published interface | a test importing a protected submodule; `tests/` is outside `root_package` only for fakes at the seam | `[prompt — no mechanical check]` `REVIEW-CRITERIA.md` (Spec axis) |
+| **I1** — one Conversation per installation; no session list is needed to read or continue it | a second Conversation row, or a conversation endpoint exposing a session list | `tests/unit/api/test_conversation_routes.py::test_one_conversation_per_install` |
+| **I2** — every Thread belongs to the one Conversation and has a base `ThreadKind`/`SessionState` | a `sessions` row with null `conversation_id` or an invalid `kind`/`state` | `tests/unit/sessions/test_conversation_repository.py::test_every_thread_is_linked_to_the_default_conversation` |
+| **I3** — exactly one `main` thread per Conversation | zero or two `sessions` rows with `kind='main'` for the default conversation | `tests/unit/sessions/test_conversation_repository.py::test_exactly_one_main_thread` |
+| **I4** — existing `/sessions` contracts and legacy rows survive unchanged and link to the Conversation | an existing route status/shape changes, a legacy row loses its messages, or a legacy session is not a hidden thread linked to the Conversation | `tests/unit/api/test_sessions_routes.py` · `tests/unit/test_migrations_sessionless.py::test_migration_is_idempotent_and_backfills` |
+| **I5** — the #251 turn buffer/resume contract survives; sessionless resume resolves `turn_id` without gap, duplicate or resend | a missing/duplicated seq after resume, a new user message or tool re-issue on resume, or an unknown `turn_id` answering 200 when `session_id` is omitted | `tests/unit/api/test_chat_stream_resume.py::test_sessionless_resume_resolves_turn_id` · `tests/unit/api/test_chat_stream_resume.py::test_frame_ids_are_monotonic_and_open_with_turn` |
+| **I6** — a consent answer routes to the thread holding the pending consent and never executes on denial or expiry | a consent answer answered by another thread, a permitted call after `deny`/expiry, or `/conversation/pending-consent` returning an unanswerable pending | `tests/unit/api/test_conversation_consent.py::test_consent_answer_routes_and_never_executes_on_deny_or_expiry` |
+| **I7** — context assembly is bounded (thread window ≤20, facts ≤10, sibling summaries ≤5, each summary ≤2000 chars, main continuity ≤10 messages) and the manifest names every block/truncation | a run exceeding a bound or a truncation absent from `context_assembled.payload.blocks` | `tests/unit/agentic/test_context_assembly.py::test_bounds_and_manifest` |
+| **I8** — a hidden thread's raw transcript never enters another thread's prompt; only its summary does, except the bounded main-thread continuity window | a goal/background thread message verbatim in another thread's prompt, or a summary containing a non-persisted round | `tests/unit/agentic/test_context_assembly.py::test_hidden_thread_raw_messages_never_leak` |
+| **I9** — every Run has a valid lifecycle (`pending -> running -> completed|failed|cancelled`) and its debug events have per-run `seq` starting at 1, +1, unique | two `run_started`/`run_finished` rows, a status outside the enum, or a gap/duplicate in `(run_id, seq)` | `tests/unit/observability/test_run_recorder.py::test_run_lifecycle_and_event_seq` |
+| **I10** — every Run records context blocks, prompt, model response (usage/latency), each tool start/done with arguments/output/error/duration, consent events and the final status | a healthy run missing any required `DebugEventType` or carrying no thread/run/conversation ids | `tests/unit/observability/test_debug_seam.py::test_every_run_records_process_events` |
+| **I11** — debug events and `loop_events` never mix; a debug recorder failure never alters the turn's SSE frames or tool execution | a `loop_events` row written by debug capture, a debug event read from `loop_events`, or a stream/error changing when the sink fails | `tests/unit/observability/test_no_loop_events_mix.py::test_debug_and_trace_stay_separate` |
+| **I12** — debug and conversation read endpoints are read-only, require the bearer token, and expose searchable hidden threads/ordered run events | an unauthenticated 2xx on `/conversation` or `/debug/*`, a mutating method accepted on debug, or thread search missing a matching title/summary/message | `tests/unit/api/test_debug_routes.py::test_debug_routes_require_auth_are_read_only_and_searchable` |
+| **I13** — a goal creates a goal thread and goal run linked to the goal; goal mode never creates an anonymous session | a goal with no `kind='goal'` thread/run, or a `goal_id` absent from `runs` | `tests/unit/execution/test_goal_thread.py::test_goal_creates_linked_thread_and_run` |
+| **I14** — a completed goal/background run appends a report turn to the main thread; its internal transcript is excluded from `GET /conversation` and visible in debug | a terminal goal with no main-thread report, or a goal thread internal message in the conversation projection | `tests/unit/api/test_conversation_routes.py::test_goal_report_surfaces_and_internal_transcript_stays_hidden` |
+| **I15** — the migration is additive and idempotent, preserves existing rows, links them to the default Conversation and leaves one main thread | re-running `014` changes existing rows, loses a message, fails, or leaves null/duplicate main | `tests/unit/test_migrations_sessionless.py::test_migration_is_idempotent_and_backfills` |
+| **I16** — sessionless routing picks the consent/ask_user thread first, then applies deterministic rules + the topic router, and records every decision | a consent/ask_user reply routed elsewhere, a new thread created without a `thread_routed` event, or an ambiguous message not routed/recorded | `tests/unit/execution/test_thread_routing.py::test_sessionless_routing_records_decision` |
+| **I17** — any valid bearer token/device reads and continues the same Conversation | two valid tokens returning different `/conversation` identities or message histories | `tests/unit/api/test_conversation_routes.py::test_all_tokens_share_one_conversation` |
+| **I18** — retention bounds hold: debug events older than the configured window are deleted, hidden raw transcripts expire after their window, visible turns and summaries survive | a debug row or hidden transcript older than its window surviving cleanup, or a visible turn deleted | `tests/unit/observability/test_retention.py::test_debug_events_expire_visible_turns_survive` |
+
+### Architecture notes
+
+- **Module placement.** `cortex.observability` joins group 3 (`cortex.eval : cortex.observability :
+  cortex.trace`) in `pyproject.toml`'s `layers` contract; `acyclic_siblings` covers it; add one
+  `protected` contract (`observability internals are private to observability`, protecting
+  `recorder`, `repository`, `service`), add `cortex.observability` to the `shared` kernel's
+  `forbidden_modules`, add `observability` to `DOOR_MODULES` in
+  `tests/unit/test_module_boundaries.py`, and add any new `execution.routing` file to execution's
+  protected list. No new edge goes upward and no contract carries `ignore_imports`.
+- **DebugSink without an upward edge.** `agentic` defines the structural `DebugSink` protocol
+  (`record(kind, payload)`, run/thread/conversation ids in the envelope); the observability
+  recorder satisfies it structurally and the composition root (`main`) injects it. `agentic`
+  imports neither observability nor execution; `observability` imports neither agentic nor
+  execution nor sessions.
+- **Routing (Q5=A).** Order for a sessionless chat message: (1) if a conversation thread has an
+  answerable pending consent and the message parses as a consent reply, route there; (2) if an
+  interactive thread's latest run has `stop_reason='ask_user'` and no newer message, route the
+  reply there; (3) if `session_id` is supplied, the legacy thread path (unchanged); (4) otherwise
+  call the small injected topic router with the conversation's open threads (main + recent topic
+  summaries); it may reuse one or create a `topic` thread, title it from the topic and return the
+  decision; (5) router failure/unavailable falls back deterministically to the main thread and
+  records a degraded `thread_routed` event. Every path writes a `thread_routed` debug event on the
+  new run.
+- **Context blocks (D7 contract).** The manifest names exactly: `thread_window` (last 20 messages),
+  `thread_summary`, `sibling_summaries` (≤5, each ≤2000 chars), `main_continuity` (≤10 messages
+  when target is not main), `memory_facts` (≤10), `memory_personality_ambient`, `rules`,
+  `inferred_context`, `tools` (post-`ConstraintGuard`), `goal_context` (goal mode only). Any drop
+  or truncation carries a `drop_reason`; existing `degraded_dimensions` stays.
+- **Turn buffer and consent.** `TurnBuffer` remains process-local per thread with `MAX_FRAMES=2000`
+  and `TURN_TTL=10m`; add a `turn_id -> thread_id` lookup so resume can omit `session_id` without
+  changing replay/completion/supersession rules. `PendingConsent` stays in `SidecarToolExecutor`,
+  keyed by thread id (`session_id` on the legacy wire), TTL 900 s; `/conversation/pending-consent`
+  resolves across interactive threads (earliest `expires_at` if several); a consent answer routes
+  to the owning thread and re-issues the exact call only on approval. Expired/denied answers never
+  execute.
+- **Debug failures are fail-open.** A failing debug recorder logs a warning and never alters the
+  turn's SSE frames, persistence, tool execution or consent path; healthy-run requirements are
+  pinned by I9–I11. Trace capture (`loop_events`) keeps its existing opt-in/pseudonymized contract
+  and is never used by the debug seam.
+- **Migration strategy.** One additive transaction under the existing migration runner and
+  pre-migration backup: create tables/columns/indexes, insert the fixed default Conversation row,
+  backfill existing `sessions.conversation_id`, choose the most recently active non-ended session
+  as `main` (fresh active `main` if none), then set `NOT NULL`. `messages.run_id` stays nullable for
+  legacy rows; `loop_events` is untouched; old clients never need to know the change.
+- **Compatibility boundary.** Existing `/sessions`, `/chat*`, `/goals*` and `/notifications*`
+  routes, status codes and payload fields stay byte-compatible; legacy sessions are hidden
+  `legacy` threads linked to the default Conversation and remain visible in `GET /conversation`
+  (Q4=A). The only additive wire changes are optional request fields, the extra ids on the `turn`
+  frame/`ChatResponse` and the new routes; an old client ignores them.
+- **Retention and cleanup (Q8/Q9).** Configurable windows live in a new settings slice (`debug` or
+  `observability` section, exact name pinned in phase 5): visible turns + thread summaries stay
+  until owner deletion; hidden `goal`/`background` raw transcript rows expire at 30 days; debug
+  events expire at 7 days; cleanup via CLI (`cortex debug:cleanup` or existing cleanup pattern,
+  pinned in phase 5). No API route deletes debug data.
 
 ## Testing decisions
 
