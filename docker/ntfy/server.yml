@@ -7,7 +7,7 @@
 # Set base-url to the address the phone reaches this server at — the host's
 # tailnet address, e.g. http://100.x.y.z:8090 (or set NTFY_BASE_URL in the
 # compose service environment):
-# base-url: "http://100.x.y.z:8090"
+base-url: "http://100.84.179.16:8090"
 
 # The compose port mapping publishes container port 80 on ${NTFY_HOST_PORT:-8090}.
 listen-http: ":80"
