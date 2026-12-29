@@ -427,3 +427,8 @@ flutter build apk --release
 plus the focused Python session/route tests and the workflow guards. Measured at phase 1 on
 2026-12-29: `flutter test test/chat_reasoning_test.dart --reporter compact` → `+3: All tests
 passed!`; the full mobile suite, server suite and guards are re-run in phase 6 after the change.
+## Approvals
+
+| Target | Approved | Digest | Signature |
+|---|---|---|---|
+| Design answers | 2026-12-29, owner in chat — "ok fammelo firmare" | sha256:213bb957e744e4c31f942631e847d9d088285d7f03f148cae389d999a2f17320 | sig:4Fr/8jGyiE6UCshDUXBoF3aqy+yjWFthscXOLTyY4jlq7CXx1dKx/VNqmLhXVmJi9hwkmIanLqazT5bz/LysCw== |
