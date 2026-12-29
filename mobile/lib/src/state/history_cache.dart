@@ -194,6 +194,7 @@ class CachedTurn {
           'error': part.error,
           'durationMs': part.durationMs,
           'startedAt': part.startedAt.toUtc().toIso8601String(),
+          'arguments': part.arguments,
         },
       AskUserPart() => <String, Object?>{
           'kind': 'ask',
@@ -253,6 +254,7 @@ class CachedTurn {
               success: success as bool?,
               output: map['output'] is String ? map['output'] as String : null,
               error: map['error'] is String ? map['error'] as String : null,
+              arguments: stringKeyedMap(map['arguments']),
             ),
           );
         case 'ask':

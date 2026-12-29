@@ -58,6 +58,7 @@ Turn _fullTurn() {
         durationMs: 12,
         success: true,
         output: 'forty lines',
+        arguments: const <String, Object?>{'path': 'notes.md'},
       ),
       const AskUserPart(
         id: 'ask-1',
@@ -148,7 +149,53 @@ void main() {
     expect(tool.toolName, 'file_read');
     expect(tool.success, isTrue);
     expect(tool.output, 'forty lines');
+    expect(tool.arguments, <String, Object?>{'path': 'notes.md'});
     expect((turn.parts[4] as ErrorPart).code, 'max_iterations');
+  });
+
+  test('tool part arguments round-trip through the cache codec', () {
+    final turn = Turn(
+      id: 'turn-args',
+      userMessage: 'read',
+      status: TurnStatus.complete,
+      parts: <TurnPart>[
+        ToolPart(
+          id: 'tool-args',
+          toolName: 'file_read',
+          toolCallId: 'call-1',
+          startedAt: DateTime.utc(2026, 12, 28, 14, 1),
+          success: true,
+          output: 'ok',
+          arguments: const <String, Object?>{'path': 'notes.md', 'limit': 3},
+        ),
+        ToolPart(
+          id: 'tool-live',
+          toolName: 'shell',
+          toolCallId: 'call-2',
+          startedAt: DateTime.utc(2026, 12, 28, 14, 2),
+        ),
+      ],
+    );
+    final history = _history(
+      sessions: const <Session>[Session(id: 'session-1', state: 'active')],
+      turns: <String, List<CachedTurn>>{
+        'session-1': <CachedTurn>[CachedTurn.fromTurn(turn)],
+      },
+    );
+
+    final decoded = jsonDecode(jsonEncode(history.toJson())) as Map<String, dynamic>;
+    final roundTripped = CachedHistory.fromJson(
+      Map<String, Object?>.from(decoded),
+      baseUrl: 'http://10.0.2.2:8000',
+    );
+
+    expect(roundTripped, isNotNull);
+    final parts = roundTripped!.turns['session-1']!.single.parts;
+    expect(
+      (parts[0] as ToolPart).arguments,
+      <String, Object?>{'path': 'notes.md', 'limit': 3},
+    );
+    expect((parts[1] as ToolPart).arguments, isNull);
   });
 
   test('cache never contains the token', () async {

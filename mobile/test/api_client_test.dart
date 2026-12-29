@@ -732,4 +732,120 @@ void main() {
       }
     });
   });
+
+  group('conversation tool fields', () {
+    test('ChatMessage.fromJson parses tool_calls into ToolCall and keeps tool_call_id', () {
+      final assistant = ChatMessage.fromJson(<String, dynamic>{
+        'id': 'm2',
+        'role': 'assistant',
+        'content': '',
+        'tool_calls': <Object?>[
+          <String, dynamic>{
+            'id': 'call_1',
+            'name': 'file_read',
+            'arguments': <String, dynamic>{'path': 'README.md', 'limit': 5},
+          },
+          <String, dynamic>{
+            'id': 'call_2',
+            'name': 'shell',
+            'arguments': '{"command":"ls -la"}',
+          },
+        ],
+      });
+
+      expect(assistant.toolCalls, hasLength(2));
+      expect(assistant.toolCalls[0].id, 'call_1');
+      expect(assistant.toolCalls[0].name, 'file_read');
+      expect(assistant.toolCalls[0].arguments, <String, Object?>{
+        'path': 'README.md',
+        'limit': 5,
+      });
+      expect(assistant.toolCalls[1].id, 'call_2');
+      expect(assistant.toolCalls[1].name, 'shell');
+      expect(assistant.toolCalls[1].arguments, <String, Object?>{
+        'command': 'ls -la',
+      });
+      expect(assistant.toolCallId, isNull);
+
+      final result = ChatMessage.fromJson(<String, dynamic>{
+        'id': 'm3',
+        'role': 'tool_result',
+        'content': 'hello',
+        'tool_call_id': 'call_1',
+      });
+      expect(result.isToolResult, isTrue);
+      expect(result.toolCallId, 'call_1');
+      expect(result.toolCalls, isEmpty);
+    });
+
+    test('ChatMessage.fromJson is lenient when tool fields are missing or malformed', () {
+      final plain = ChatMessage.fromJson(<String, dynamic>{
+        'id': 'm1',
+        'role': 'user',
+        'content': 'hi',
+      });
+      expect(plain.toolCalls, isEmpty);
+      expect(plain.toolCallId, isNull);
+
+      final nonList = ChatMessage.fromJson(<String, dynamic>{
+        'id': 'm2',
+        'role': 'assistant',
+        'content': 'answer',
+        'tool_calls': 'not a list',
+        'tool_call_id': 7,
+      });
+      expect(nonList.toolCalls, isEmpty);
+      expect(nonList.toolCallId, isNull);
+
+      final malformed = ChatMessage.fromJson(<String, dynamic>{
+        'id': 'm3',
+        'role': 'assistant',
+        'content': '',
+        'tool_calls': <Object?>[
+          'string entry',
+          42,
+          <String, dynamic>{'id': 'ok', 'name': 'file_read', 'arguments': 'not json'},
+          <String, dynamic>{'name': 'shell'},
+          <String, dynamic>{'id': 'call_3', 'name': 'web', 'arguments': <Object?>[1, 2]},
+          <String, dynamic>{'id': 'call_4', 'name': 'calc', 'arguments': null},
+        ],
+        'tool_call_id': '',
+      });
+      expect(
+        malformed.toolCalls.map((call) => call.id).toList(growable: false),
+        <String>['ok', '', 'call_3', 'call_4'],
+      );
+      expect(malformed.toolCalls[0].arguments, isEmpty);
+      expect(malformed.toolCalls[1].name, 'shell');
+      expect(malformed.toolCalls[1].arguments, isEmpty);
+      expect(malformed.toolCalls[2].arguments, isEmpty);
+      expect(malformed.toolCalls[3].arguments, isEmpty);
+      expect(malformed.toolCallId, isNull);
+    });
+
+    test('ToolCall.fromJson decodes object-string arguments and falls back to an empty map', () {
+      final decoded = ToolCall.fromJson(<String, dynamic>{
+        'id': 'c1',
+        'name': 'file_read',
+        'arguments': '{"path":"a b.md"}',
+      });
+      expect(decoded.id, 'c1');
+      expect(decoded.name, 'file_read');
+      expect(decoded.arguments, <String, Object?>{'path': 'a b.md'});
+
+      for (final raw in <Object?>['[1,2]', '{not json', 42, null]) {
+        final call = ToolCall.fromJson(<String, dynamic>{
+          'id': 'c2',
+          'name': 'web',
+          'arguments': raw,
+        });
+        expect(call.arguments, isEmpty, reason: 'arguments: $raw');
+      }
+
+      final missing = ToolCall.fromJson(const <String, dynamic>{});
+      expect(missing.id, '');
+      expect(missing.name, '');
+      expect(missing.arguments, isEmpty);
+    });
+  });
 }
