@@ -134,12 +134,13 @@ on `tool_start` → `tool_done`; history reconstructs the terminal state from th
 
 | # | Element | Change | Why | Approval |
 |---|---|---|---|---|
+| 1 | Reopened history rendering, `ToolPart`, `ToolCall` | ~ | #279 reconstructs reopened history as `ToolPart` cards built from stored assistant `tool_calls` and matching `tool_result` rows, with `ToolCall` carrying id/name/arguments and `ToolPart` the resolved outcome, so a reopened session renders the same turn shape as the stream; owner decision 2026-12-29: "on reopened sessions, tool cards must be reconstructed from stored history. Server conversation messages must expose what the client needs (`tool_call_id` and tool-call fields); Android `ChatState.fromConversation` must rebuild the turns grouped per user turn, creating ToolPart cards (tool name, call id, arguments/outcome, success/error) from assistant `tool_calls` and matching them to `tool_result` messages by `tool_call_id`, then the final answer text/reasoning — no tool_result as plain text assistant bubbles, no duplicates/empty bubbles. Update docs/specs/mobile-app.md current truth and tests." | https://github.com/salvatorebottiglieri/botti-agent/issues/279 |
 
-No semantic delta from the `## Model` of `docs/specs/mobile-history-tool-cards.md`: the lifecycle
-inventory, elements, flow, sequence and `ToolPart` state machine match the specified model. The
-as-built differences are mechanical: the model lives in this file, the Dart elements are marked
-`external` for the Python-only facts checker, and the server element lines name the implemented
-route/schema entries.
+Beyond that row, there is no semantic delta from the `## Model` of
+`docs/specs/mobile-history-tool-cards.md`: the lifecycle inventory, elements, flow, sequence and
+`ToolPart` state machine match the specified model. The as-built differences are mechanical: the
+model lives in this file, the Dart elements are marked `external` for the Python-only facts
+checker, and the server element lines name the implemented route/schema entries.
 
 ## Notes
 

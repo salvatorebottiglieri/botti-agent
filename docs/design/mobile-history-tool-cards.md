@@ -196,7 +196,7 @@ and in the ticket, and the Python route contract is pinned by AST-resolvable tes
 | `GET /sessions/{id}` → `MessageResponse` | 200 session + messages, each carrying stored `tool_call_id` and `tool_calls` (route test) | `m.tool_call_id is None` serializes as `null` (field default; test asserts user/assistant null) | 401/404/422 caught by FastAPI dependencies/handler (existing behaviour, route test) | none |
 | `POST /sessions/{id}/messages` → `MessageResponse` | 200 MessageResponse with mapped `msg.tool_call_id` (route test) | null field when the stored message has no call id (existing test updated) | 401/404/409/422 handled by existing route checks | persists a message (unchanged) |
 | `ChatMessage.fromJson` | `ChatMessage` with `toolCalls` + `toolCallId` parsed (model test) | missing/null `tool_calls`/`tool_call_id` → empty list / null; malformed entries skipped (model test) | never — all reads use type checks/defaults (model test) | none (pure) |
-| `ToolCall.fromJson` | `ToolCall` with string id/name and map arguments (model test) | non-map entry skipped by parser; missing id/name default `''`; non-map arguments fall back to `{}` or decode JSON object (model test) | never — lenient decode (model test) | none (pure) |
+| `ToolCall.fromJson` | `ToolCall` with string id/name and map arguments (model test) | non-map entry skipped by `_toolCalls` in the `ChatMessage` parser; missing id/name default `''`; non-map arguments fall back to `{}` or decode JSON object (model test) | never — lenient decode (model test) | none (pure) |
 | `ChatState.fromConversation` | one complete `Turn` per user message with ToolParts in order, final TextPart + reasoning (history tests) | empty assistant row ignored; orphan tool_result dropped; unmatched call left unresolved; no empty turn (history tests) | never — pure over parsed model (history tests) | none (pure) |
 | `ToolCard.build` | renders name, outcome, duration, expandable output, and Arguments block when present (widget test) | no arguments → no Arguments block; no output → no output block (widget test) | never — widget over parsed part | expand toggle state |
 | `HistoryCache` codec | `ToolPart.arguments` round-trips through JSON (cache test) | absent arguments → null (cache test) | malformed cache payload → entry discarded (existing cache tests) | writes/reads `cortex.cache.*` (unchanged) |
@@ -233,8 +233,8 @@ and in the ticket, and the Python route contract is pinned by AST-resolvable tes
 
 None. No external system's response or file is captured: the route test uses the repository's
 in-memory fake repository (the existing pattern in `tests/unit/api/test_sessions_routes.py`), and
-the Dart tests use the repository's own `FakeCortexApi` and in-memory history cache. There is no
-row to add to `tests/fixtures/PROVENANCE.md`.
+the Dart tests use the repository's own `FakeCortexApi` and in-memory history cache. No external
+fixture exists, so no provenance row is owed.
 
 ## Tests (the exits above are the list)
 

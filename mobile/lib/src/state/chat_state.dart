@@ -404,6 +404,8 @@ class ChatState {
         builder.startTurn('history-${message.id}', message.content);
         continue;
       }
+      // A non-user row before any user row starts an empty-user turn only so
+      // its parts (tool cards or answer text) have a turn to attach to.
       if (!builder.hasTurn) {
         builder.startTurn('history-${message.id}', '');
       }

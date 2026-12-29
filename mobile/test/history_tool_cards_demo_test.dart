@@ -315,6 +315,21 @@ void main() {
   });
 
   test('AC-8 — docs state the reconstruction and the route plus contract suites exist', () {
-    expect(File('../docs/specs/mobile-app.md').existsSync(), isTrue);
+    final docs = File('../docs/specs/mobile-app.md').readAsStringSync();
+    for (final phrase in <String>[
+      'reconstructs the same turn shape from the stored rows',
+      'ChatState.fromConversation',
+      '`tool_call_id`',
+      'never renders as a plain text bubble',
+    ]) {
+      expect(docs, contains(phrase), reason: 'mobile-app.md states $phrase');
+    }
+    for (final path in <String>[
+      '../tests/unit/api/test_sessions_routes.py',
+      '../tests/unit/test_mobile_history_tool_cards_contract.py',
+      'test/history_tool_cards_test.dart',
+    ]) {
+      expect(File(path).existsSync(), isTrue, reason: '$path exists');
+    }
   });
 }
