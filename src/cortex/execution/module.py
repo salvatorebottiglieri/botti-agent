@@ -7,6 +7,7 @@ import inspect
 import logging
 import time
 from collections.abc import AsyncGenerator, AsyncIterable, Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID, uuid4
@@ -45,6 +46,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+@dataclass
 class _RunDebugSink:
     """Synchronous structural DebugSink bound to a run and observability service.
 
@@ -55,16 +57,15 @@ class _RunDebugSink:
     fail-open: a recorder failure logs a warning and never breaks the run.
     """
 
-    def __init__(self, observability: ObservabilityService | None, run_id: UUID) -> None:
-        self._observability = observability
-        self._run_id = run_id
-        self._tail: asyncio.Task[None] | None = None
-        self._tasks: list[asyncio.Task[None]] = []
-        self._seen: set[str] = set()
+    observability: ObservabilityService | None
+    run_id: UUID
+    _tail: asyncio.Task[None] | None = field(default=None, init=False)
+    _tasks: list[asyncio.Task[None]] = field(default_factory=list, init=False)
+    _seen: set[str] = field(default_factory=set, init=False)
 
     def record(self, kind: str, payload: dict[str, Any]) -> None:
         self._seen.add(kind)
-        if self._observability is None:
+        if self.observability is None:
             return
         try:
             loop = asyncio.get_running_loop()
@@ -95,10 +96,10 @@ class _RunDebugSink:
     ) -> None:
         if previous is not None:
             await asyncio.gather(previous, return_exceptions=True)
-        if self._observability is None:
+        if self.observability is None:
             return
         try:
-            await self._observability.record(self._run_id, kind, payload)
+            await self.observability.record(self.run_id, kind, payload)
         except Exception:
             logger.warning("Debug sink record failed; continuing turn", exc_info=True)
 
