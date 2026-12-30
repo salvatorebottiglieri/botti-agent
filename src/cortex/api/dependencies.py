@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from cortex.rules.interfaces import FeedbackQueue
     from cortex.rules.service import RuleService
     from cortex.services.minion_service import MinionService
-    from cortex.sessions.interfaces import SessionRepository
+    from cortex.sessions.interfaces import SessionRepository, ThreadRepository
 
 
 # Global app state (set during app startup)
@@ -44,6 +44,12 @@ async def get_session_repository() -> SessionRepository:
     """Get the session repository."""
     state = get_app_state()
     return cast("SessionRepository", state["session_repository"])
+
+
+async def get_thread_repository() -> ThreadRepository:
+    """Get the conversation/thread read-model repository."""
+    state = get_app_state()
+    return cast("ThreadRepository", state["thread_repository"])
 
 
 async def get_execution_module() -> ExecutionModule:
@@ -105,6 +111,7 @@ async def get_consent_gate() -> ConsentGate | None:
 
 # Type aliases for cleaner route signatures
 SessionRepositoryDep = Depends(get_session_repository)
+ThreadRepositoryDep = Depends(get_thread_repository)
 ExecutionModuleDep = Depends(get_execution_module)
 InteractionServiceDep = Depends(get_interaction_service)
 MinionServiceDep = Depends(get_minion_service)

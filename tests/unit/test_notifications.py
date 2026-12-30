@@ -630,6 +630,8 @@ BASELINE_TABLES = {
     "api_keys",
     "bn_cpts",
     "concepts",
+    "conversations",
+    "debug_events",
     "evidence",
     "facts",
     "goals",
@@ -640,6 +642,7 @@ BASELINE_TABLES = {
     "queued_feedback",
     "rules",
     "rule_uses",
+    "runs",
     "schema_migrations",
     "sessions",
 }

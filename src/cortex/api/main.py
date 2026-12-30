@@ -19,6 +19,7 @@ from cortex.api.routes import (
     admin_auth_router,
     admin_panel_router,
     chat_router,
+    conversation_router,
     goals_router,
     health_router,
     minions_router,
@@ -106,6 +107,7 @@ def create_api_app(settings: Settings) -> FastAPI:
 
     # Protected routes
     app.include_router(chat_router)
+    app.include_router(conversation_router)
     app.include_router(sessions_router)
     app.include_router(goals_router)
     app.include_router(minions_router)

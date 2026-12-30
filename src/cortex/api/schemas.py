@@ -112,6 +112,46 @@ class MessageResponse(BaseModel):
     created_at: datetime
 
 
+# ─── Conversation Schemas ─────────────────────────────────────────────────────
+
+
+class ConversationResponse(BaseModel):
+    """The single conversation identity."""
+
+    id: UUID
+    title: str
+    created_at: datetime
+
+
+class ConversationMessageResponse(BaseModel):
+    """One message inside a visible conversation turn."""
+
+    id: UUID
+    role: str
+    content: str
+    tool_calls: list[dict[str, Any]] | None = None
+    tool_call_id: str | None = None
+    created_at: datetime
+
+
+class ConversationTurnResponse(BaseModel):
+    """One visible turn grouped by (thread, run)."""
+
+    thread_id: UUID
+    run_id: UUID | None = None
+    thread_kind: str
+    started_at: datetime
+    messages: list[ConversationMessageResponse] = Field(default_factory=list)
+
+
+class ConversationPageResponse(BaseModel):
+    """A chronological page of the single conversation."""
+
+    conversation: ConversationResponse
+    turns: list[ConversationTurnResponse] = Field(default_factory=list)
+    next_before: datetime | None = None
+
+
 # ─── Goal Schemas ─────────────────────────────────────────────────────────────
 
 

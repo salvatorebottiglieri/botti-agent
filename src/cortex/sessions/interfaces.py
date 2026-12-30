@@ -1,11 +1,20 @@
-"""Session repository interface - abstract base class."""
+"""Session and conversation repository interfaces - abstract base classes."""
 
 from abc import ABC, abstractmethod
 from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from cortex.sessions.models import Message, MessageRole, Session, SessionState
+from cortex.sessions.models import (
+    Conversation,
+    ConversationPage,
+    Message,
+    MessageRole,
+    Session,
+    SessionState,
+    Thread,
+    ThreadPage,
+)
 
 
 class SessionRepository(ABC):
@@ -49,6 +58,7 @@ class SessionRepository(ABC):
         content: str,
         tool_calls: list[dict[str, Any]] | None = None,
         tool_call_id: str | None = None,
+        run_id: UUID | None = None,
     ) -> Message:
         """Add a message to a session."""
         ...
@@ -66,4 +76,54 @@ class SessionRepository(ABC):
     @abstractmethod
     async def list_active(self, limit: int = 10) -> list[Session]:
         """List active sessions, most recent first."""
+        ...
+
+
+class ThreadRepository(ABC):
+    """Abstract interface for the conversation and hidden-thread read model."""
+
+    @abstractmethod
+    async def get_default_conversation(self) -> Conversation | None:
+        """Return the one default Conversation, or None when it is missing."""
+        ...
+
+    @abstractmethod
+    async def create_thread(
+        self, conversation_id: UUID, *, kind: str, title: str = ""
+    ) -> Thread:
+        """Create a hidden thread linked to the conversation."""
+        ...
+
+    @abstractmethod
+    async def conversation_turns(
+        self,
+        conversation_id: UUID,
+        *,
+        limit: int = 50,
+        before: datetime | None = None,
+    ) -> ConversationPage:
+        """Read visible turns (main/topic/legacy) grouped by (thread, run)."""
+        ...
+
+    @abstractmethod
+    async def search_threads(
+        self,
+        *,
+        q: str | None = None,
+        kind: str | None = None,
+        state: str | None = None,
+        limit: int = 50,
+        before: datetime | None = None,
+    ) -> ThreadPage:
+        """Search/filter all hidden threads of the installation."""
+        ...
+
+    @abstractmethod
+    async def list_interactive_threads(self, conversation_id: UUID) -> list[Thread]:
+        """List non-ended visible threads (main/topic/legacy) of a conversation."""
+        ...
+
+    @abstractmethod
+    async def get_thread_by_id(self, thread_id: UUID) -> Thread | None:
+        """Get a thread by its id, or None when it does not exist."""
         ...

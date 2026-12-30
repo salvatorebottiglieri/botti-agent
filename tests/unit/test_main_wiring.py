@@ -143,6 +143,18 @@ async def test_the_state_dict_exposes_the_two_new_dependencies(wired_app):
     assert state["feedback_queue"] is cortex.feedback_drain._queue
 
 
+async def test_the_state_dict_exposes_the_thread_repository(wired_app):
+    """#285: the conversation read route resolves its repository from app state."""
+    from cortex.api.dependencies import get_app_state
+    from cortex.sessions import PostgresThreadRepository
+
+    cortex, *_ = wired_app
+
+    state = get_app_state()
+    assert isinstance(cortex.thread_repository, PostgresThreadRepository)
+    assert state["thread_repository"] is cortex.thread_repository
+
+
 async def test_the_state_dict_exposes_the_admin_status_subsystems(wired_app):
     """#245: the status collectors read these objects from the API state dict."""
     from cortex.api.dependencies import get_app_state

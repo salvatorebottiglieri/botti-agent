@@ -55,6 +55,7 @@ class CortexApp:
     db_pool: Any = field(default=None)
     event_bus: Any = field(default=None)
     session_repository: Any = field(default=None)
+    thread_repository: Any = field(default=None)
     execution_module: Any = field(default=None)
     base_executor: Any = field(default=None)
     interaction_service: Any = field(default=None)
@@ -206,12 +207,17 @@ async def initialize_app() -> CortexApp:
     # 5-7. Create services and wire them
     logger.info("Wiring services...")
 
-    # 5a. Create session repository
-    from cortex.sessions.interfaces import SessionRepository
-    from cortex.sessions.repository import PostgresSessionRepository
+    # 5a. Create session repository and the conversation/thread read model
+    from cortex.sessions.interfaces import SessionRepository, ThreadRepository
+    from cortex.sessions.repository import (
+        PostgresSessionRepository,
+        PostgresThreadRepository,
+    )
 
     session_repo: SessionRepository = PostgresSessionRepository()
     cortex.session_repository = session_repo
+    thread_repo: ThreadRepository = PostgresThreadRepository()
+    cortex.thread_repository = thread_repo
 
     # 5b. Create goal repository
     from cortex.goals.interfaces import GoalRepository
@@ -477,6 +483,7 @@ async def initialize_app() -> CortexApp:
         "db_pool": cortex.db_pool,
         "event_bus": cortex.event_bus,
         "session_repository": cortex.session_repository,
+        "thread_repository": cortex.thread_repository,
         "execution_module": cortex.execution_module,
         "interaction_service": cortex.interaction_service,
         "context_provider": cortex.context_provider,

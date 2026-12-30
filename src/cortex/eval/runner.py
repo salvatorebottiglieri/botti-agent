@@ -125,6 +125,7 @@ class _InMemorySessionRepository(SessionRepository):
         content: str,
         tool_calls: list[dict[str, Any]] | None = None,
         tool_call_id: str | None = None,
+        run_id: UUID | None = None,
     ) -> Message:
         message = Message(
             session_id=session_id,
@@ -132,6 +133,7 @@ class _InMemorySessionRepository(SessionRepository):
             content=content,
             tool_calls=tool_calls,
             tool_call_id=tool_call_id,
+            run_id=run_id,
         )
         self._messages.setdefault(session_id, []).append(message)
         return message
