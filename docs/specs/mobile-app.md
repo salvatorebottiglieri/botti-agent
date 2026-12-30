@@ -171,8 +171,16 @@ done's `final_message` alike. `ThinkSplitter` (`mobile/lib/src/api/think.dart`) 
 one delta at a time, holding back a tail that could still complete a tag so no markup reaches
 the answer; `Turn.reasoning` holds the result behind a per-turn `ReasoningBlock`, closed by
 default, breathing while it still arrives and still under reduced motion. A reopened session
-applies the same split to the stored messages (`ThinkText`), and a block in `final_message`
-replaces the streamed reasoning — the stream may have been cut short.
+reconstructs the same turn shape from the stored rows: `ChatState.fromConversation` groups every
+stored message between one user message and the next into that user's `Turn`, creates one
+`ToolPart` per assistant `tool_calls` entry in stored order (tool name, call id, arguments and
+start time) and matches each `tool_result` to its card by `tool_call_id` (legacy rows without an
+id pair in stored order), resolving `success` + output or, when the stored content starts with
+the loop's `Error: ` prefix, failure + error; a `tool_result` never renders as a plain text bubble, an
+orphan result is dropped and a call with no result stays an unresolved card. The
+final assistant text is split by the same `ThinkText` rule into the turn's reasoning and its
+answer `TextPart` on the same user turn, and a block in `final_message` replaces the streamed
+reasoning — the stream may have been cut short.
 
 `ToolPart`, `AskUserPart`, `ConsentPart` and `ErrorPart` are immutable and replaced by id, so
 each row keeps its widget and its `State`: a `tool_done` resolves that card and does not
@@ -437,7 +445,7 @@ device.
 cd mobile
 flutter pub get
 flutter analyze          # no issues
-flutter test             # 403 tests
+flutter test             # 471 tests
 flutter build apk --release
 ```
 
@@ -452,10 +460,12 @@ What the tests pin, by file:
 | Test | Pins |
 |---|---|
 | `sse_parser_test.dart` | chunk-split frames, multi-line data, `\r\n` split across chunks, comments, EOF with and without a blank line, unknown event types, non-JSON data, every wire name and the `done` renames |
-| `api_client_test.dart` | bearer header and base path, per-route URLs and shapes, the goal union, non-2xx and transport errors, frame decoding across chunk boundaries, `resumeTurn`'s route/query/auth and the pre-stream `404 no_resumable_turn` |
+| `api_client_test.dart` | bearer header and base path, per-route URLs and shapes, the goal union, non-2xx and transport errors, frame decoding across chunk boundaries, `resumeTurn`'s route/query/auth and the pre-stream `404 no_resumable_turn`, and `ChatMessage`/`ToolCall` parsing `tool_calls`/`tool_call_id` leniently with object-string arguments |
 | `consent_options_test.dart` | the Dart list equals `CONSENT_OPTIONS` read from the Python source, in order |
 | `chat_turn_test.dart` | delta append into one run, caret, thinking without a bubble, markdown arriving mid-stream (half a fence, then a closed one) with no marker drawn and the caret at the end, tool card start→done with duration and mark, expansion, consent options equal `CONSENT_OPTIONS` and the exact label sent on the same session, ask_user chips plus free text, error frame leaves the session usable, Retry, EOF without `done`, dropped connection and Reconnect, reconnect resumes via `/chat/stream/resume` without resending, the `resuming` state moving on the first replayed frame, `no_resumable_turn` reconciling from server history, cached turns under the saved banner until the server answers, answered ask/consent cards surviving a resume, app resume attempting the resume once, text scale 2.0 on 320 dp without overflow, 48 dp targets and labels |
-| `history_cache_test.dart` | the versioned codec round-trip of every part, answered state and cursor, the token-free payload, unpair clearing every `cortex.cache.*` key, another `baseUrl` ignored and corrupt/old-version JSON discarded, the stale mark and its reconciliation with server truth, and the three-opened-sessions bound |
+| `history_cache_test.dart` | the versioned codec round-trip of every part (including `ToolPart.arguments`), answered state and cursor, the token-free payload, unpair clearing every `cortex.cache.*` key, another `baseUrl` ignored and corrupt/old-version JSON discarded, the stale mark and its reconciliation with server truth, and the three-opened-sessions bound |
+| `history_tool_cards_test.dart` | reopened history reconstruction from stored rows: one turn per user message with tool cards in order, success/output vs `Error: ` failure/error, preserved arguments and call ids, out-of-order matching by `tool_call_id`, legacy id-less in-order pairing, orphan drop, unmatched call unresolved, multi-turn isolation, empty rows ignored, `ThinkText` reasoning/answer split with `answerMarkdown` excluding tool output, cache round-trip of arguments, cached-open-then-server-truth and reconcile-after-cut keeping one card per call, reopened `ToolCard` rendering with expandable arguments above output, no plain tool-result bubble, read-aloud speaking only the answer, and 320 dp / text scale 2.0 without overflow |
+| `history_tool_cards_demo_test.dart` | the lib-surface demo of reconstructed history tool cards on public model, state and widget seams: AC-2..AC-8 of `mobile-history-tool-cards.md` |
 | `markdown_test.dart` | the block subset (paragraphs and their line breaks, headings 1–3, bullet and numbered lists, quotes, fenced code with its language and indentation), the inline subset (code span, strong, emphasis, http link), an unsafe scheme reduced to its label, the two streaming prefixes (an unterminated fence runs to the end, an unterminated marker stays literal), and `markdownToPlainText` (markers stripped, link labels without URLs, malformed markers literal) |
 | `markdown_view_test.dart` | structure drawn with no marker visible, strong/emphasis as styles, a fenced block selectable on its own horizontal scroll view, a long URL at text scale 2.0 on 320 dp, a link handed to the injected opener with its exact URL, an unterminated fence and a half-emphasis marker mid-stream |
 | `mascot_test.dart` | the four states' assets and semantics, the ring colours, breathing (and stillness on error), reduced motion, the four presence states, haptics on state change and silence when the system setting is off |
