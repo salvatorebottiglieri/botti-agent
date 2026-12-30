@@ -39,6 +39,42 @@ Approved: 2026-12-30, owner in chat — "Accetta tutte le raccomandate (Recommen
 | Decision | high |
 | Approved | 2026-12-30, owner in chat — "Accetta tutte le raccomandate (Recommended)" |
 
+## Product review
+
+Decision: **run** — the feature adds a new desktop UI surface (chat shell, debug panel, voice
+slot), so the visual states and wording need a review before architecture and code. Phase 2 is not
+an owner-signed gate in this repository's configuration.
+
+Mockup: `.scratch/product-review/web-console/index.html` — standalone, self-contained HTML
+(75 521 characters, 1 569 lines, zero `<script>`/`<img>`/`<svg>`/`<link>` tags, no external
+URLs, balanced tags). Palette and scales from `mobile/lib/design/tokens.dart` (dark ramp
+`#12100F` / `#1B1817` / `#E0867B`, light ramp from the same roles); Q3/Q4/Q6 decisions shown
+literally: warm dark-first identity, `/console/debug` separate route, disabled visible voice slot.
+
+- **Section A — problem card:** the sessionless core and debug API exist, but there is no desktop
+  web console, no shared web/mobile visual identity, no inspectable debug picture and no reserved
+  voice slot.
+- **Section B — success criteria:** grouped by every persona in the user stories (owner at a
+  desktop browser, owner inspecting runs / developer, future voice user) plus accessibility and
+  visual direction. Edge states are covered explicitly: empty conversation and empty debug list,
+  loading skeletons for history/threads, 401 token rejection and network/stream errors with
+  Retry, 404 thread/run not found, long markdown/code and long debug payloads, tablet 768 px
+  layout, reduced motion, keyboard focus, and the disabled voice placeholder.
+- **Section C — wireframes (8 panels):** 1 token gate (unpaired + rejected 401); 2 conversation
+  empty + loading; 3 populated conversation with streaming thinking, tool cards (running /
+  success / error), consent card with exact labels `approve`, `approve for this session`, `deny`
+  plus a frozen answered card, `ask_user` card, error card with Retry, goal provenance badge and
+  reconnect banner; 4 resume/replay state and long content/markdown; 5 debug threads list with
+  q/kind/state filters, pagination, retention notice and loading/empty/401/404 states; 6 thread
+  detail, newest-first runs, hidden internal transcript and the 12-type run timeline with
+  context manifest table, event filters and raw JSON payload viewer; 7 shell details (voice slot
+  disabled, light theme, tablet 768 px); 8 edge-state strip (network/stream errors, 404, empty/
+  loading, long payload, voice placeholder, small-viewport empty state).
+
+Preview: served read-only with `python3 -m http.server --bind 127.0.0.1` from the mockup
+directory; `GET /index.html` answered `HTTP 200 bytes=76953`. The mockup is the visual reference
+for phase 3, the phase-5 `Design` gate and phase-6 tickets; nothing is tracked by git.
+
 ## Problem Statement
 
 Epic #280 replaces the session-list UX with one continuous conversation. The core shipped on
@@ -299,15 +335,22 @@ Authenticated turn, consent and reconnect:
 sequenceDiagram
   autonumber
   participant U as Owner (browser)
-  participant C as Web console
+  participant C as Web console (API)
   participant API as FastAPI
   participant D as Debug API
 
+  U->>API: GET /console
+  API-->>C: shell index.html + CSP (no data, no token)
   U->>C: enter bearer token
   C->>API: GET /conversation (Authorization: Bearer)
-  API-->>C: conversation + visible turns + next_before
-  C->>API: GET /conversation/pending-consent
-  API-->>C: 200 pending consent shape or 404
+  alt token rejected
+    API-->>C: 401 unauthorized
+    C-->>U: stay on token gate, keep loaded state
+  else token accepted
+    API-->>C: conversation + visible turns + next_before
+    C->>API: GET /conversation/pending-consent
+    API-->>C: 200 pending consent shape or 404
+  end
   U->>C: send message
   C->>API: POST /chat/stream {message} (no session_id)
   API-->>C: SSE id:1 turn {turn_id, session_id, thread_id, conversation_id, run_id}
@@ -323,7 +366,7 @@ sequenceDiagram
     API-->>C: SSE done {final_message, tool_calls, iterations}
   end
   C->>API: GET /conversation (refresh truth)
-  U->>C: open debug panel
+  U->>C: open debug panel (/console/debug)
   C->>D: GET /debug/threads?q=&kind=&state=
   D-->>C: threads page
   C->>D: GET /debug/threads/{id}
@@ -331,6 +374,10 @@ sequenceDiagram
   C->>D: GET /debug/runs/{id} and /events?after_seq=
   D-->>C: run + ordered events; next_after_seq while running
 ```
+
+Reconciled with the phase-3 architecture: the shell comes from `GET /console` (unauthenticated,
+CSP, no data) and every data call carries the bearer token read from `cortex.console.token`; the
+debug endpoints are the shipped read-only routes.
 
 ### State machines
 
@@ -539,6 +586,173 @@ stateDiagram-v2
   wire contracts; the feature is read-only on the debug API and additive on the static serving
   surface only.
 
+## System Architecture
+
+Classification: new static serving surface (`GET /console`) plus a new non-Python client package
+(`web/`) consuming existing HTTP routes. No new `cortex.*` module, no new Python edge, no database
+table, no migration, no change to the conversation/chat/debug contracts. Branch of
+`modular-monolith`: **FEATURE** on the existing monolith (fitness function in `pyproject.toml`
+`[tool.importlinter]`, tests in `tests/unit/test_module_boundaries.py`).
+
+### Module map
+
+`+` marks a new package, `~` a changed interface/data/edge, `-` removed; unchanged dependencies
+are named without a marker.
+
+| Module | Bounded context (`CONTEXT.md`) | Published interface | Owns (stored data) | Depends on | Publishes events |
+|---|---|---|---|---|---|
+| `api` (`cortex.api`) `~` | Route layer | existing routes unchanged (sessionless conversation, chat stream/resume, read-only debug, sessions/goals/notifications/admin); adds `GET /console` shell + `/console/<asset>` static surface with CSP (`cortex.api.static_console`, mounted from `cortex.api.main`) | static asset files under `src/cortex/api/static/console/` (image content; no table) | `execution`, `sessions`, `observability`, `interaction`, `shared`, `tools` (all unchanged) | — |
+| `web` (`web/`, non-Python client package) `+` | Web console client — Web console · Turn view · Debug panel | static bundle `src/cortex/api/static/console/index.html` + hashed assets; HTTP client over the documented routes only | browser storage `localStorage` keys `cortex.console.token`, `cortex.console.theme` (no server table) | HTTP API only (not an import edge; no Python import) | — |
+| `sessions` (`cortex.sessions`) | Conversation · Thread · Message | unchanged (`ConversationRepository`, `ThreadRepository`, `ConversationReadModel`) | `conversations`, `sessions`, `messages` | `db`, `shared` | — |
+| `observability` (`cortex.observability`) | Observability & Debug — Run · Debug event | unchanged (`ObservabilityService`, `RunRepository`, `DebugEventRepository`) | `runs`, `debug_events` | `db`, `config`, `shared` | — |
+| `execution` (`cortex.execution`) | Agentic Loop · Turn buffer · Thread routing | unchanged (`ExecutionModule`, `TurnBuffer`) | process-memory turn buffer | `agentic`, `sessions`, `goals`, `observability`, `trace` | `goal.*` (existing) |
+
+Changed edges (a diff on `architecture.md` § module map): **none in Python**. `api` keeps its
+existing imports and gains only an internal helper module (`cortex.api.static_console`) for the
+`/console` mount and CSP header. `web/` is a separate client package, not a `cortex.*` module and
+not an import-linter group; its only dependency on the server is HTTP.
+
+```mermaid
+flowchart LR
+  web["web/ console client (non-Python)"] -->|HTTP only| api["api"]
+  api --> execution
+  api --> sessions
+  api --> observability
+  api --> interaction
+  api --> shared
+  execution --> agentic
+  execution --> sessions
+  execution --> goals
+  execution --> observability
+  observability --> db
+  observability --> config
+  sessions --> db
+  agentic --> sessions
+```
+
+### Endpoint contracts
+
+```text
+GET /console
+  Auth: none (static shell carries no data and no token, like /ui and /admin)
+  Response 200: text/html; charset=utf-8 — src/cortex/api/static/console/index.html
+                headers: Content-Security-Policy: default-src 'self'; script-src 'self';
+                         style-src 'self'; img-src 'self' data:; connect-src 'self';
+                         object-src 'none'; base-uri 'none'; frame-ancestors 'none'
+                         Cache-Control: no-cache (same pattern as NoCacheStaticFiles on /ui)
+  Behaviour: static mount at /console; GET requests whose path has no file extension and
+             accepts text/html fall back to index.html so client routes
+             /console/debug, /console/debug/threads/:id and /console/voice resolve;
+             missing asset paths answer 404 (never the shell).
+  Errors: 404 — asset missing
+
+GET /console/<asset>
+  Auth: none
+  Response 200: static file from src/cortex/api/static/console/ with the same CSP header
+  Errors: 404 — asset missing; 405 — non-GET method
+
+Consumed contracts (existing, UNCHANGED — source of truth: docs/specs/sessionless-conversation.md
+§ Endpoint contracts; not restated here):
+  GET  /conversation?limit=&before=                 401, 422
+  GET  /conversation/pending-consent                401, 404 (no pending consent)
+  POST /chat/stream  {message, mode?, max_iterations?, stream?}  401, 422, 500; SSE frames
+       id:<seq> turn | thinking | text | tool_start | tool_done | ask_user | consent_requested |
+       done | error; console sends no session_id
+  GET  /chat/stream/resume?turn_id=&after=          401, 404 (no_resumable_turn), 422
+  GET  /debug/threads?q=&kind=&state=&limit=&before=           401, 422
+  GET  /debug/threads/{thread_id}?limit=&before=               401, 404, 422
+  GET  /debug/runs/{run_id}                                    401, 404
+  GET  /debug/runs/{run_id}/events?after_seq=&limit=           401, 404, 422
+
+Not called by the console (read-only / single-conversation boundary): POST /sessions,
+GET /sessions*, /sessions/{id}/*, POST /chat, /goals*, /minions*, /admin*, /notifications*,
+/chat/stream/resume with session_id, and any mutating method on /debug/*.
+```
+
+### Client storage contract
+
+```text
+No new or modified database table; no migration. Server stored data stays owned by the existing
+modules (conversations, sessions, messages, runs, debug_events) and is read only through the
+contracts above.
+
+localStorage["cortex.console.token"] = raw bearer API token
+       distinct from /ui ("cortex.token") and /admin ("cortex.admin.token"); cleared only by
+       "Forget token"; never sent to another origin, never in a URL, never logged
+localStorage["cortex.console.theme"] = "dark" | "light"
+       missing or unknown value resolves "dark" (mirrors mobile cortex.theme_mode rules)
+No other persistent client storage (no sessionStorage, IndexedDB, cookie or cache): the
+conversation, threads, runs and events are always refetched from the server; a 401 returns to the
+token gate without clearing the in-memory conversation.
+```
+
+### System invariants
+
+The seven laws of the module map, then the domain laws of the console. `Negation → test` is the
+exact query/assertion that must fail when the law breaks. Test paths under `web/` and
+`tests/unit/api/test_web_console_contract.py` are written in phase 6 and are the contract those
+phases must satisfy.
+
+| ID | Invariant (law) | Negation → test | Verified in |
+|---|---|---|---|
+| W-1 | **Law 1** — one module, one bounded context: no new `cortex.*` module; `web/` is a client package, not a Python module | a new `cortex.*` package, or `web/` imported by Python | `tests/unit/api/test_web_console_contract.py::test_web_console_adds_no_cortex_module_or_python_import` |
+| W-2 | **Law 2** — published interface only: `api` adds only the static `/console` mount/CSP and keeps its existing route doors | `api` importing a private submodule such as `cortex.sessions.repository` | `tests/unit/test_module_boundaries.py::test_every_module_contract_matches_its_package` |
+| W-3 | **Law 3** — data ownership: no new table, no cross-module table write, no migration | a new migration file or a console feature touching another module's table | `tests/unit/api/test_web_console_contract.py::test_no_migration_and_wire_contracts_unchanged` |
+| W-4 | **Law 4** — acyclic graph: no Python edge added; `api` stays in group 2 down to `observability`/`sessions` | `lint-imports` red on a cycle or an upward edge | `tests/unit/test_module_boundaries.py::test_whole_map_contracts_carry_no_exception_list` |
+| W-5 | **Law 5** — call for an answer, event for a reaction: the console reads by HTTP call only; no new bus event | conversation or debug data flowing on the event bus or a new subscription added | `tests/unit/api/test_web_console_contract.py::test_console_consumes_http_only_and_adds_no_bus_event` |
+| W-6 | **Law 6** — thin shared kernel: `shared/` gains no console/token type and imports no module | `cortex.shared` importing a module or a console token in `shared` | `tests/unit/test_module_boundaries.py::test_the_shared_kernel_imports_no_module` |
+| W-7 | **Law 7** — tested through the published interface: contract tests read public files/routes, frontend tests drive components through a fake HTTP client, never private internals | a test importing a protected Python submodule or Vite/private frontend internals | `tests/unit/test_module_boundaries.py::test_observability_internals_are_private_to_observability` |
+| W-8 | The `/console` shell carries no conversation data and no token; `/ui` and `/admin` keep their current responses | shell contains turn/thread data or a token, or `/ui`/`/admin` response changes | `tests/unit/api/test_web_console_contract.py::test_console_shell_is_data_free_and_legacy_pages_unchanged` |
+| W-9 | Every `/console` shell and asset response carries the pinned CSP `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'` | header absent, looser, or missing on one asset | `tests/unit/api/test_web_console_contract.py::test_console_csp_header_is_pinned` |
+| W-10 | The console never creates/lists sessions and never sends `session_id` on chat or resume; it uses only the single-conversation routes | any `/sessions` request or a `session_id` field in the console source/bundle | `tests/unit/api/test_web_console_contract.py::test_console_never_creates_sessions` |
+| W-11 | Every console API call carries `Authorization: Bearer <token>` from `cortex.console.token`; a 401 returns to the gate without clearing loaded conversation; Forget token clears only that key | a call without the header, another storage key, or a 401 that wipes state | `web/src/api/client.test.ts::attaches bearer token and surfaces 401` |
+| W-12 | Consent labels rendered and sent are exactly `CONSENT_OPTIONS` in order (`approve`, `approve for this session`, `deny`), sent verbatim only on an explicit click, never auto-approved; the card freezes after one answer | any label outside the Python tuple, an auto-sent approval, or a second send after freeze | `tests/unit/api/test_web_console_contract.py::test_console_consent_labels_mirror_access_py` |
+| W-13 | Console design token values equal `mobile/lib/design/tokens.dart` (dark and light ramps, spacing, radii, type, motion), every text role ≥ 4.5:1 in both themes, and `prefers-reduced-motion` disables motion | a CSS value diverging from `tokens.dart`, contrast below 4.5:1, or animation still running under reduced motion | `tests/unit/api/test_web_console_contract.py::test_console_tokens_mirror_dart_and_contrast` |
+| W-14 | Untrusted model/debug content never reaches `innerHTML`; links are limited to http/https/mailto; unterminated fences/emphasis stay literal | an `innerHTML` assignment with dynamic content, a `javascript:` link rendered, or a parser throw on a prefix | `tests/unit/api/test_web_console_contract.py::test_console_renders_untrusted_content_as_text` |
+| W-15 | A disconnected turn resumes only via `GET /chat/stream/resume?turn_id=<turn>&after=<lastSeq>`, never re-POSTs or resends the user message; frames with `seq <= after` are dropped (no gap/duplicate); `tool_done` resolves by `tool_call_id` | a re-POST after disconnect, a frame `seq <= after` applied twice, or duplicate/orphan tool cards | `web/src/lib/sse.test.ts::resume replays after cursor without resend` |
+| W-16 | The debug panel issues only GETs to the four debug endpoints and exposes no replay/edit/delete/re-run control; tail stops on terminal status; retention notice present; 401/404 explicit | any non-GET request or mutating control, tail continuing after `completed`/`failed`/`cancelled`, missing retention notice | `tests/unit/api/test_web_console_contract.py::test_debug_panel_is_get_only` |
+| W-17 | The client holds no policy (ADR-0032): never evaluates tool permission, never auto-approves, never decides routing, never mutates debug data | a permission/label heuristic or routing decision in console source | `tests/unit/api/test_web_console_contract.py::test_console_contains_no_policy` |
+| W-18 | The voice slot is a disabled placeholder with accessible label "Voice call — coming with the voice workstream", no microphone permission and no network call; `/console/voice` renders a coming-soon notice | an enabled call control, `getUserMedia`, or a `/voice` network request | `tests/unit/api/test_web_console_contract.py::test_voice_slot_is_disabled_placeholder` |
+| W-19 | The committed bundle under `src/cortex/api/static/console/` matches the build from `web/` and is the sole location of console assets | `npm run build` changes committed files or stray console assets exist elsewhere | `web/scripts/check-bundle.mjs` |
+| W-20 | No migration and no change to existing conversation/chat/debug wire shapes or to `/sessions*`, `/goals*`, `/ui`, `/admin` | a new migration or a changed response schema on an existing route | `tests/unit/api/test_web_console_contract.py::test_no_migration_and_wire_contracts_unchanged` |
+
+### Architecture notes
+
+- **Serving in `cortex.api`, not a new module.** `src/cortex/api/main.py` mounts `/console` before
+the `/ui` static mount with a dedicated helper (`cortex.api.static_console`) that adds the CSP
+header and the SPA fallback for extension-less `GET` paths; docs and API routes (`/debug/*`,
+`/conversation*`, `/chat*`) live outside the `/console` prefix and cannot collide with the
+fallback. The helper stays inside `api`'s protected surface; import-linter contracts are
+unchanged.
+- **Client package boundary.** `web/` contains the Vite + TypeScript + React source, tests and
+build script; its output is copied to `src/cortex/api/static/console/` (committed, shipped by the
+existing `COPY src/ ./src/` image step). Python never imports `web/`; `web/` never reads Python
+files at runtime — only the build-time contract tests mirror `tokens.dart` and `access.py`.
+- **CSP-compatible build.** `style-src 'self'` and `script-src 'self'` forbid inline scripts and
+inline styles, so the Vite build emits external JS/CSS only and components use classes, not
+`style` attributes (the token contract test enforces the stylesheet).
+- **Auth boundary (Q2=A).** The bearer token lives in `localStorage` under
+`cortex.console.token`; there is no cookie or CSRF surface in v1. XSS is mitigated by the CSP,
+text-node rendering (W-14) and the no-policy rule (W-17); the cookie session (Q2 option B) is the
+tracked upgrade when the console is exposed beyond loopback/LAN.
+- **Debug panel read-only and fail-open.** No new debug route; the panel reads the four shipped
+GETs, tails with `after_seq`/`next_after_seq` only while a run is `running`, and the hidden-
+activity chip hides silently if the call fails. Retention notice states the 7-day debug event /
+30-day hidden transcript defaults.
+- **Voice slot has no server surface.** `VoiceSlot` is a disabled control in the shell plus an
+unlinked client-side `/console/voice` placeholder route; no FastAPI route, permission or network
+call is added.
+- **Contract-tests as fitness function.** The module laws are already enforced by
+`uv run lint-imports` and `tests/unit/test_module_boundaries.py`; the feature adds
+`tests/unit/api/test_web_console_contract.py` (server route, CSP, shell data-free, token keys,
+consent/token mirrors, no-policy, voice placeholder, debug GET-only, no migration) and frontend
+boundary tests under `web/src/`; the `web` CI job runs typecheck, Vitest + RTL, build and
+`web/scripts/check-bundle.mjs` (committed bundle equals build).
+- **Documentation.** The ADR (next free number, 0037) records the SPA served at `/console`, the
+`localStorage` bearer choice and its upgrade path, the single token source and the read-only
+debug/no-policy boundaries; `docs/specs/architecture.md` gains the `/console` surface and the
+packaging note; `CONTEXT.md` gains the terms Web console, Debug panel, Turn view.
+
 ## Testing decisions
 
 - **Contract tests in Python (`tests/unit/api/test_web_console_contract.py`).** Pin the served
@@ -598,12 +812,12 @@ the approval tool and is not fabricated here.
 
 ## Further Notes
 
-- Phase 2 runs a real product review with a standalone mockup at
+- Phase 2 product review is done: the standalone mockup at
   `.scratch/product-review/web-console/index.html` (problem card, success criteria per persona and
-  edge state, wireframes for token gate, conversation, streaming turn, tool/consent/ask_user/error
-  cards, debug threads/thread/run payload viewer, voice slot, tablet width, reduced motion) once
-  Q1–Q6 and the plan are answered; phase 2's review and phase 5's `Design` gate
-  (`docs/design/web-console.md`) both precede implementation.
+  edge state, 8 wireframe panels covering token gate, conversation empty/loading/populated with
+  streaming/tool/consent/ask_user/error/reconnect/resume/long content, debug threads/thread/run
+  timeline/payload viewer, voice slot, light theme, tablet 768 px, edge states) is the visual
+  reference for phase 3, phase 5's `Design` gate (`docs/design/web-console.md`) and phase 6.
 - The plan `Approved:` line, the `## Review level` `Approved` cell and the `## Design answers`
   rows carry the owner's 2026-12-30 answer (`"Accetta tutte le raccomandate (Recommended)"`,
   option A for Q1–Q6); the `## Approvals` signature is applied by the owner's password through
@@ -615,3 +829,8 @@ the approval tool and is not fabricated here.
   contract), ADR-0032 (no policy in clients) and `docs/specs/mobile-app.md` are the sources of
   truth for the wire contracts and client rules this feature consumes; this spec does not restate
   them.
+## Approvals
+
+| Target | Approved | Digest | Signature |
+|---|---|---|---|
+| Design answers | 2026-12-30, owner in chat — "Accetta tutte le raccomandate (Recommended)" | sha256:ed401d9057760707653027f5e458577e4e13ff478a35b0d9630a28cc04c6c0ea | sig:Uqt2nPktaT1UeScLSn52xj663fnZPwEMQ2A/M41btgGdtLJFU04qTehxTZLzX/xeOzeryaD8lto6cwfCZKfkAQ== |
