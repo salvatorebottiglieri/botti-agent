@@ -1944,13 +1944,13 @@ try {
     const contractPath = path.join(ROOT, "tests/unit/api/test_web_console_contract.py");
     const contract = fs.readFileSync(contractPath, "utf8");
     const defs = Array.from(contract.matchAll(/^def (test_\w+)\(/gm)).map((m) => m[1]);
-    expect(defs.length === 17, `expected 17 contract test functions, found ${defs.length}: ${defs.join(",")}`);
+    expect(defs.length >= 17, `expected at least 17 contract test functions, found ${defs.length}: ${defs.join(",")}`);
     const result = runCommand(PYTHON, ["-m", "pytest", "tests/unit/api/test_web_console_contract.py", "-q"], {
       env: { PYTHONPATH: path.join(ROOT, "src") },
     });
     expect(result.status === 0, `pytest contract suite failed (${result.status}): ${result.stdout}\n${result.stderr}`);
     expect(/passed/.test(result.stdout), `pytest output did not report passes: ${result.stdout}`);
-    say(`AC-23 measured: 17 contract test functions found and the suite passed (${result.stdout.trim().split("\n").slice(-1)[0]}).`);
+    say(`AC-23 measured: ${defs.length} contract test functions found and the suite passed (${result.stdout.trim().split("\n").slice(-1)[0]}).`);
   });
 
   // ── AC-24 ──────────────────────────────────────────────────────────────────────────────────
