@@ -228,7 +228,12 @@ export function DebugThreadDetail({
   }
 
   const runs = sortRunsNewestFirst(detail.runs);
-  const nextBefore = detail.next_before ?? null;
+  const oldestMessageAt = detail.messages.reduce<string | null>((oldest, message) => {
+    if (!oldest) return message.created_at;
+    return Date.parse(message.created_at) < Date.parse(oldest) ? message.created_at : oldest;
+  }, null);
+  const nextBefore =
+    detail.next_before ?? (detail.messages.length >= 50 ? oldestMessageAt : null);
 
   return (
     <section className="debug-panel" aria-label="Thread detail">

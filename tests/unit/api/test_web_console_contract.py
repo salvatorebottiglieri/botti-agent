@@ -1154,3 +1154,11 @@ def test_the_acceptance_criterion_names_a_web_test_that_exists(ac_id: str) -> No
         names = set(WEB_TEST_CALL.findall(path.read_text(encoding="utf-8")))
         flat = {entry[1] for entry in names}
         assert name in flat, f"{ac_id}: {relative} has no test named {name!r}"
+
+
+def test_console_debug_thread_pagination_uses_oldest_message_fallback() -> None:
+    """Shipping debug API returns no next_before on thread detail; a full page must page by oldest."""
+    source = (ROOT / "web/src/views/DebugThreadDetail.tsx").read_text(encoding="utf-8")
+    assert "detail.messages.length >= 50" in source
+    assert "oldestMessageAt" in source
+    assert "before" in source and "getThread" in source

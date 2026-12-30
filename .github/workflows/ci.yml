@@ -191,11 +191,11 @@ jobs:
       - name: Test
         run: npm test
 
-      - name: Build
-        run: npm run build
-
       - name: Check committed bundle
         run: node scripts/check-bundle.mjs
+
+      - name: Build
+        run: npm run build
 
       - name: Verify committed bundle has no drift
         run: git diff --exit-code -- ../src/cortex/api/static/console
