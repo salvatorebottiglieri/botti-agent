@@ -617,6 +617,7 @@ async def test_deterministic_summary_fallback_is_bounded():
     )
     threads = FakeThreadRepository([thread])
     sessions = FakeSessionRepository({thread_id: messages})
+    sink = RecordingDebugSink()
     builder = _builder(threads=threads, sessions=sessions)
 
     context = await builder.build(
@@ -626,6 +627,7 @@ async def test_deterministic_summary_fallback_is_bounded():
         run_context=RunContext(
             conversation_id=conversation_id, thread_id=thread_id, run_id=uuid4()
         ),
+        debug_sink=sink,
     )
 
     assert threads.update_calls
@@ -634,6 +636,16 @@ async def test_deterministic_summary_fallback_is_bounded():
     assert len(summary) <= 2000
     assert "short follow-up" in summary
     assert len(context.thread_summary or "") <= 2000
+    summary_block = next(
+        block for block in context.manifest.blocks if block.name == "thread_summary"
+    )
+    assert summary_block.truncated is True
+    update_event = next(
+        payload
+        for kind, payload in sink.events
+        if kind == "thread_summary_updated"
+    )
+    assert update_event["truncated"] is True
 
 
 @pytest.mark.asyncio

@@ -237,7 +237,7 @@ in the table, bottom-up in the sections that follow it:
 |---|---|---|
 | 1 | integration | `main`, `cli` |
 | 2 | orchestration | `api`, `execution`, `interaction` |
-| 3 | consumers | `eval`, `trace` |
+| 3 | consumers | `eval`, `observability`, `trace` |
 | 4 | agentic core | `agentic` |
 | 5 | services | `services` |
 | 6 | host access | `hostaccess` |
@@ -330,6 +330,7 @@ Full contract in [agentic-loop.md](agentic-loop.md).
 | Module | Path | Public seam |
 |---|---|---|
 | Eval | `src/cortex/eval/` | fixtures, runner, grader, judge, metrics, baseline, gate; the runner builds a real `AgentLoop` per task inside a sandbox. See [eval-system.md](eval-system.md) |
+| Observability | `src/cortex/observability/` | Sessionless run lifecycle (`Run`, `ObservabilityService`) and the structured debug-event seam (`DebugEvent`); owns `runs` and `debug_events`. `loop_events` stays with `trace`. |
 | Trace | `src/cortex/trace/` | `TraceRepository`, `TraceRecorder` (consumes the `LoopEvent` stream), `Pseudonymizer`, `audit`. See [trace-system.md](trace-system.md) |
 
 ### Group 2 — orchestration
@@ -351,7 +352,7 @@ Full contract in [agentic-loop.md](agentic-loop.md).
 
 ### The published interface (the door)
 
-The eight modules below offer one surface each. The door is the package
+The ten modules below offer one surface each. The door is the package
 `__init__.py`: `from cortex.memory import ContextProvider` is how another module
 enters, and every other submodule is private to the module that owns it
 (ADR-0023, long form in [module-api.md](module-api.md)). `interfaces` and
@@ -365,8 +366,9 @@ because building the concretes is its job.
 | `rules` | `RuleService`, `render_rules`, `enqueue_turn` | `service`, `queue`, `render`, `scoring`, `repository`, `attribution`, `conflicts`, `feedback`, `splits`, `constants` |
 | `tools` | 33 names — the `Tool` interfaces, the registry, the two executors (`DefaultToolExecutor` and the host-access `SidecarToolExecutor` with `PendingConsent` / `read_token`), `ConstraintContext` / `ConstraintGuard` / `ToolPrecondition`, the five meta tools and the three control constants (`ASK_USER_CONTROL`, `ASK_USER_TOOL_NAME`, `CONSENT_CONTROL`); `src/cortex/tools/__init__.py::__all__` is the list | `executor`, `registry`, `access_client`, `constraints`, `meta` |
 | `goals` | `GoalRepository`, `InMemoryGoalRepository`, `PostgresGoalRepository` | `repository` |
-| `execution` | `ExecutionModule`, `TurnBuffer`, `TurnStream`, `WireFrame`, `NoResumableTurn`, `encode_frame` | `module`, `turns` |
+| `execution` | `ExecutionModule`, `TurnBuffer`, `TurnStream`, `WireFrame`, `NoResumableTurn`, `encode_frame`, `ThreadRouter`, `TopicRouter`, `TopicRoute`, `TopicDecision`, `RoutingDecision`, `route_sessionless_message` | `module`, `turns`, `routing` |
 | `validation` | `LogicEngine`, `ConceptValidationService`, `ConceptDerivationService`, `ground_atom`, `fact_atom`, `sanitize_value`, `RuleShape`, `ValidationResult`, `DerivationOutcome`, and the abduction surface (`AbductionService`, `AbductionGate`, `Hypothesis`, `HypothesisVerdict`, `abduction_prompt`, `parse_hypotheses`, `MAX_HYPOTHESES`, `MAX_CONTEXT_FACTS`, `ABDUCTION_PRIOR`, `ABDUCTION_SALIENCE`) | `abduction_gate`, `abduction_prompt`, `abduction_service`, `derivation_service`, `logic_engine`, `service` |
+| `observability` | `ObservabilityService`, `PostgresRunRepository`, `RunRepository`, `DebugEventRepository`, `Run`, `RunKind`, `RunStatus`, `DebugEvent`, `DebugEventType` | `service`, `repository` |
 | `trace` | `TraceRepository`, `TraceEvent`, `PostgresTraceRepository` | `recorder`, `audit`, `repository`, `pseudonymizer` |
 | `hostaccess` | `AccessPolicy`, `AccessService`, `AuditLog`, `AuditRecord`, `PolicyDecision`, `PolicyError`, `create_access_app`, `decide`, `load_policy` | `policy`, `service`, `audit`, `server`, `__main__` |
 | `notifications` | `PushSubscription`, `PushSubscriptionRepository`, `InMemoryPushSubscriptionRepository`, `PostgresPushSubscriptionRepository`, `Notification`, `NotificationKind`, `notification_for_event`, `NotificationPublisher` | `repository`, `publisher` |
@@ -377,8 +379,9 @@ to <module>`, one per module — name the private submodules fully qualified
 view of them, not a second list to maintain. The door publishes
 **names, not namespaces**: `from cortex.rules import render` is an edge on the
 protected submodule, so `rules` publishes the function `render_rules` instead.
-The other three modules (`sessions`, `minions`, `learning`) are outside the
-eight: their internals are untouched and unprotected today. The
+The remaining modules (`sessions`, `minions`, `learning`, `services`, `llm`,
+`events`, `safety`, `db`, `config`, `logging`, `agentic`, `api`, `interaction`,
+`eval`) are outside the ten: their internals are untouched and unprotected today. The
 container never enters `hostaccess` at all — a `forbidden` contract, not just
 the door, keeps `main`/`cli` out (L6).
 
@@ -562,13 +565,14 @@ Migrations in `migrations/` (raw SQL, applied by `src/cortex/db/migrations/runne
 
 | Table | Holds |
 |---|---|
-| `sessions`, `messages` | Conversation state that feeds context building |
+| `conversations`, `sessions`, `messages` | The single Conversation, its hidden threads (`sessions` rows with `kind`/`summary`/`conversation_id`) and messages (including per-run `run_id`) that feed context building |
 | `facts`, `concepts` | Memory: typed facts (payload + confidence + layer + `vector(1536)` embedding, ADR-0008) and derived concepts |
 | `evidence` | Facts: one accepted observation per row (`fact_id` FK, `source_type`/`source_id`, `value_hash`, `strength`, `observed_at`); `facts.confidence` is the posterior over active evidence (ADR-0013, [evidence-system.md](evidence-system.md)) |
 | `goals`, `goal_steps` | Persistent, resumable goals |
 | `minions` | Registered minions, state, last heartbeat |
 | `api_keys` | Admin API tokens (hashed) |
 | `loop_events` | Pseudonymized runtime traces (ADR-0017) |
+| `runs`, `debug_events` | Sessionless runs (`conversation_id`, `thread_id`, `kind`, status, timing, usage) and structured debug events (owned by `observability`, ADR-0022; not mixed with `loop_events`) |
 | `rules`, `rule_uses` | Learned rules and the ledger of their applications (ADR-0020, [rule-system.md](rule-system.md)) |
 | `bn_cpts` | The latent-context network's learnable cells: one Dirichlet `counts` per (node, parent_state); the CPT is `counts / sum(counts)` at read time, `samples_seen` is derived (ADR-0026, [bayesian-context.md](bayesian-context.md)) |
 
@@ -697,9 +701,9 @@ module map above (ADR-0022, ADR-0023, issues #167 and #187):
 - an `acyclic_siblings` contract over the same groups, so a same-group import
   is legal only while it closes no cycle;
 - one `protected` contract per module whose surface is declared (`memory`,
-  `validation`, `rules`, `tools`, `goals`, `trace`, `execution`, `hostaccess`), plus one `forbidden`
-  contract that keeps `shared` a kernel and one that keeps the container off
-  `cortex.hostaccess`;
+  `validation`, `rules`, `tools`, `goals`, `notifications`, `observability`,
+  `trace`, `execution`, `hostaccess`), plus one `forbidden` contract that keeps
+  `shared` a kernel and one that keeps the container off `cortex.hostaccess`;
 - `exclude_type_checking_imports = true`, set once under `[tool.importlinter]`
   as a session option, so a `TYPE_CHECKING` alias is not a runtime edge;
 - **zero `ignore_imports`.** An exception list would turn design debt into a
@@ -707,7 +711,7 @@ module map above (ADR-0022, ADR-0023, issues #167 and #187):
   whole-map contract grows one.
 
 The `Boundaries` job in `.github/workflows/ci.yml` runs `uv run lint-imports`:
-fourteen contracts kept — the two whole-map ones, the eight per-module `protected`
+sixteen contracts kept — the two whole-map ones, the ten per-module `protected`
 ones, one `forbidden` for `cortex.shared`, one `forbidden` keeping the container
 off `cortex.hostaccess`, and the two legacy `rules` `protected` ones that keep
 `cortex.rules.repository` and `cortex.rules.scoring`

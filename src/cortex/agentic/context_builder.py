@@ -124,15 +124,15 @@ class ContextBuilder:
         # ── Legacy single-thread path (unchanged semantics) ───────────────
         messages = await self._session_repository.get_messages(
             session_id,
-            limit=self.max_messages - 1,
+            limit=self.max_messages,
         )
-        legacy_truncated = len(messages) > self.max_messages - 1
         user_msg = Message(
             session_id=session_id,
             role=MessageRole.USER,
             content=user_message,
         )
         messages.append(user_msg)
+        legacy_truncated = len(messages) > self.max_messages
         messages = messages[-self.max_messages:]
 
         raw_tools = self._get_tools()
@@ -229,17 +229,15 @@ class ContextBuilder:
                 debug_sink=debug_sink,
             )
 
-        window_limit = self.max_messages - 1
-        history = list(recent[-window_limit:]) if window_limit > 0 else []
         # Avoid duplicating the current turn when it was already persisted
         # before the context build (the loop persists the user message first).
+        history = list(recent)
         if (
             history
             and history[-1].role == MessageRole.USER
             and history[-1].content == user_message
         ):
             history = history[:-1]
-        window_truncated = len(recent) > window_limit
         messages = [
             *history,
             Message(
@@ -248,6 +246,7 @@ class ContextBuilder:
                 content=user_message,
             ),
         ]
+        window_truncated = len(messages) > self.max_messages
         messages = messages[-self.max_messages:]
 
         # Siblings and main-thread continuity are read from thread metadata;
@@ -499,7 +498,7 @@ class ContextBuilder:
             return previous, False
         batch = new_messages[:SUMMARY_BATCH_LIMIT]
         try:
-            summary = await self._summarize(batch, previous)
+            summary, truncated = await self._summarize(batch, previous)
         except Exception as exc:
             logger.warning(
                 "Thread summary update failed for thread %s: %r; keeping prior summary",
@@ -521,8 +520,8 @@ class ContextBuilder:
 
         if summary is None:
             return previous, False
-        truncated = len(summary) > self.max_summary_chars
-        if truncated:
+        if len(summary) > self.max_summary_chars:
+            truncated = True
             summary = summary[: self.max_summary_chars]
         through_id = batch[-1].id
         try:
@@ -575,7 +574,7 @@ class ContextBuilder:
 
     async def _summarize(
         self, messages: list[Message], previous: str | None
-    ) -> str:
+    ) -> tuple[str, bool]:
         if self._summarizer is not None:
             function = getattr(self._summarizer, "summarize", None)
             if function is None and callable(self._summarizer):
@@ -590,12 +589,12 @@ class ContextBuilder:
                 if result is not None:
                     text = str(result).strip()
                     if text:
-                        return text
+                        return text, len(text) > self.max_summary_chars
         return self._deterministic_summary(previous, messages)
 
     def _deterministic_summary(
         self, previous: str | None, messages: list[Message]
-    ) -> str:
+    ) -> tuple[str, bool]:
         parts: list[str] = []
         if previous and previous.strip():
             parts.append(previous.strip())
@@ -604,12 +603,13 @@ class ContextBuilder:
             if text:
                 parts.append(f"{message.role}: {text}")
         summary = " | ".join(parts)
-        if len(summary) > self.max_summary_chars:
+        truncated = len(summary) > self.max_summary_chars
+        if truncated:
             keep = max(self.max_summary_chars - 3, 0)
             summary = "..." + summary[-keep:] if keep else ""
             if len(summary) > self.max_summary_chars:
                 summary = summary[-self.max_summary_chars :]
-        return summary
+        return summary, truncated
 
     def _message_block(
         self,
