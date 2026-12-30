@@ -845,6 +845,15 @@ parent issue #290 is untouched.
 - #293 — Web console 3/4: read-only debug panel — hidden threads, thread detail, run timeline and payload viewer: `/console/debug` with deep links over the four shipped debug GET routes: threads list with `q`/`kind`/`state` filters and `load older`, thread detail with newest-first runs and the hidden internal transcript, run timeline covering all twelve `DebugEventType` kinds with context manifest/truncations, prompts, model responses, tools, consent, tokens, timings, errors, raw JSON payload viewer with Copy, event-type/text filters, live tail on `after_seq`/`next_after_seq` only while `running`, retention notice and 401/404 states; GET-only read-only; tests and contract tests. Blocked by: #291.
 - #294 — Web console 4/4: delivery — contract tests, browser demo, CI guarantee, ADR and docs: the complete Python contract-test suite pinning N-1..N-20, the dependency-free headless-Chromium demo `tests/app/demo/web-console.mjs` + server walking AC-1..AC-18, the `web` CI job with bundle diff check (`web/scripts/check-bundle.mjs`), ADR 0037, `docs/specs/architecture.md` and `CONTEXT.md` terms (Web console, Debug panel, Turn view). Blocked by: #291, #292, #293.
 
+## Delivery
+
+All four tickets shipped in PR #295 with the web-console model, the all-red mutation matrix and the recorded browser demo.
+
+- #291 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/295 · Model: docs/models/web-console.md · Mutation: web-console-mutation-r3
+- #292 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/295 · Model: docs/models/web-console.md · Mutation: web-console-mutation-r3
+- #293 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/295 · Model: docs/models/web-console.md · Mutation: web-console-mutation-r3
+- #294 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/295 · Model: docs/models/web-console.md · Mutation: web-console-mutation-r3
+
 ## Design answers
 
 The owner answered Q1–Q6 in chat on 2026-12-30 with
