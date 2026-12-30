@@ -58,6 +58,10 @@ class TurnStream:
 
     turn_id: str
     frames: AsyncIterator[WireFrame]
+    session_id: UUID | None = None
+    conversation_id: UUID | None = None
+    thread_id: UUID | None = None
+    run_id: UUID | None = None
 
 
 class NoResumableTurn(Exception):  # noqa: N818 - contract name from the design
@@ -147,8 +151,21 @@ class TurnBuffer:
         self._sessions: dict[UUID, _Turn] = {}
         self._by_turn_id: dict[str, _Turn] = {}
 
-    def open(self, session_id: UUID, user_message: str) -> str:
-        """Open a new turn at seq 1 and supersede the session's previous buffer."""
+    def open(
+        self,
+        session_id: UUID,
+        user_message: str,
+        *,
+        conversation_id: UUID | None = None,
+        thread_id: UUID | None = None,
+        run_id: UUID | None = None,
+    ) -> str:
+        """Open a new turn at seq 1 and supersede the session's previous buffer.
+
+        Legacy turns pass no additive ids, so their opening frame keeps exactly
+        ``turn_id`` and ``session_id``. Sessionless turns add the additive
+        ``conversation_id``/``thread_id``/``run_id`` fields to that same frame.
+        """
         self._purge_expired()
         turn_id = str(uuid4())
         now = self._clock()
@@ -158,12 +175,18 @@ class TurnBuffer:
             user_message=user_message,
             last_frame_at=now,
         )
+        turn_data: dict[str, Any] = {
+            "turn_id": turn_id,
+            "session_id": str(session_id),
+        }
+        if conversation_id is not None:
+            turn_data["conversation_id"] = str(conversation_id)
+        if thread_id is not None:
+            turn_data["thread_id"] = str(thread_id)
+        if run_id is not None:
+            turn_data["run_id"] = str(run_id)
         turn.frames.append(
-            WireFrame(
-                seq=1,
-                event="turn",
-                data={"turn_id": turn_id, "session_id": str(session_id)},
-            )
+            WireFrame(seq=1, event="turn", data=turn_data)
         )
         turn.next_seq = 1
 
@@ -217,6 +240,18 @@ class TurnBuffer:
         self._broadcast(turn, None)
         if turn.superseded:
             self._by_turn_id.pop(turn_id, None)
+
+    def session_for_turn(self, turn_id: str) -> UUID | None:
+        """Resolve the thread/session id owning ``turn_id``, or None if unknown.
+
+        The lookup is intentionally non-validating: ``follow``/``replay`` still
+        decide expired/capped/superseded/past-the-end and raise the same
+        ``NoResumableTurn`` as the legacy per-session resume path.
+        """
+        turn = self._by_turn_id.get(turn_id)
+        if turn is None:
+            return None
+        return turn.session_id
 
     def is_complete(self, turn_id: str) -> bool:
         """True when the turn is terminal (or unknown, so there is nothing to end)."""

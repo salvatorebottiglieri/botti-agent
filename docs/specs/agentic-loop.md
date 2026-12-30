@@ -63,10 +63,36 @@ RECEIVE ─► CONTEXT ─► THINK ─► ACT ─► OBSERVE ─┐
 | `LoopExecutor` | `executor.py` | `execute_single(call)`, `execute_tools(calls, *, timeout, parallel)`; `max_parallel=5` |
 | `PromotionNotices` | `notices.py` | `handle(event)` for `rule.promoted` (ignores any other event); `take()` pops one line, FIFO, bounded at 20 (#173) |
 | `ConsentGate` | `consent.py` | Protocol only: `pending_consent(session_id) -> PendingConsent \| None`, `resolve_consent(session_id, decision) -> ToolResult \| None`. The sidecar executor is the production gate; the loop never sees a gate exception |
+| `DebugSink` / `RunContext` | `debug.py` | Structural agentic-side protocol: `record(kind, payload) -> None` plus the immutable `RunContext(conversation_id, thread_id, run_id)`. The loop emits clear-text structured debug events through it and never imports `observability`; a sink failure is logged and never alters the turn |
 
 `Decision` types (`models.py`): `RESPOND`, `EXECUTE_TOOLS`. Clarification is **not**
 a decision type — the model asks by calling the `ask_user` tool, handled as an
 `EXECUTE_TOOLS` turn (ADR-0018).
+
+## Sessionless runs and the debug seam (#286/#288)
+
+`stream_chat()` and `run_goal()` accept an optional `run_context: RunContext`
+and `debug_sink: DebugSink`. When `run_context` is supplied (sessionless chat,
+goal and background runs), `ContextBuilder.build()` produces the bounded
+cross-thread blocks and its manifest, and the loop emits structured **debug
+events** alongside the unchanged `LoopEvent` stream:
+
+- `prompt` (messages, tool names, model, iteration) before each reasoning step;
+- `model_response` (decision, text, reasoning, tool calls, token usage, latency,
+  model, stop info) after the reasoner returns;
+- `tool_start` / `tool_done` (tool name, call id, arguments, output/error,
+  success, duration) around every tool call, including `ask_user` and resolved
+  consents;
+- `consent_requested` on a consent halt and `consent_resolved` when the gate
+  answers, plus an `error` event when a loop failure occurs.
+
+Legacy single-thread turns pass no `run_context`/`debug_sink` and keep exactly
+today's stream, frames, persistence and consent behaviour. Debug events are
+fail-open: a sink or recorder failure logs a warning and never changes the SSE
+frames, message persistence, tool execution or consent outcome. They live in
+the observability module's `debug_events` table (per-run `seq` from 1, default
+7-day retention) and never touch the opt-in pseudonymized `loop_events` trace
+store.
 
 ## The event stream (ADR-0002)
 

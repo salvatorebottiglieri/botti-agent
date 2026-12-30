@@ -80,6 +80,8 @@ _ENV_VARS = (
     "ACCESS_TOKEN_FILE",
     "ACCESS_TIMEOUT_SECONDS",
     "ACCESS_CONSENT_TTL_SECONDS",
+    "OBSERVABILITY_HIDDEN_TRANSCRIPT_RETENTION_DAYS",
+    "OBSERVABILITY_DEBUG_EVENT_RETENTION_DAYS",
 )
 
 _ALLOWED = {
@@ -107,6 +109,7 @@ _ALLOWED = {
         "shell_guard",
     },
     "access": {"base_url", "timeout_seconds", "consent_ttl_seconds"},
+    "observability": {"hidden_transcript_retention_days", "debug_event_retention_days"},
 }
 
 _SECTION_KEYS = {
@@ -160,6 +163,10 @@ _SECTION_KEYS = {
         "token_file",
         "timeout_seconds",
         "consent_ttl_seconds",
+    },
+    "observability": {
+        "hidden_transcript_retention_days",
+        "debug_event_retention_days",
     },
 }
 

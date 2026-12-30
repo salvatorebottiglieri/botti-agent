@@ -189,6 +189,31 @@ class Reasoner:
         if rules_text:
             messages.append(ChatMessage(role=Role.SYSTEM, content=rules_text))
 
+        # Bounded cross-thread blocks (sessionless runs only; empty on legacy).
+        if context.thread_summary:
+            messages.append(ChatMessage(
+                role=Role.SYSTEM,
+                content=f"Thread summary: {context.thread_summary}",
+            ))
+        if context.sibling_summaries:
+            messages.append(ChatMessage(
+                role=Role.SYSTEM,
+                content="Other thread summaries:\n"
+                + "\n".join(f"- {summary}" for summary in context.sibling_summaries),
+            ))
+        if context.main_continuity:
+            messages.append(ChatMessage(
+                role=Role.SYSTEM,
+                content="Earlier in the main conversation:",
+            ))
+            for continuity_message in context.main_continuity:
+                messages.append(ChatMessage(
+                    role=_MESSAGE_ROLE_TO_LLM_ROLE.get(
+                        continuity_message.role, Role.USER
+                    ),
+                    content=continuity_message.content,
+                ))
+
         for msg in context.conversation:
             messages.append(ChatMessage(
                 role=_MESSAGE_ROLE_TO_LLM_ROLE[msg.role],

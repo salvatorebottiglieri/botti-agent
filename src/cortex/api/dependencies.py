@@ -14,10 +14,11 @@ if TYPE_CHECKING:
     from cortex.interaction.service import InteractionService
     from cortex.llm.base import LLMClient
     from cortex.notifications import PushSubscriptionRepository
+    from cortex.observability import ObservabilityService, RunRepository
     from cortex.rules.interfaces import FeedbackQueue
     from cortex.rules.service import RuleService
     from cortex.services.minion_service import MinionService
-    from cortex.sessions.interfaces import SessionRepository
+    from cortex.sessions.interfaces import SessionRepository, ThreadRepository
 
 
 # Global app state (set during app startup)
@@ -44,6 +45,27 @@ async def get_session_repository() -> SessionRepository:
     """Get the session repository."""
     state = get_app_state()
     return cast("SessionRepository", state["session_repository"])
+
+
+async def get_thread_repository() -> ThreadRepository:
+    """Get the conversation/thread read-model repository."""
+    state = get_app_state()
+    return cast("ThreadRepository", state["thread_repository"])
+
+
+async def get_observability_service() -> ObservabilityService:
+    """Get the observability service (runs/debug events door)."""
+    state = get_app_state()
+    return cast("ObservabilityService", state["observability_service"])
+
+
+async def get_run_repository() -> RunRepository | None:
+    """Get the runs repository used by the read-only debug API (#288)."""
+    try:
+        state = get_app_state()
+    except RuntimeError:
+        return None
+    return cast("RunRepository | None", state.get("run_repository"))
 
 
 async def get_execution_module() -> ExecutionModule:
@@ -105,6 +127,7 @@ async def get_consent_gate() -> ConsentGate | None:
 
 # Type aliases for cleaner route signatures
 SessionRepositoryDep = Depends(get_session_repository)
+ThreadRepositoryDep = Depends(get_thread_repository)
 ExecutionModuleDep = Depends(get_execution_module)
 InteractionServiceDep = Depends(get_interaction_service)
 MinionServiceDep = Depends(get_minion_service)

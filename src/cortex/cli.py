@@ -139,6 +139,104 @@ def traces_cleanup(
     asyncio.run(cleanup())
 
 
+@cli.command(
+    "debug:cleanup",
+    help="Delete expired hidden thread transcripts and debug events",
+)
+def debug_cleanup(
+    db_url: str | None = typer.Option(None, "--db-url", help="Database URL"),
+    days: int | None = typer.Option(
+        None,
+        "--days",
+        min=1,
+        help="Retention window in days for both tiers unless a specific flag is given",
+    ),
+    transcript_days: int | None = typer.Option(
+        None,
+        "--transcript-days",
+        min=1,
+        help="Hidden raw transcript retention window in days (defaults to the observability settings slice)",
+    ),
+    debug_days: int | None = typer.Option(
+        None,
+        "--debug-days",
+        min=1,
+        help="Debug event retention window in days (defaults to the observability settings slice)",
+    ),
+) -> None:
+    """Delete expired hidden raw transcripts and debug events (Q8/Q9 tiers).
+
+    Visible conversation turns (main/topic/legacy) and thread summaries are
+    never touched. Safe on an empty database and idempotent; prints both
+    deleted counts.
+    """
+    import asyncio
+
+    async def cleanup() -> None:
+        from datetime import UTC, datetime
+
+        import asyncpg
+
+        from cortex.observability import (
+            PostgresRunRepository,
+            RetentionPolicy,
+            run_retention_cleanup,
+        )
+        from cortex.sessions import PostgresThreadRepository
+
+        database_url = db_url
+        transcript_days_value = transcript_days if transcript_days is not None else days
+        debug_days_value = debug_days if debug_days is not None else days
+        if (
+            not database_url
+            or transcript_days_value is None
+            or debug_days_value is None
+        ):
+            from cortex.config.loader import get_settings
+
+            settings = get_settings()
+            if not database_url:
+                database_url = settings.database.database_url
+            if transcript_days_value is None:
+                transcript_days_value = (
+                    settings.observability.hidden_transcript_retention_days
+                )
+            if debug_days_value is None:
+                debug_days_value = settings.observability.debug_event_retention_days
+
+        now = datetime.now(UTC)
+        conn = await asyncpg.connect(database_url)
+        try:
+            run_repository = PostgresRunRepository(
+                session_factory=lambda: _connection(conn)
+            )
+            thread_repository = PostgresThreadRepository(
+                session_factory=lambda: _connection(conn)
+            )
+            report = await run_retention_cleanup(
+                debug_event_repository=run_repository,
+                transcript_repository=thread_repository,
+                now=now,
+                policy=RetentionPolicy(
+                    hidden_transcript_retention_days=transcript_days_value,
+                    debug_event_retention_days=debug_days_value,
+                ),
+            )
+        finally:
+            await conn.close()
+
+        typer.echo(
+            f"Deleted {report.debug_events_deleted} expired debug event(s) "
+            f"(created_at < {report.debug_cutoff.isoformat()})."
+        )
+        typer.echo(
+            f"Deleted {report.transcript_messages_deleted} expired hidden transcript "
+            f"message(s) (created_at < {report.transcript_cutoff.isoformat()})."
+        )
+
+    asyncio.run(cleanup())
+
+
 @cli.command("rules:list", help="List the active learned rules")
 def rules_list(db_url: str | None = typer.Option(None, "--db-url", help="Database URL")) -> None:
     """List the rules that may enter the context (staging + definitive).

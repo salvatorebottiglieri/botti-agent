@@ -61,6 +61,9 @@ EDITABLE_KEYS: dict[str, frozenset[str]] = {
         }
     ),
     "access": frozenset({"base_url", "timeout_seconds", "consent_ttl_seconds"}),
+    "observability": frozenset(
+        {"hidden_transcript_retention_days", "debug_event_retention_days"}
+    ),
 }
 
 #: Non-``SecretStr`` values that carry credentials and must be masked too.
@@ -78,6 +81,7 @@ _SECTIONS = (
     "tools",
     "safety",
     "access",
+    "observability",
 )
 
 _DEFAULT_CONFIG_PATH = (".config", "cortex", "config", "config.yaml")

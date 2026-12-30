@@ -733,7 +733,7 @@ def test_resume_requires_bearer_auth():
 
 
 def test_resume_missing_or_malformed_query_is_422():
-    """Missing or malformed query parameters are FastAPI validation errors."""
+    """Missing turn_id/after and malformed ids are validation errors; optional session_id is not."""
     session_id = uuid4()
     base = {"session_id": str(session_id), "turn_id": str(uuid4()), "after": 0}
     with _client(ScriptedLoop([]), session_id) as client:
@@ -769,14 +769,16 @@ def test_resume_missing_or_malformed_query_is_422():
             ).status_code
             == 422
         )
-        assert (
-            client.get(
-                "/chat/stream/resume",
-                params={"turn_id": base["turn_id"], "after": 0},
-                headers=AUTH_HEADERS,
-            ).status_code
-            == 422
+        # session_id is optional (sessionless resume): a valid turn_id/after
+        # with no session_id resolves from the turn buffer; an unknown turn is
+        # the documented 404 no_resumable_turn rather than a validation error.
+        missing_session = client.get(
+            "/chat/stream/resume",
+            params={"turn_id": base["turn_id"], "after": 0},
+            headers=AUTH_HEADERS,
         )
+        assert missing_session.status_code == 404
+        assert missing_session.json()["detail"]["error"] == "no_resumable_turn"
         assert (
             client.get(
                 "/chat/stream/resume",
@@ -785,6 +787,87 @@ def test_resume_missing_or_malformed_query_is_422():
             ).status_code
             == 422
         )
+
+
+def test_sessionless_resume_resolves_turn_id():
+    """I5: without session_id, resume resolves the owning thread from turn_id."""
+    from cortex.sessions.models import (
+        DEFAULT_CONVERSATION_ID,
+        Conversation,
+        SessionState,
+        ThreadKind,
+    )
+    from cortex.sessions.models import Session as ThreadModel
+
+    thread_id = uuid4()
+
+    class FakeThreads:
+        async def get_default_conversation(self):
+            return Conversation(id=DEFAULT_CONVERSATION_ID)
+
+        async def list_interactive_threads(self, conversation_id):
+            return [
+                ThreadModel(
+                    id=thread_id,
+                    conversation_id=conversation_id,
+                    kind=ThreadKind.MAIN,
+                    state=SessionState.ACTIVE,
+                )
+            ]
+
+        async def get_thread_by_id(self, thread_id_arg):
+            return None
+
+    class RunContextLoop:
+        def __init__(self):
+            self.calls = 0
+
+        async def stream_chat(
+            self,
+            session_id,
+            user_message,
+            *,
+            max_iterations=None,
+            stream=False,
+            run_context=None,
+            debug_sink=None,
+        ):
+            self.calls += 1
+            yield TextDeltaEvent(session_id, delta="answer")
+            yield ResponseDoneEvent(
+                session_id, message="answer", tools_used=[], iterations=1
+            )
+
+    loop = RunContextLoop()
+    module = ExecutionModule(
+        agent_loop=loop,
+        goal_repository=InMemoryGoalRepository(),
+        thread_repository=FakeThreads(),
+    )
+    with build_client(module, FakeInteractionService()) as client:
+        posted = _post(client, thread_id) if False else client.post(
+            "/chat/stream",
+            json={"message": "hi"},
+            headers=AUTH_HEADERS,
+        )
+        assert posted.status_code == 200
+        post_frames = parse_sse_frames(posted.text)
+        turn_id = post_frames[0][2]["turn_id"]
+        assert post_frames[0][2]["thread_id"] == str(thread_id)
+        assert str(thread_id) in {
+            post_frames[0][2].get("session_id"),
+            post_frames[0][2].get("thread_id"),
+        }
+
+        resumed = client.get(
+            "/chat/stream/resume",
+            params={"turn_id": turn_id, "after": 1},
+            headers=AUTH_HEADERS,
+        )
+        assert resumed.status_code == 200
+        assert parse_sse_frames(resumed.text) == post_frames[1:]
+        # Resume neither restarted the turn nor appended a user message.
+        assert loop.calls == 1
 
 
 def test_resume_unknown_session_is_not_found():

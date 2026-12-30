@@ -54,9 +54,16 @@ class ChatRequest(BaseModel):
 
 
 class ChatResponse(BaseModel):
-    """Response from chat completion."""
+    """Response from chat completion.
+
+    ``conversation_id``, ``thread_id`` and ``run_id`` are additive sessionless
+    correlation ids; legacy single-session clients ignore the extra fields.
+    """
 
     session_id: UUID
+    conversation_id: UUID | None = None
+    thread_id: UUID | None = None
+    run_id: UUID | None = None
     message: str
     iterations: int = 0
     tools_used: list[str] = Field(default_factory=list)
@@ -111,6 +118,151 @@ class MessageResponse(BaseModel):
     tool_calls: list[dict[str, Any]] | None = None
     tool_call_id: str | None = None
     created_at: datetime
+
+
+# ─── Conversation Schemas ─────────────────────────────────────────────────────
+
+
+class ConversationResponse(BaseModel):
+    """The single conversation identity."""
+
+    id: UUID
+    title: str
+    created_at: datetime
+
+
+class ConversationMessageResponse(BaseModel):
+    """One message inside a visible conversation turn."""
+
+    id: UUID
+    role: str
+    content: str
+    tool_calls: list[dict[str, Any]] | None = None
+    tool_call_id: str | None = None
+    created_at: datetime
+
+
+class ConversationTurnResponse(BaseModel):
+    """One visible turn grouped by (thread, run)."""
+
+    thread_id: UUID
+    run_id: UUID | None = None
+    thread_kind: str
+    started_at: datetime
+    messages: list[ConversationMessageResponse] = Field(default_factory=list)
+
+
+class ConversationPageResponse(BaseModel):
+    """A chronological page of the single conversation."""
+
+    conversation: ConversationResponse
+    turns: list[ConversationTurnResponse] = Field(default_factory=list)
+    next_before: datetime | None = None
+
+
+class ConversationPendingConsent(BaseModel):
+    """The answerable pending consent across the conversation's threads."""
+
+    conversation_id: UUID
+    thread_id: UUID
+    session_id: UUID
+    run_id: UUID | None = None
+    tool_name: str
+    tool_call_id: str
+    question: str
+    options: list[str]
+
+
+# ─── Debug Schemas ───────────────────────────────────────────────────────────
+
+
+class DebugThreadSummaryResponse(BaseModel):
+    """One hidden thread in the debug read model."""
+
+    id: UUID
+    conversation_id: UUID
+    kind: str
+    state: str
+    title: str = ""
+    summary: str | None = None
+    message_count: int = 0
+    run_count: int = 0
+    last_activity_at: datetime
+    created_at: datetime
+
+
+class DebugThreadPageResponse(BaseModel):
+    """Searchable/filterable hidden-thread page."""
+
+    items: list[DebugThreadSummaryResponse] = Field(default_factory=list)
+    next_before: datetime | None = None
+
+
+class DebugRunResponse(BaseModel):
+    """The Run record exposed by the debug API."""
+
+    id: UUID
+    conversation_id: UUID
+    thread_id: UUID
+    kind: str
+    status: str
+    stop_reason: str | None = None
+    goal_id: UUID | None = None
+    started_at: datetime | None = None
+    ended_at: datetime | None = None
+    latency_ms: int | None = None
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    error: str | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class DebugThreadMessageResponse(BaseModel):
+    """One hidden-thread message (internal transcript) with thread/run ids."""
+
+    id: UUID
+    thread_id: UUID
+    run_id: UUID | None = None
+    role: str
+    content: str
+    tool_calls: list[dict[str, Any]] | None = None
+    tool_call_id: str | None = None
+    created_at: datetime
+
+
+class DebugThreadDetailResponse(BaseModel):
+    """A hidden thread's summary, newest-first runs and paginated messages."""
+
+    thread: DebugThreadSummaryResponse
+    runs: list[DebugRunResponse] = Field(default_factory=list)
+    messages: list[DebugThreadMessageResponse] = Field(default_factory=list)
+
+
+class DebugEventResponse(BaseModel):
+    """One ordered structured debug event."""
+
+    id: int
+    run_id: UUID
+    conversation_id: UUID
+    thread_id: UUID
+    seq: int
+    event_type: str
+    payload: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+
+
+class DebugEventPageResponse(BaseModel):
+    """One ordered page of a run's debug events."""
+
+    events: list[DebugEventResponse] = Field(default_factory=list)
+    next_after_seq: int | None = None
+
+
+class DebugRunResponseEnvelope(BaseModel):
+    """Run detail response wrapper."""
+
+    run: DebugRunResponse
 
 
 # ─── Goal Schemas ─────────────────────────────────────────────────────────────

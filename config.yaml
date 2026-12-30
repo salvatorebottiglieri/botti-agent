@@ -26,6 +26,13 @@ trace:
   # Loop events older than this many days are deleted by `cortex traces:cleanup`
   retention_days: 30
 
+observability:
+  # Retention tiers (Q8/Q9). Visible turns and thread summaries stay until
+  # owner deletion; hidden goal/background raw transcripts and structured
+  # debug events expire after these windows (deleted by `cortex debug:cleanup`).
+  hidden_transcript_retention_days: 30
+  debug_event_retention_days: 7
+
 mqtt:
   broker_url: "mqtt://localhost:1883"
   keepalive: 60

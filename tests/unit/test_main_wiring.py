@@ -143,6 +143,18 @@ async def test_the_state_dict_exposes_the_two_new_dependencies(wired_app):
     assert state["feedback_queue"] is cortex.feedback_drain._queue
 
 
+async def test_the_state_dict_exposes_the_thread_repository(wired_app):
+    """#285: the conversation read route resolves its repository from app state."""
+    from cortex.api.dependencies import get_app_state
+    from cortex.sessions import PostgresThreadRepository
+
+    cortex, *_ = wired_app
+
+    state = get_app_state()
+    assert isinstance(cortex.thread_repository, PostgresThreadRepository)
+    assert state["thread_repository"] is cortex.thread_repository
+
+
 async def test_the_state_dict_exposes_the_admin_status_subsystems(wired_app):
     """#245: the status collectors read these objects from the API state dict."""
     from cortex.api.dependencies import get_app_state
@@ -632,3 +644,27 @@ async def test_host_access_keeps_the_five_tool_definitions(
     assert {definition.name: definition.input_schema for definition in definitions} == {
         tool.name: tool.input_schema for tool in get_meta_tools(settings.safety)
     }
+
+
+async def test_the_state_dict_exposes_observability_and_wires_sessionless_seams(wired_app):
+    """#286: observability, thread routing and bounded context reach the modules."""
+    from cortex.api.dependencies import get_app_state
+    from cortex.observability import ObservabilityService, PostgresRunRepository
+
+    cortex, *_ = wired_app
+    state = get_app_state()
+
+    assert isinstance(cortex.observability_service, ObservabilityService)
+    assert isinstance(cortex.run_repository, PostgresRunRepository)
+    assert state["observability_service"] is cortex.observability_service
+    assert state["observability"] is cortex.observability_service
+    assert state["run_repository"] is cortex.run_repository
+
+    execution = cortex.execution_module
+    assert execution._observability is cortex.observability_service
+    assert execution._thread_repository is cortex.thread_repository
+    assert execution._thread_router is not None
+
+    agent_loop = execution._agent_loop
+    context_builder = agent_loop._context_builder
+    assert context_builder._thread_repository is cortex.thread_repository
