@@ -44,6 +44,22 @@ class InMemoryRunRepository(RunRepository, DebugEventRepository):
     async def get_run(self, run_id: UUID) -> Run | None:
         return self.runs.get(run_id)
 
+    async def list_runs(
+        self,
+        thread_id: UUID | None = None,
+        *,
+        conversation_id: UUID | None = None,
+        limit: int = 50,
+    ) -> list[Run]:
+        matches = [
+            run
+            for run in self.runs.values()
+            if (thread_id is None or run.thread_id == thread_id)
+            and (conversation_id is None or run.conversation_id == conversation_id)
+        ]
+        matches.sort(key=lambda run: (run.created_at, str(run.id)), reverse=True)
+        return matches[:limit]
+
     async def insert_debug_event(
         self,
         run_id: UUID,

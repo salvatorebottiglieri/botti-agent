@@ -27,6 +27,20 @@ class RunRepository(ABC):
         """Return a run by id, or None when it does not exist."""
         ...
 
+    async def list_runs(
+        self,
+        thread_id: UUID | None = None,
+        *,
+        conversation_id: UUID | None = None,
+        limit: int = 50,
+    ) -> list[Run]:
+        """List runs newest first (optionally by thread/conversation).
+
+        Defaults to an empty list so a minimal fake repository stays
+        source-compatible; Postgres queries ``runs`` ordered by creation.
+        """
+        return []
+
 
 class DebugEventRepository(ABC):
     """Persistence contract for append-only debug events."""

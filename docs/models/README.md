@@ -179,7 +179,7 @@
 | 7 | `src.cortex.cli` | `src.cortex.config.loader`, `src.cortex.llm.factory`, `src.cortex.memory.backfill`, `src.cortex.memory.repository`, `src.cortex.rules.repository`, `src.cortex.rules.service`, `src.cortex.safety.backup`, `src.cortex.safety.journal` | — |
 | 7 | `src.cortex.config` | `src.cortex.config.loader`, `src.cortex.config.models`, `src.cortex.config.readout`, `src.cortex.config.writer` | — |
 | 7 | `src.cortex.eval.grader` | `src.cortex.eval.fixtures`, `src.cortex.eval.sandbox` | — |
-| 7 | `src.cortex.execution.routing` | `src.cortex.agentic.consent`, `src.cortex.sessions`, `src.cortex.sessions.interfaces`, `src.cortex.sessions.models` | — |
+| 7 | `src.cortex.execution.routing` | `src.cortex.agentic.consent`, `src.cortex.sessions`, `src.cortex.sessions.interfaces`, `src.cortex.sessions.models`, `src.cortex.shared.access` | — |
 | 7 | `src.cortex.llm` | `src.cortex.llm.base`, `src.cortex.llm.circuit_breaker`, `src.cortex.llm.config`, `src.cortex.llm.factory`, `src.cortex.llm.models`, `src.cortex.llm.wrapper` | — |
 | 7 | `src.cortex.memory.inference` | `src.cortex.memory.inference.models`, `src.cortex.memory.inference.render`, `src.cortex.memory.inference.service` | — |
 | 7 | `src.cortex.rules.attribution` | `src.cortex.rules.conflicts`, `src.cortex.rules.feedback`, `src.cortex.rules.models`, `src.cortex.rules.service`, `src.cortex.rules.splits` | — |
@@ -198,7 +198,7 @@
 | 11 | `src.cortex.learning.patterns.projection` | `src.cortex.memory.models`, `src.cortex.validation` | — |
 | 12 | `src.cortex.agentic` | `src.cortex.agentic.context_builder`, `src.cortex.agentic.debug`, `src.cortex.agentic.executor`, `src.cortex.agentic.loop`, `src.cortex.agentic.models`, `src.cortex.agentic.reasoner` | — |
 | 12 | `src.cortex.eval.runner` | `src.cortex.agentic.context_builder`, `src.cortex.agentic.executor`, `src.cortex.agentic.loop`, `src.cortex.agentic.reasoner`, `src.cortex.config.loader`, `src.cortex.config.models`, `src.cortex.eval.baseline`, `src.cortex.eval.fixtures`, `src.cortex.eval.grader`, `src.cortex.eval.judge`, `src.cortex.eval.metrics`, `src.cortex.eval.sandbox`, `src.cortex.llm.base`, `src.cortex.llm.factory`, `src.cortex.llm.models`, `src.cortex.memory`, `src.cortex.rules.models`, `src.cortex.sessions.interfaces`, `src.cortex.sessions.models`, `src.cortex.shared.bundle`, `src.cortex.shared.loop_events`, `src.cortex.tools` | — |
-| 12 | `src.cortex.execution.module` | `src.cortex.agentic.consent`, `src.cortex.agentic.debug`, `src.cortex.agentic.loop`, `src.cortex.agentic.models`, `src.cortex.events`, `src.cortex.execution.routing`, `src.cortex.execution.turns`, `src.cortex.goals`, `src.cortex.goals.models`, `src.cortex.memory.conversation_extractor`, `src.cortex.observability`, `src.cortex.sessions`, `src.cortex.sessions.interfaces`, `src.cortex.shared.loop_events`, `src.cortex.trace.recorder` | — |
+| 12 | `src.cortex.execution.module` | `src.cortex.agentic.consent`, `src.cortex.agentic.debug`, `src.cortex.agentic.loop`, `src.cortex.agentic.models`, `src.cortex.events`, `src.cortex.execution.routing`, `src.cortex.execution.turns`, `src.cortex.goals`, `src.cortex.goals.models`, `src.cortex.memory.conversation_extractor`, `src.cortex.observability`, `src.cortex.sessions`, `src.cortex.sessions.interfaces`, `src.cortex.sessions.models`, `src.cortex.shared.loop_events`, `src.cortex.trace.recorder` | — |
 | 12 | `src.cortex.learning.patterns.catalogue` | `src.cortex.learning.patterns.projection`, `src.cortex.validation` | — |
 | 13 | `src.cortex.eval` | `src.cortex.eval.baseline`, `src.cortex.eval.fixtures`, `src.cortex.eval.gate`, `src.cortex.eval.grader`, `src.cortex.eval.judge`, `src.cortex.eval.metrics`, `src.cortex.eval.runner`, `src.cortex.eval.sandbox` | — |
 | 13 | `src.cortex.execution` | `src.cortex.execution.module`, `src.cortex.execution.routing`, `src.cortex.execution.turns` | — |
@@ -213,7 +213,7 @@
 | 17 | `src.cortex.api.routes.admin_auth` | `src.cortex.api.auth`, `src.cortex.api.dependencies`, `src.cortex.api.schemas` | — |
 | 17 | `src.cortex.api.routes.admin_panel` | `src.cortex.api.admin_stats`, `src.cortex.api.admin_status`, `src.cortex.api.auth`, `src.cortex.api.dependencies`, `src.cortex.api.schemas`, `src.cortex.config.loader`, `src.cortex.config.readout`, `src.cortex.config.writer` | — |
 | 17 | `src.cortex.api.routes.chat` | `src.cortex.api.auth`, `src.cortex.api.dependencies`, `src.cortex.api.schemas`, `src.cortex.execution`, `src.cortex.interaction.service`, `src.cortex.rules`, `src.cortex.rules.interfaces`, `src.cortex.rules.models`, `src.cortex.rules.service`, `src.cortex.shared.loop_events` | — |
-| 17 | `src.cortex.api.routes.conversation` | `src.cortex.api.auth`, `src.cortex.api.dependencies`, `src.cortex.api.schemas`, `src.cortex.sessions.interfaces` | — |
+| 17 | `src.cortex.api.routes.conversation` | `src.cortex.agentic.consent`, `src.cortex.api.auth`, `src.cortex.api.dependencies`, `src.cortex.api.schemas`, `src.cortex.execution`, `src.cortex.sessions`, `src.cortex.sessions.interfaces`, `src.cortex.shared.access` | — |
 | 17 | `src.cortex.api.routes.goals` | `src.cortex.api.auth`, `src.cortex.api.dependencies`, `src.cortex.api.schemas`, `src.cortex.execution.module` | — |
 | 17 | `src.cortex.api.routes.minions` | `src.cortex.api.auth`, `src.cortex.api.dependencies`, `src.cortex.api.schemas`, `src.cortex.config.loader`, `src.cortex.services.minion_service`, `src.cortex_protocol` | — |
 | 17 | `src.cortex.api.routes.notifications` | `src.cortex.api.auth`, `src.cortex.api.dependencies`, `src.cortex.api.schemas`, `src.cortex.notifications` | — |
@@ -639,10 +639,14 @@ flowchart BT
   n35 --> n158
   n35 --> n163
   n35 --> n180
+  n36 --> n18
   n36 --> n29
   n36 --> n30
   n36 --> n42
+  n36 --> n79
+  n36 --> n172
   n36 --> n173
+  n36 --> n178
   n37 --> n29
   n37 --> n30
   n37 --> n42
@@ -792,12 +796,14 @@ flowchart BT
   n80 --> n147
   n80 --> n172
   n80 --> n173
+  n80 --> n174
   n80 --> n180
   n80 --> n199
   n81 --> n18
   n81 --> n172
   n81 --> n173
   n81 --> n174
+  n81 --> n178
   n82 --> n180
   n83 --> n84
   n83 --> n86

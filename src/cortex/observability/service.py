@@ -132,6 +132,30 @@ class ObservabilityService:
             )
             return None
 
+    async def list_runs(
+        self,
+        thread_id: UUID | None = None,
+        *,
+        conversation_id: UUID | None = None,
+        limit: int = 50,
+    ) -> list[Run]:
+        """List runs newest first; a storage failure returns an empty list."""
+        lister = getattr(self._runs, "list_runs", None)
+        if not callable(lister):
+            return []
+        try:
+            runs = lister(
+                thread_id, conversation_id=conversation_id, limit=limit
+            )
+            if hasattr(runs, "__await__"):
+                runs = await runs
+            return list(runs)
+        except Exception as exc:
+            logger.warning(
+                "Observability: listing runs failed; returning empty (%r)", exc
+            )
+            return []
+
     async def record(self, run_id: UUID, event_type: str, payload: dict[str, Any]) -> None:
         """Append a debug event with the next per-run seq; fail-open, never raises."""
         seq = self._next_seq.get(run_id, 1)

@@ -481,6 +481,8 @@ async def initialize_app() -> CortexApp:
         observability_service=cortex.observability_service,
         thread_repository=cortex.thread_repository,
         consent_gate=consent_gate,
+        session_repository=cortex.session_repository,
+        run_repository=cortex.run_repository,
     )
 
     # Resume goals left running at a previous shutdown. Startup concern —

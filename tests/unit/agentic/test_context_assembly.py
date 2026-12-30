@@ -717,3 +717,97 @@ async def test_legacy_single_thread_behavior_unchanged():
     assert context.sibling_summaries == []
     assert context.main_continuity == []
     assert context.thread_summary is None
+
+
+@pytest.mark.asyncio
+async def test_hidden_deterministic_summary_never_leaks_raw_transcript_into_sibling_prompt():
+    """I8: a hidden thread's raw transcript never reaches another thread's prompt.
+
+    With no summarizer injected, updating a goal/background thread's summary
+    must not copy its raw messages verbatim: the deterministic fallback
+    synthesizes a bounded safe summary instead, so a later main/topic build
+    never receives the hidden transcript through sibling summaries.
+    """
+    conversation_id = DEFAULT_CONVERSATION_ID
+    main_id = uuid4()
+    goal_id = uuid4()
+    main = Session(
+        id=main_id,
+        conversation_id=conversation_id,
+        kind=ThreadKind.MAIN,
+        title="Main",
+        summary=None,
+        state="active",
+    )
+    goal = Session(
+        id=goal_id,
+        conversation_id=conversation_id,
+        kind=ThreadKind.GOAL,
+        title="Audit billing",
+        summary=None,
+        state="active",
+    )
+    threads = FakeThreadRepository([main, goal])
+    sessions = FakeSessionRepository(
+        {
+            main_id: [_message(main_id, "main visible history", index=0)],
+            goal_id: [
+                _message(goal_id, "GOAL_RAW_LEAK_SECRET_42", index=1),
+                _message(
+                    goal_id,
+                    "assistant raw transcript secret",
+                    index=2,
+                    role=MessageRole.ASSISTANT,
+                ),
+            ],
+        }
+    )
+    builder = _builder(threads=threads, sessions=sessions)
+
+    # First: a goal-mode build updates the hidden goal thread summary using the
+    # deterministic fallback (no summarizer configured).
+    await builder.build(
+        goal_id,
+        "work on the goal",
+        Mode.GOAL,
+        goal_id=uuid4(),
+        run_context=RunContext(conversation_id=conversation_id, thread_id=goal_id, run_id=uuid4()),
+        debug_sink=RecordingDebugSink(),
+    )
+
+    goal_summary = threads.threads[goal_id].summary or ""
+    assert goal_summary, "the hidden thread summary should be updated"
+    assert "GOAL_RAW_LEAK_SECRET_42" not in goal_summary
+    assert "assistant raw transcript secret" not in goal_summary
+    assert len(goal_summary) <= 2000
+
+    # Then: a main-thread build receives sibling summaries, never the raw goal
+    # transcript, verbatim.
+    sink = RecordingDebugSink()
+    context = await builder.build(
+        main_id,
+        "hello",
+        Mode.CHAT,
+        run_context=RunContext(conversation_id=conversation_id, thread_id=main_id, run_id=uuid4()),
+        debug_sink=sink,
+    )
+
+    serialized = json.dumps(
+        {
+            "conversation": [
+                {"role": str(m.role), "content": m.content} for m in context.conversation
+            ],
+            "sibling_summaries": context.sibling_summaries,
+            "main_continuity": [
+                {"role": str(m.role), "content": m.content} for m in context.main_continuity
+            ],
+            "system_context": context.system_context,
+            "manifest": [block.to_dict() for block in context.manifest.blocks],
+            "events": sink.events,
+        },
+        default=str,
+    )
+    assert "GOAL_RAW_LEAK_SECRET_42" not in serialized
+    assert "assistant raw transcript secret" not in serialized
+    # The hidden thread's safe summary is present as a sibling summary.
+    assert context.sibling_summaries

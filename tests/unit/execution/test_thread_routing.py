@@ -7,6 +7,7 @@ reason (the execution layer records it as ``thread_routed``).
 
 from __future__ import annotations
 
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -277,3 +278,203 @@ async def test_thread_router_wrapper_delegates_and_serializes_event_payload():
     assert payload["reason"] == "topic_router_reused"
     assert payload["degraded"] is False
     assert payload["created_thread"] is False
+
+
+class PendingConsentGate:
+    """Minimal gate double: pending consents keyed by thread id."""
+
+    def __init__(self, pendings: dict[UUID, Any] | None = None) -> None:
+        self.pendings = dict(pendings or {})
+        self.pending_calls: list[UUID] = []
+
+    def pending_consent(self, session_id: UUID) -> Any:
+        self.pending_calls.append(session_id)
+        return self.pendings.get(session_id)
+
+    async def resolve_consent(self, session_id: UUID, decision: Any) -> None:
+        return None
+
+
+class FakeRunRepository:
+    def __init__(self, runs: list[Any] | None = None) -> None:
+        self.runs = list(runs or [])
+
+    async def list_runs(
+        self,
+        thread_id: UUID | None = None,
+        *,
+        conversation_id: UUID | None = None,
+        limit: int = 50,
+    ) -> list[Any]:
+        matches = [
+            run
+            for run in self.runs
+            if (thread_id is None or run.thread_id == thread_id)
+            and (conversation_id is None or run.conversation_id == conversation_id)
+        ]
+        matches.sort(key=lambda run: run.created_at, reverse=True)
+        return matches[:limit]
+
+
+def _pending(thread_id: UUID, *, expires_at: float = 1000.0) -> Any:
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        session_id=thread_id,
+        call=SimpleNamespace(id="call_1", name="shell", arguments={}),
+        question="Approve shell?",
+        expires_at=expires_at,
+    )
+
+
+def _run(
+    thread_id: UUID,
+    *,
+    stop_reason: str | None,
+    created_at: Any = None,
+    conversation_id: UUID = DEFAULT_CONVERSATION_ID,
+) -> Any:
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        id=uuid4(),
+        thread_id=thread_id,
+        conversation_id=conversation_id,
+        kind="chat",
+        status="completed",
+        stop_reason=stop_reason,
+        metadata={},
+        created_at=created_at or datetime(2026, 12, 29, 10, 0, tzinfo=UTC),
+    )
+
+
+@pytest.mark.asyncio
+async def test_consent_reply_routes_to_owning_thread_before_topic_router():
+    main = _main_thread()
+    topic = _topic_thread()
+    threads = FakeThreadRepository([main, topic])
+    gate = PendingConsentGate({topic.id: _pending(topic.id)})
+
+    decision = await route_sessionless_message(
+        DEFAULT_CONVERSATION_ID,
+        "approve",
+        gate,
+        threads,
+        FailingRouter(),
+    )
+
+    assert decision.target_thread_id == topic.id
+    assert decision.source_thread_id == main.id
+    assert decision.degraded is False
+    assert "consent" in decision.reason
+    assert threads.create_calls == []
+
+
+@pytest.mark.asyncio
+async def test_consent_reply_without_pending_falls_through_to_deterministic_main():
+    main = _main_thread()
+    threads = FakeThreadRepository([main])
+    gate = PendingConsentGate({})
+
+    decision = await route_sessionless_message(
+        DEFAULT_CONVERSATION_ID,
+        "approve",
+        gate,
+        threads,
+        None,
+    )
+
+    assert decision.target_thread_id == main.id
+    assert decision.reason == "deterministic_main"
+    assert gate.pending_calls == [main.id]
+
+
+@pytest.mark.asyncio
+async def test_ask_user_reply_routes_to_thread_whose_latest_run_waits():
+    main = _main_thread()
+    topic = _topic_thread()
+    threads = FakeThreadRepository([main, topic])
+    runs = FakeRunRepository(
+        [
+            _run(main.id, stop_reason="responded"),
+            _run(topic.id, stop_reason="ask_user"),
+        ]
+    )
+
+    decision = await route_sessionless_message(
+        DEFAULT_CONVERSATION_ID,
+        "option A",
+        DeterministicFakeConsentGate(),
+        threads,
+        ReuseRouter(main.id),
+        run_repository=runs,
+    )
+
+    assert decision.target_thread_id == topic.id
+    assert decision.source_thread_id == main.id
+    assert "ask_user" in decision.reason
+    assert decision.degraded is False
+
+
+@pytest.mark.asyncio
+async def test_pending_consent_precedes_an_ask_user_wait():
+    main = _main_thread()
+    topic = _topic_thread()
+    legacy = Session(
+        id=uuid4(),
+        conversation_id=DEFAULT_CONVERSATION_ID,
+        kind=ThreadKind.LEGACY,
+        title="Legacy",
+        state=SessionState.ACTIVE,
+    )
+    threads = FakeThreadRepository([main, topic, legacy])
+    gate = PendingConsentGate({legacy.id: _pending(legacy.id)})
+    runs = FakeRunRepository([_run(topic.id, stop_reason="ask_user")])
+
+    decision = await route_sessionless_message(
+        DEFAULT_CONVERSATION_ID,
+        "deny",
+        gate,
+        threads,
+        ReuseRouter(main.id),
+        run_repository=runs,
+    )
+
+    assert decision.target_thread_id == legacy.id
+    assert "consent" in decision.reason
+
+
+@pytest.mark.asyncio
+async def test_ask_user_wait_is_ignored_once_a_newer_run_answered_it():
+    main = _main_thread()
+    topic = _topic_thread()
+    threads = FakeThreadRepository([main, topic])
+    from datetime import UTC, datetime
+
+    runs = FakeRunRepository(
+        [
+            _run(
+                topic.id,
+                stop_reason="ask_user",
+                created_at=datetime(2026, 12, 29, 9, 0, tzinfo=UTC),
+            ),
+            _run(
+                topic.id,
+                stop_reason="responded",
+                created_at=datetime(2026, 12, 29, 10, 0, tzinfo=UTC),
+            ),
+        ]
+    )
+
+    decision = await route_sessionless_message(
+        DEFAULT_CONVERSATION_ID,
+        "another topic",
+        DeterministicFakeConsentGate(),
+        threads,
+        None,
+        run_repository=runs,
+    )
+
+    assert decision.target_thread_id == main.id
+    assert decision.reason == "deterministic_main"

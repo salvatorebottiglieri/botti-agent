@@ -497,8 +497,15 @@ class ContextBuilder:
         if not new_messages:
             return previous, False
         batch = new_messages[:SUMMARY_BATCH_LIMIT]
+        hidden_kind = (
+            str(thread.kind)
+            if str(getattr(thread, "kind", "")) in ("goal", "background")
+            else None
+        )
         try:
-            summary, truncated = await self._summarize(batch, previous)
+            summary, truncated = await self._summarize(
+                batch, previous, hidden_kind=hidden_kind
+            )
         except Exception as exc:
             logger.warning(
                 "Thread summary update failed for thread %s: %r; keeping prior summary",
@@ -573,7 +580,11 @@ class ContextBuilder:
         return list(messages)
 
     async def _summarize(
-        self, messages: list[Message], previous: str | None
+        self,
+        messages: list[Message],
+        previous: str | None,
+        *,
+        hidden_kind: str | None = None,
     ) -> tuple[str, bool]:
         if self._summarizer is not None:
             function = getattr(self._summarizer, "summarize", None)
@@ -590,11 +601,36 @@ class ContextBuilder:
                     text = str(result).strip()
                     if text:
                         return text, len(text) > self.max_summary_chars
-        return self._deterministic_summary(previous, messages)
+        return self._deterministic_summary(
+            previous, messages, hidden_kind=hidden_kind
+        )
 
     def _deterministic_summary(
-        self, previous: str | None, messages: list[Message]
+        self,
+        previous: str | None,
+        messages: list[Message],
+        *,
+        hidden_kind: str | None = None,
     ) -> tuple[str, bool]:
+        if hidden_kind:
+            # I8: a hidden goal/background raw transcript never enters another
+            # thread's prompt. The deterministic fallback synthesizes a safe
+            # bounded summary (counts only), never copying raw message text.
+            counts: dict[str, int] = {}
+            for message in messages:
+                role = str(message.role)
+                counts[role] = counts.get(role, 0) + 1
+            stats = ", ".join(
+                f"{role}={count}" for role, count in sorted(counts.items())
+            )
+            summary = (
+                f"Hidden {hidden_kind} thread: {len(messages)} message(s)"
+                + (f" ({stats})" if stats else "")
+            )
+            truncated = len(summary) > self.max_summary_chars
+            if truncated:
+                summary = summary[: self.max_summary_chars]
+            return summary, truncated
         parts: list[str] = []
         if previous and previous.strip():
             parts.append(previous.strip())

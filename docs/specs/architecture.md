@@ -366,7 +366,7 @@ because building the concretes is its job.
 | `rules` | `RuleService`, `render_rules`, `enqueue_turn` | `service`, `queue`, `render`, `scoring`, `repository`, `attribution`, `conflicts`, `feedback`, `splits`, `constants` |
 | `tools` | 33 names — the `Tool` interfaces, the registry, the two executors (`DefaultToolExecutor` and the host-access `SidecarToolExecutor` with `PendingConsent` / `read_token`), `ConstraintContext` / `ConstraintGuard` / `ToolPrecondition`, the five meta tools and the three control constants (`ASK_USER_CONTROL`, `ASK_USER_TOOL_NAME`, `CONSENT_CONTROL`); `src/cortex/tools/__init__.py::__all__` is the list | `executor`, `registry`, `access_client`, `constraints`, `meta` |
 | `goals` | `GoalRepository`, `InMemoryGoalRepository`, `PostgresGoalRepository` | `repository` |
-| `execution` | `ExecutionModule`, `TurnBuffer`, `TurnStream`, `WireFrame`, `NoResumableTurn`, `encode_frame`, `ThreadRouter`, `TopicRouter`, `TopicRoute`, `TopicDecision`, `RoutingDecision`, `route_sessionless_message` | `module`, `turns`, `routing` |
+| `execution` | `ExecutionModule`, `TurnBuffer`, `TurnStream`, `WireFrame`, `NoResumableTurn`, `encode_frame`, `ThreadRouter`, `TopicRouter`, `TopicRoute`, `TopicDecision`, `RoutingDecision`, `route_sessionless_message`, `ensure_goal_thread`, `ensure_background_thread`, `ensure_main_thread`, `find_consent_thread`, `find_ask_user_thread` | `module`, `turns`, `routing` |
 | `validation` | `LogicEngine`, `ConceptValidationService`, `ConceptDerivationService`, `ground_atom`, `fact_atom`, `sanitize_value`, `RuleShape`, `ValidationResult`, `DerivationOutcome`, and the abduction surface (`AbductionService`, `AbductionGate`, `Hypothesis`, `HypothesisVerdict`, `abduction_prompt`, `parse_hypotheses`, `MAX_HYPOTHESES`, `MAX_CONTEXT_FACTS`, `ABDUCTION_PRIOR`, `ABDUCTION_SALIENCE`) | `abduction_gate`, `abduction_prompt`, `abduction_service`, `derivation_service`, `logic_engine`, `service` |
 | `observability` | `ObservabilityService`, `PostgresRunRepository`, `RunRepository`, `DebugEventRepository`, `Run`, `RunKind`, `RunStatus`, `DebugEvent`, `DebugEventType` | `service`, `repository` |
 | `trace` | `TraceRepository`, `TraceEvent`, `PostgresTraceRepository` | `recorder`, `audit`, `repository`, `pseudonymizer` |
@@ -579,8 +579,10 @@ Migrations in `migrations/` (raw SQL, applied by `src/cortex/db/migrations/runne
 ## API surface
 
 FastAPI routes under `src/cortex/api/routes/`: `chat` (POST `/chat`, POST
-`/chat/stream`), `sessions`, `goals`, `minions` (admin), `admin_auth`, `health`.
-SSE wire contract for `/chat/stream` is in [agentic-loop.md](agentic-loop.md).
+`/chat/stream`), `conversation` (GET `/conversation`, GET
+`/conversation/pending-consent`), `sessions`, `goals`, `minions` (admin),
+`admin_auth`, `health`. SSE wire contract for `/chat/stream` is in
+[agentic-loop.md](agentic-loop.md).
 
 ## Deployment
 

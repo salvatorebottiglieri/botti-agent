@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import time
-from collections.abc import AsyncGenerator, AsyncIterable, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterable, Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID, uuid4
@@ -14,12 +15,18 @@ from cortex.agentic.debug import DebugSink, RunContext
 from cortex.agentic.loop import AgentLoop
 from cortex.agentic.models import ChatResponse, GoalResult, MaxIterationsError
 from cortex.events import EventEmitter
-from cortex.execution.routing import ThreadRouter
+from cortex.execution.routing import (
+    ThreadRouter,
+    ensure_background_thread,
+    ensure_goal_thread,
+    ensure_main_thread,
+)
 from cortex.execution.turns import NoResumableTurn, TurnBuffer, TurnStream, encode_frame
 from cortex.goals import GoalRepository
 from cortex.goals.models import Goal, GoalStatus
 from cortex.observability import ObservabilityService, Run, RunKind, RunStatus
 from cortex.sessions import DEFAULT_CONVERSATION_ID
+from cortex.sessions.models import MessageRole, Thread
 from cortex.shared.loop_events import (
     AskUserEvent,
     ConsentRequestedEvent,
@@ -31,7 +38,7 @@ if TYPE_CHECKING:
     from cortex.agentic.consent import ConsentGate
     from cortex.events import EventBus
     from cortex.memory.conversation_extractor import ConversationFactExtractor
-    from cortex.sessions.interfaces import ThreadRepository
+    from cortex.sessions.interfaces import SessionRepository, ThreadRepository
     from cortex.shared.loop_events import LoopEvent
     from cortex.trace.recorder import TraceRecorder
 
@@ -122,6 +129,8 @@ class ExecutionModule:
         topic_router: Any | None = None,
         consent_gate: ConsentGate | None = None,
         observability: ObservabilityService | None = None,
+        session_repository: SessionRepository | None = None,
+        run_repository: Any | None = None,
     ) -> None:
         self._agent_loop = agent_loop
         self._event_bus = event_bus
@@ -145,19 +154,39 @@ class ExecutionModule:
         # the default conversation are all injected by the composition root.
         self._observability = observability_service or observability
         self._thread_repository = thread_repository
+        self._session_repository = session_repository
+        self._run_repository = run_repository
         self._topic_router = topic_router
         self._consent_gate = consent_gate
+        # Threads whose latest sessionless run halted on ask_user (#287), keyed
+        # by conversation: the reply routes back there before deterministic/topic
+        # routing and the wait is consumed when the reply starts.
+        self._ask_user_waits: dict[UUID, UUID] = {}
+        # Goal -> hidden thread / open run linkage for the same process (#287).
+        self._goal_threads: dict[UUID, Thread] = {}
+        self._goal_runs: dict[UUID, Run] = {}
         self._thread_router = thread_router
         if self._thread_router is None and thread_repository is not None:
             self._thread_router = ThreadRouter(
                 thread_repository=thread_repository,
                 consent_gate=consent_gate,
                 topic_router=topic_router,
+                run_repository=self._run_repository or self._observability,
+                ask_user_waits=self._ask_user_waits,
             )
+        elif isinstance(self._thread_router, ThreadRouter):
+            if getattr(self._thread_router, "_run_repository", None) is None:
+                self._thread_router._run_repository = (
+                    self._run_repository or self._observability
+                )
+            if getattr(self._thread_router, "_ask_user_waits", None) is None:
+                self._thread_router._ask_user_waits = self._ask_user_waits
         # Strong references to background goal tasks so they are never
         # garbage-collected before running (the dropped-task anti-pattern);
         # each task removes itself once it finishes.
         self._goal_tasks: set[asyncio.Task[None]] = set()
+        # Strong references to detached background runs (#287).
+        self._background_tasks: set[asyncio.Task[None]] = set()
         # Same strong-reference pattern for detached chat turns (ADR-0035):
         # the response is a reader, the turn outlives a client disconnect.
         self._turn_tasks: set[asyncio.Task[None]] = set()
@@ -324,6 +353,13 @@ class ExecutionModule:
 
         decision = await self._thread_router.route(conversation_id, user_message)
         thread_id = decision.target_thread_id
+        # An ask_user wait is consumed as soon as its reply is routed in (the
+        # loop may ask again on this new turn, re-arming the wait).
+        waiting_thread = self._ask_user_waits.get(decision.conversation_id)
+        if waiting_thread is not None and (
+            waiting_thread == thread_id or decision.reason == "ask_user_waiting"
+        ):
+            self._ask_user_waits.pop(decision.conversation_id, None)
         run = await self._start_run(decision.conversation_id, thread_id)
         await self._record(
             run.id,
@@ -398,11 +434,22 @@ class ExecutionModule:
                 )
         return DEFAULT_CONVERSATION_ID
 
-    async def _start_run(self, conversation_id: UUID, thread_id: UUID) -> Run:
+    async def _start_run(
+        self,
+        conversation_id: UUID,
+        thread_id: UUID,
+        kind: str = "chat",
+        *,
+        goal_id: UUID | None = None,
+    ) -> Run:
         if self._observability is not None:
             try:
+                if goal_id is not None:
+                    return await self._observability.start_run(
+                        conversation_id, thread_id, kind, goal_id=goal_id
+                    )
                 return await self._observability.start_run(
-                    conversation_id, thread_id, "chat"
+                    conversation_id, thread_id, kind
                 )
             except Exception:
                 logger.warning("Starting run failed; continuing untracked", exc_info=True)
@@ -410,8 +457,9 @@ class ExecutionModule:
             id=uuid4(),
             conversation_id=conversation_id,
             thread_id=thread_id,
-            kind=RunKind.CHAT,
+            kind=RunKind(kind),
             status=RunStatus.RUNNING,
+            goal_id=goal_id,
             started_at=datetime.now(UTC),
         )
 
@@ -471,11 +519,14 @@ class ExecutionModule:
             ):
                 if isinstance(event, AskUserEvent):
                     stop_reason = "ask_user"
+                    self._ask_user_waits[run.conversation_id] = thread_id
                 elif isinstance(event, ConsentRequestedEvent):
                     stop_reason = "consent_requested"
                 encoded = encode_frame(event)
                 if encoded is None:
-                    logger.warning("Unhandled loop event: %s", type(event).__name__)
+                    logger.warning(
+                        "Unhandled loop event: %s", type(event).__name__
+                    )
                     continue
                 event_name, data = encoded
                 if isinstance(event, ResponseDoneEvent):
@@ -571,9 +622,7 @@ class ExecutionModule:
             ):
                 encoded = encode_frame(event)
                 if encoded is None:
-                    logger.warning(
-                        "Unhandled loop event: %s", type(event).__name__
-                    )
+                    logger.warning("Unhandled loop event: %s", type(event).__name__)
                     continue
                 event_name, data = encoded
                 if isinstance(event, ResponseDoneEvent):
@@ -642,6 +691,9 @@ class ExecutionModule:
         )
         await self._goal_repository.create(goal)
 
+        # The goal owns a hidden thread and a run from its first step (#287).
+        await self._open_goal_execution(goal)
+
         # Start the goal in the background. No "goal.created" event is
         # emitted here: this module subscribes to it, so emitting would
         # start the goal twice (once synchronously via handle_event while
@@ -649,6 +701,34 @@ class ExecutionModule:
         self._spawn_goal_task(goal)
 
         return goal
+
+    async def _open_goal_execution(self, goal: Goal) -> tuple[Thread, Run] | None:
+        """The hidden goal thread and its linked run (#287).
+
+        A goal's thread is reused across resumptions; an already running run
+        is reused so ``create_goal`` and the spawned task open one run, not two.
+        Returns None only when no thread repository is wired (legacy tests).
+        """
+        if self._thread_repository is None:
+            return None
+        thread = self._goal_threads.get(goal.id)
+        if thread is None:
+            conversation_id = await self._resolve_conversation_id()
+            thread = await ensure_goal_thread(self._thread_repository, conversation_id, goal)
+            self._goal_threads[goal.id] = thread
+        run = self._goal_runs.get(goal.id)
+        if (
+            run is not None
+            and str(run.status) == RunStatus.RUNNING.value
+            and run.thread_id == thread.id
+        ):
+            return thread, run
+        conversation_id = (
+            getattr(thread, "conversation_id", None) or await self._resolve_conversation_id()
+        )
+        run = await self._start_run(conversation_id, thread.id, "goal", goal_id=goal.id)
+        self._goal_runs[goal.id] = run
+        return thread, run
 
     async def get_goal(self, goal_id: UUID) -> Goal | None:
         """Get a goal by ID."""
@@ -724,16 +804,36 @@ class ExecutionModule:
         goal.started_at = time.time()
         await self._goal_repository.update(goal)
 
+        # The goal executes in its own hidden goal thread (#287), never in an
+        # anonymous session when a thread repository is wired.
+        execution = await self._open_goal_execution(goal)
+        thread = execution[0] if execution is not None else None
+        run = execution[1] if execution is not None else None
+        sink = _RunDebugSink(self._observability, run.id) if run is not None else None
+        run_context = (
+            RunContext(
+                conversation_id=run.conversation_id,
+                thread_id=thread.id,
+                run_id=run.id,
+            )
+            if execution is not None and thread is not None and run is not None
+            else None
+        )
+        started = time.monotonic()
+
         await self._emit_goal_event(goal_id, "started", {
             "description": description,
             "timestamp": goal.started_at,
         })
 
         try:
-            result = await self._agent_loop.run_goal(
-                goal_id=goal_id,
-                description=description,
+            result = await self._invoke_loop_run_goal(
+                goal_id,
+                description,
                 max_iterations=max_iterations,
+                session_id=thread.id if thread is not None else None,
+                run_context=run_context,
+                debug_sink=sink,
             )
 
             goal.status = GoalStatus.COMPLETED
@@ -750,6 +850,28 @@ class ExecutionModule:
             # Keep the terminal result so GET /goals/{id} can report the
             # actual message/iterations, not just the goal metadata.
             self._goal_results[goal_id] = result
+
+            elapsed = int(round((time.monotonic() - started) * 1000))
+            await self._finish_execution_run(
+                execution,
+                sink=sink,
+                status="completed" if result.success else "failed",
+                stop_reason="responded" if result.success else "error",
+                latency_ms=elapsed,
+                error=result.error,
+            )
+            await self._append_report_turn(
+                execution,
+                kind="goal",
+                title=(
+                    f"Goal completed: {goal.description}"
+                    if result.success
+                    else f"Goal failed: {goal.description}"
+                ),
+                body=result.message or result.error or "",
+                goal=goal,
+            )
+            self._goal_runs.pop(goal_id, None)
 
             return result
 
@@ -773,6 +895,24 @@ class ExecutionModule:
             )
             self._goal_results[goal_id] = result
 
+            elapsed = int(round((time.monotonic() - started) * 1000))
+            await self._finish_execution_run(
+                execution,
+                sink=sink,
+                status="failed",
+                stop_reason="max_iterations",
+                latency_ms=elapsed,
+                error="Max iterations exceeded",
+            )
+            await self._append_report_turn(
+                execution,
+                kind="goal",
+                title=f"Goal failed: {goal.description}",
+                body=result.message,
+                goal=goal,
+            )
+            self._goal_runs.pop(goal_id, None)
+
             return result
 
         except Exception as e:
@@ -795,7 +935,310 @@ class ExecutionModule:
             )
             self._goal_results[goal_id] = result
 
+            elapsed = int(round((time.monotonic() - started) * 1000))
+            await self._finish_execution_run(
+                execution,
+                sink=sink,
+                status="failed",
+                stop_reason="error",
+                latency_ms=elapsed,
+                error=str(e),
+            )
+            await self._append_report_turn(
+                execution,
+                kind="goal",
+                title=f"Goal failed: {goal.description}",
+                body=str(e),
+                goal=goal,
+            )
+            self._goal_runs.pop(goal_id, None)
+
             return result
+
+    async def _invoke_loop_run_goal(
+        self,
+        goal_id: UUID,
+        description: str,
+        *,
+        max_iterations: int | None = None,
+        session_id: UUID | None = None,
+        run_context: RunContext | None = None,
+        debug_sink: DebugSink | None = None,
+    ) -> GoalResult:
+        """Call ``agent_loop.run_goal`` passing only the kwargs it accepts."""
+        function = self._agent_loop.run_goal
+        kwargs: dict[str, Any] = {
+            "goal_id": goal_id,
+            "description": description,
+            "max_iterations": max_iterations,
+        }
+        extras = {
+            "session_id": session_id,
+            "run_context": run_context,
+            "debug_sink": debug_sink,
+        }
+        active = {key: value for key, value in extras.items() if value is not None}
+        if active:
+            parameters: Mapping[str, inspect.Parameter]
+            try:
+                parameters = inspect.signature(function).parameters
+            except (TypeError, ValueError):
+                parameters = {}
+            accepts_kwargs = not parameters or any(
+                parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()
+            )
+            for key, value in active.items():
+                if accepts_kwargs or key in parameters:
+                    kwargs[key] = value
+        return await function(**kwargs)
+
+    async def start_background_run(
+        self,
+        description: str = "",
+        *,
+        user_message: str | None = None,
+        max_iterations: int | None = None,
+        wait: bool = False,
+    ) -> Run:
+        """Start a background run in a hidden ``background`` thread (#287).
+
+        The run is linked to the conversation through its thread; its internal
+        transcript stays in the hidden thread and a terminal report turn is
+        appended to the ``main`` thread. Returns the started Run; with
+        ``wait=True`` the coroutine only returns after the run terminates.
+        """
+        if self._thread_repository is None:
+            raise RuntimeError("background runs require a thread repository")
+        text = (description or user_message or "").strip() or "Background task"
+        conversation_id = await self._resolve_conversation_id()
+        thread = await ensure_background_thread(self._thread_repository, conversation_id, text)
+        run = await self._start_run(conversation_id, thread.id, "background")
+        task = asyncio.create_task(
+            self._run_background_task(
+                thread,
+                run,
+                text,
+                max_iterations=max_iterations,
+            )
+        )
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+        if wait:
+            await task
+        return run
+
+    async def run_background(
+        self,
+        description: str = "",
+        *,
+        user_message: str | None = None,
+        max_iterations: int | None = None,
+    ) -> Run:
+        """Start a background run and await its terminal outcome (#287 seam)."""
+        return await self.start_background_run(
+            description,
+            user_message=user_message,
+            max_iterations=max_iterations,
+            wait=True,
+        )
+
+    async def _run_background_task(
+        self,
+        thread: Thread,
+        run: Run,
+        description: str,
+        *,
+        max_iterations: int | None = None,
+    ) -> None:
+        """Run the background work in its hidden thread, then report to main."""
+        sink = _RunDebugSink(self._observability, run.id)
+        run_context = RunContext(
+            conversation_id=run.conversation_id,
+            thread_id=thread.id,
+            run_id=run.id,
+        )
+        status = "completed"
+        stop_reason = "responded"
+        error: str | None = None
+        reply = ""
+        usage: dict[str, int] | None = None
+        latency_ms: int | None = None
+        started = time.monotonic()
+        try:
+            async for event in self.stream_chat(
+                thread.id,
+                description,
+                max_iterations=max_iterations,
+                stream=False,
+                trace_enabled=False,
+                run_context=run_context,
+                debug_sink=sink,
+            ):
+                if isinstance(event, AskUserEvent):
+                    stop_reason = "ask_user"
+                elif isinstance(event, ConsentRequestedEvent):
+                    stop_reason = "consent_requested"
+                elif isinstance(event, ErrorEvent):
+                    status = "failed"
+                    stop_reason = "error"
+                    error = event.error
+                    reply = reply or event.error or ""
+                elif isinstance(event, ResponseDoneEvent):
+                    if event.message:
+                        reply = event.message
+                    if event.usage is not None:
+                        usage = {
+                            "prompt_tokens": event.usage.prompt_tokens,
+                            "completion_tokens": event.usage.completion_tokens,
+                            "total_tokens": event.usage.total_tokens,
+                        }
+                    if event.latency_ms is not None:
+                        latency_ms = int(round(event.latency_ms))
+        except Exception as exc:
+            logger.exception("Background run %s failed", run.id)
+            status = "failed"
+            stop_reason = "error"
+            error = error or str(exc)
+            reply = reply or error
+        elapsed = int(round((time.monotonic() - started) * 1000))
+        await sink.flush()
+        await self._finish_run(
+            run.id,
+            status=status,
+            stop_reason=stop_reason,
+            usage=usage,
+            latency_ms=latency_ms if latency_ms is not None else elapsed,
+            error=error,
+        )
+        if status in ("completed", "failed"):
+            title = (
+                f"Background task completed: {description}"
+                if status == "completed"
+                else f"Background task failed: {description}"
+            )
+            await self._append_report_turn(
+                (thread, run),
+                kind="background",
+                title=title,
+                body=reply or error or "",
+            )
+
+    async def _finish_execution_run(
+        self,
+        execution: tuple[Thread, Run] | None,
+        *,
+        sink: _RunDebugSink | None = None,
+        status: str,
+        stop_reason: str | None = None,
+        usage: dict[str, int] | None = None,
+        latency_ms: int | None = None,
+        error: str | None = None,
+    ) -> None:
+        if execution is None:
+            return
+        _thread, run = execution
+        if sink is not None:
+            await sink.flush()
+        await self._finish_run(
+            run.id,
+            status=status,
+            stop_reason=stop_reason,
+            usage=usage,
+            latency_ms=latency_ms,
+            error=error,
+        )
+
+    def _report_message_store(self) -> Any | None:
+        if self._session_repository is not None:
+            return self._session_repository
+        if self._thread_repository is not None and callable(
+            getattr(self._thread_repository, "add_message", None)
+        ):
+            return self._thread_repository
+        loop_repository = getattr(self._agent_loop, "session_repository", None)
+        if loop_repository is None:
+            loop_repository = getattr(self._agent_loop, "_session_repository", None)
+        return loop_repository
+
+    async def _append_report_turn(
+        self,
+        execution: tuple[Thread, Run] | None,
+        *,
+        kind: str,
+        title: str,
+        body: str,
+        goal: Goal | None = None,
+    ) -> None:
+        """Append one assistant report turn to the main thread (#287).
+
+        The report carries the goal/thread/run ids for traceability and never
+        re-runs the loop or duplicates the original user message. Fail-open:
+        a missing store or persistence failure logs and never breaks the goal.
+        """
+        if execution is None or self._thread_repository is None:
+            return
+        thread, run = execution
+        conversation_id = (
+            getattr(thread, "conversation_id", None) or await self._resolve_conversation_id()
+        )
+        try:
+            main = await ensure_main_thread(self._thread_repository, conversation_id)
+        except Exception:
+            logger.warning(
+                "Resolving the main thread for the %s report failed",
+                kind,
+                exc_info=True,
+            )
+            return
+        store = self._report_message_store()
+        if store is None:
+            logger.warning("No message store is wired; skipping the %s report turn", kind)
+            return
+        content = self._format_report_turn(
+            title=title, body=body, thread=thread, run=run, goal=goal
+        )
+        try:
+            await store.add_message(
+                main.id,
+                MessageRole.ASSISTANT,
+                content,
+                run_id=run.id,
+            )
+        except TypeError as exc:
+            if "run_id" not in str(exc):
+                logger.warning("Appending the %s report turn failed", kind, exc_info=True)
+                return
+            try:
+                await store.add_message(main.id, MessageRole.ASSISTANT, content)
+            except Exception:
+                logger.warning(
+                    "Appending the %s report turn failed",
+                    kind,
+                    exc_info=True,
+                )
+        except Exception:
+            logger.warning("Appending the %s report turn failed", kind, exc_info=True)
+
+    @staticmethod
+    def _format_report_turn(
+        *,
+        title: str,
+        body: str,
+        thread: Thread,
+        run: Run,
+        goal: Goal | None = None,
+    ) -> str:
+        references: list[str] = []
+        if goal is not None:
+            references.append(f"goal_id={goal.id}")
+        references.append(f"thread_id={thread.id}")
+        references.append(f"run_id={run.id}")
+        lines = [title.strip() or "Report"]
+        body_text = (body or "").strip()
+        if body_text:
+            lines.extend(["", body_text])
+        lines.extend(["", "[" + " ".join(references) + "]"])
+        return "\n".join(lines)
 
     async def handle_event(self, event: Any) -> None:
         """

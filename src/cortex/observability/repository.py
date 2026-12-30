@@ -170,6 +170,30 @@ class PostgresRunRepository(RunRepository, DebugEventRepository):
                 return None
             return _row_to_run(row)
 
+    async def list_runs(
+        self,
+        thread_id: UUID | None = None,
+        *,
+        conversation_id: UUID | None = None,
+        limit: int = 50,
+    ) -> list[Run]:
+        """List runs newest first, optionally filtered by thread/conversation."""
+        async with DbSession() as db:
+            rows = await db.fetch(
+                f"""
+                SELECT {_RUN_COLUMNS}
+                FROM runs
+                WHERE ($1::uuid IS NULL OR thread_id = $1)
+                  AND ($2::uuid IS NULL OR conversation_id = $2)
+                ORDER BY created_at DESC, id DESC
+                LIMIT $3
+                """,
+                thread_id,
+                conversation_id,
+                limit,
+            )
+            return [_row_to_run(row) for row in rows]
+
     async def insert_debug_event(
         self,
         run_id: UUID,

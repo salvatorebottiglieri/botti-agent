@@ -277,22 +277,41 @@ class PostgresThreadRepository(ThreadRepository):
             return _row_to_conversation(row)
 
     async def create_thread(
-        self, conversation_id: UUID, *, kind: str, title: str = ""
+        self,
+        conversation_id: UUID,
+        *,
+        kind: str,
+        title: str = "",
+        metadata: dict[str, Any] | None = None,
     ) -> Thread:
         """Create an active hidden thread in the conversation."""
         kind_value = ThreadKind(kind).value
         async with DbSession() as db:
-            row = await db.fetchrow(
-                f"""
-                INSERT INTO sessions (conversation_id, state, kind, title)
-                VALUES ($1, $2, $3, $4)
-                RETURNING {_SESSION_COLUMNS}
-                """,
-                conversation_id,
-                SessionState.ACTIVE.value,
-                kind_value,
-                title,
-            )
+            if metadata is not None:
+                row = await db.fetchrow(
+                    f"""
+                    INSERT INTO sessions (conversation_id, state, kind, title, metadata)
+                    VALUES ($1, $2, $3, $4, $5)
+                    RETURNING {_SESSION_COLUMNS}
+                    """,
+                    conversation_id,
+                    SessionState.ACTIVE.value,
+                    kind_value,
+                    title,
+                    metadata,
+                )
+            else:
+                row = await db.fetchrow(
+                    f"""
+                    INSERT INTO sessions (conversation_id, state, kind, title)
+                    VALUES ($1, $2, $3, $4)
+                    RETURNING {_SESSION_COLUMNS}
+                    """,
+                    conversation_id,
+                    SessionState.ACTIVE.value,
+                    kind_value,
+                    title,
+                )
             return _row_to_session(row)
 
     async def conversation_turns(
@@ -523,6 +542,62 @@ class PostgresThreadRepository(ThreadRepository):
             if row is None:
                 return None
             return _row_to_session(row)
+
+    async def add_message(
+        self,
+        session_id: UUID,
+        role: MessageRole,
+        content: str,
+        tool_calls: list[dict[str, Any]] | None = None,
+        tool_call_id: str | None = None,
+        run_id: UUID | None = None,
+    ) -> Message:
+        """Persist one message in a thread and return the stored row."""
+        async with DbSession() as db:
+            row = await db.fetchrow(
+                f"""
+                INSERT INTO messages (session_id, role, content, tool_calls, tool_call_id, run_id)
+                VALUES ($1, $2, $3, $4, $5, $6)
+                RETURNING {_MESSAGE_COLUMNS}
+                """,
+                session_id,
+                role.value,
+                content,
+                tool_calls,
+                tool_call_id,
+                run_id,
+            )
+            await db.execute(
+                "UPDATE sessions SET last_activity_at = $1 WHERE id = $2",
+                datetime.now(UTC),
+                session_id,
+            )
+            return _row_to_message(row)
+
+    async def latest_run_id(self, thread_id: UUID) -> UUID | None:
+        """Return the newest message run id of a thread, or None."""
+        async with DbSession() as db:
+            row = await db.fetchrow(
+                """
+                SELECT run_id
+                FROM messages
+                WHERE session_id = $1 AND run_id IS NOT NULL
+                ORDER BY created_at DESC, id DESC
+                LIMIT 1
+                """,
+                thread_id,
+            )
+            if row is None:
+                return None
+            value = _field(row, "run_id")
+            if isinstance(value, UUID):
+                return value
+            if isinstance(value, str):
+                try:
+                    return UUID(value)
+                except ValueError:
+                    return None
+            return None
 
     async def update_summary(
         self,

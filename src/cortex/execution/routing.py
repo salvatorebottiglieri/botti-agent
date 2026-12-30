@@ -1,10 +1,12 @@
-"""Thread routing for sessionless messages (#286).
+"""Thread routing for sessionless messages (#286/#287).
 
 Order (Q5=A, #287 adds the consent/ask_user deterministic rules first):
-1. deterministic default: the conversation's ``main`` thread;
-2. the injected small topic-router seam may reuse an existing topic thread or
+1. an answerable pending consent + a consent answer routes to the owning thread;
+2. an ask_user reply routes to the thread whose latest run waits on ask_user;
+3. deterministic default: the conversation's ``main`` thread;
+4. the injected small topic-router seam may reuse an existing topic thread or
    create a new titled topic thread;
-3. any router failure/unavailable result falls back to ``main`` and marks the
+5. any router failure/unavailable result falls back to ``main`` and marks the
    decision degraded.
 
 Every decision carries source/target thread and reason; the execution layer
@@ -15,11 +17,14 @@ from __future__ import annotations
 
 import inspect
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+from datetime import datetime
+from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 from uuid import UUID
 
 from cortex.sessions import ThreadKind
+from cortex.shared.access import parse_consent_reply
 
 if TYPE_CHECKING:
     from cortex.agentic.consent import ConsentGate
@@ -111,6 +116,8 @@ class ThreadRouter:
         thread_repository: ThreadRepository | None = None,
         consent_gate: ConsentGate | None = None,
         topic_router: Any | None = None,
+        run_repository: Any | None = None,
+        ask_user_waits: dict[UUID, UUID] | None = None,
     ) -> None:
         repository = threads or thread_repository
         if repository is None:
@@ -118,6 +125,8 @@ class ThreadRouter:
         self._threads = repository
         self._consent_gate = consent_gate
         self._topic_router = topic_router
+        self._run_repository = run_repository
+        self._ask_user_waits = ask_user_waits
 
     async def route(
         self, conversation_id: UUID, user_message: str
@@ -128,6 +137,8 @@ class ThreadRouter:
             self._consent_gate,
             self._threads,
             self._topic_router,
+            run_repository=self._run_repository,
+            ask_user_waits=self._ask_user_waits,
         )
 
     async def route_sessionless_message(
@@ -143,18 +154,18 @@ async def route_sessionless_message(
     consent_gate: ConsentGate | None,
     threads: ThreadRepository,
     topic_router: Any | None,
+    *,
+    run_repository: Any | None = None,
+    ask_user_waits: dict[UUID, UUID] | None = None,
 ) -> RoutingDecision:
     """Resolve the hidden thread for a sessionless message (deterministic-first).
 
-    Consent/ask_user deterministic routing is added in #287; #286 routes all
-    interactive chat to ``main`` unless the injected topic router chooses a
-    topic, and always falls back to ``main`` on any router failure.
+    Consent/ask_user waits are checked before the deterministic main default
+    and the injected topic router; any router failure still falls back to main.
     """
-    _ = consent_gate  # deterministic consent/ask_user routing lands in #287
-
     try:
-        interactive = list(
-            await threads.list_interactive_threads(conversation_id)
+        interactive = _interactive_only(
+            list(await threads.list_interactive_threads(conversation_id))
         )
     except Exception as exc:
         logger.warning(
@@ -169,8 +180,7 @@ async def route_sessionless_message(
             interactive = [
                 thread
                 for thread in all_threads
-                if str(thread.kind) in ("main", "topic", "legacy")
-                and str(thread.state) != "ended"
+                if str(thread.kind) in ("main", "topic", "legacy") and str(thread.state) != "ended"
             ]
         except Exception:
             interactive = []
@@ -206,6 +216,40 @@ async def route_sessionless_message(
             reason="thread_list_failed_fallback_main",
             created_thread=True,
             degraded=True,
+        )
+
+    main_existing = next(
+        (thread for thread in interactive if str(thread.kind) == ThreadKind.MAIN.value),
+        None,
+    )
+
+    # Rule 1: a consent answer routes to the thread holding the answerable
+    # pending consent, before any topic logic.
+    if consent_gate is not None and parse_consent_reply(user_message) is not None:
+        owner = _find_consent_thread_in(interactive, consent_gate)
+        if owner is not None:
+            return RoutingDecision(
+                conversation_id=conversation_id,
+                source_thread_id=(main_existing.id if main_existing is not None else owner.id),
+                target_thread=owner,
+                reason="pending_consent",
+            )
+
+    # Rule 2: an answer to a question routes to the interactive thread whose
+    # latest run is waiting on ask_user (and was not answered by a newer run).
+    waiting = await find_ask_user_thread(
+        conversation_id,
+        threads,
+        run_repository=run_repository,
+        ask_user_waits=ask_user_waits,
+        threads_list=interactive,
+    )
+    if waiting is not None:
+        return RoutingDecision(
+            conversation_id=conversation_id,
+            source_thread_id=(main_existing.id if main_existing is not None else waiting.id),
+            target_thread=waiting,
+            reason="ask_user_waiting",
         )
 
     main, created_main = await _ensure_main_thread(conversation_id, threads, interactive)
@@ -267,6 +311,287 @@ async def route_sessionless_message(
             degraded=True,
         )
     return resolved
+
+
+async def ensure_main_thread(
+    threads: ThreadRepository,
+    conversation_id: UUID,
+) -> Thread:
+    """Return the conversation's visible main thread, creating it if absent."""
+    interactive = await _list_interactive_threads(threads, conversation_id)
+    main, _created = await _ensure_main_thread(conversation_id, threads, interactive)
+    return main
+
+
+async def ensure_goal_thread(
+    threads: ThreadRepository,
+    conversation_id: UUID,
+    goal: Any,
+) -> Thread:
+    """The hidden ``goal`` thread a goal runs in (#287).
+
+    Found again by the goal's id when the thread metadata carries it, else by
+    the goal's derived title among the conversation's hidden goal threads, so a
+    resumed goal keeps its thread; otherwise a new active goal thread is created.
+    """
+    description = str(getattr(goal, "description", "") or "").strip()
+    title = description or "Goal"
+    goal_id = getattr(goal, "id", None)
+    finder = getattr(threads, "find_thread_by_goal", None)
+    if callable(finder) and goal_id is not None:
+        try:
+            existing = finder(conversation_id, goal_id)
+            if inspect.isawaitable(existing):
+                existing = await existing
+            if existing is not None:
+                return cast("Thread", existing)
+        except Exception as exc:
+            logger.warning("Finding the goal thread for goal %s failed: %r", goal_id, exc)
+    for thread in await _list_all_threads(threads, conversation_id):
+        if str(thread.kind) != ThreadKind.GOAL.value:
+            continue
+        metadata = getattr(thread, "metadata", None) or {}
+        stored_goal = metadata.get("goal_id") if isinstance(metadata, dict) else None
+        if goal_id is not None and stored_goal is not None:
+            if str(stored_goal) == str(goal_id):
+                return thread
+    create_kwargs: dict[str, Any] = {
+        "kind": ThreadKind.GOAL.value,
+        "title": title,
+    }
+    metadata_payload = {"goal_id": str(goal_id)} if goal_id is not None else None
+    if metadata_payload is not None:
+        parameters: Mapping[str, inspect.Parameter]
+        try:
+            parameters = inspect.signature(threads.create_thread).parameters
+        except (TypeError, ValueError):
+            parameters = {}
+        if "metadata" in parameters or any(
+            parameter.kind is inspect.Parameter.VAR_KEYWORD
+            for parameter in parameters.values()
+        ):
+            create_kwargs["metadata"] = metadata_payload
+    created = await threads.create_thread(conversation_id, **create_kwargs)
+    if created is None:
+        raise RuntimeError("goal thread creation returned no thread")
+    if metadata_payload is not None:
+        thread_metadata = getattr(created, "metadata", None)
+        if isinstance(thread_metadata, dict):
+            thread_metadata.setdefault("goal_id", metadata_payload["goal_id"])
+    return created
+
+
+async def ensure_background_thread(
+    threads: ThreadRepository,
+    conversation_id: UUID,
+    description: str,
+) -> Thread:
+    """The hidden ``background`` thread for one background run (#287)."""
+    title = str(description or "").strip() or "Background task"
+    created = await threads.create_thread(
+        conversation_id, kind=ThreadKind.BACKGROUND.value, title=title
+    )
+    if created is None:
+        raise RuntimeError("background thread creation returned no thread")
+    return created
+
+
+async def find_consent_thread(
+    conversation_id: UUID,
+    threads: ThreadRepository,
+    consent_gate: ConsentGate,
+) -> Thread | None:
+    """The interactive thread holding the answerable pending consent.
+
+    When several threads have an answerable pending, the one with the earliest
+    ``expires_at`` wins (the human has least time left to answer it).
+    """
+    interactive = await _list_interactive_threads(threads, conversation_id)
+    return _find_consent_thread_in(interactive, consent_gate)
+
+
+def _find_consent_thread_in(interactive: list[Thread], consent_gate: ConsentGate) -> Thread | None:
+    earliest: tuple[float, Thread] | None = None
+    for thread in interactive:
+        try:
+            pending = consent_gate.pending_consent(thread.id)
+        except Exception as exc:
+            logger.warning("Reading pending consent for thread %s failed: %r", thread.id, exc)
+            continue
+        if pending is None:
+            continue
+        expires = getattr(pending, "expires_at", None)
+        expires_at = float(expires) if expires is not None else float("inf")
+        if earliest is None or expires_at < earliest[0]:
+            earliest = (expires_at, thread)
+    return None if earliest is None else earliest[1]
+
+
+async def find_ask_user_thread(
+    conversation_id: UUID,
+    threads: ThreadRepository,
+    *,
+    run_repository: Any | None = None,
+    ask_user_waits: dict[UUID, UUID] | None = None,
+    threads_list: list[Thread] | None = None,
+) -> Thread | None:
+    """The interactive thread whose latest run is waiting on ``ask_user``.
+
+    The latest run per interactive thread is read from an injected run
+    repository when available (or from a thread repository that exposes runs),
+    with the execution module's in-process wait map as a fast local source.
+    A newer run (e.g. after the reply was answered) replaces the wait.
+    """
+    interactive = (
+        list(threads_list)
+        if threads_list is not None
+        else await _list_interactive_threads(threads, conversation_id)
+    )
+    by_id = {thread.id: thread for thread in interactive}
+
+    # The in-process wait map is cleared as soon as its reply is routed, so a
+    # present entry is authoritative when the thread is interactive.
+    if ask_user_waits:
+        waiting_id = ask_user_waits.get(conversation_id)
+        if waiting_id is not None and waiting_id in by_id:
+            return by_id[waiting_id]
+
+    waiting: list[tuple[float, Thread]] = []
+    for thread in interactive:
+        latest = await _latest_run_for_thread(run_repository, threads, thread.id)
+        if latest is not None:
+            if _is_ask_user_wait(latest):
+                waiting.append((_run_sort_key(latest), thread))
+            continue
+        metadata = getattr(thread, "metadata", None) or {}
+        if isinstance(metadata, dict) and (
+            metadata.get("awaiting") == "ask_user"
+            or metadata.get("stop_reason") == "ask_user"
+            or metadata.get("awaiting_ask_user") is True
+        ):
+            waiting.append((_thread_activity_key(thread), thread))
+    if not waiting:
+        return None
+    return max(waiting, key=lambda item: item[0])[1]
+
+
+async def _latest_run_for_thread(
+    run_repository: Any | None,
+    threads: ThreadRepository,
+    thread_id: UUID,
+) -> Any | None:
+    sources: list[Any] = [source for source in (run_repository, threads) if source is not None]
+    for source in sources:
+        for name in ("latest_run_for_thread", "latest_run", "get_latest_run"):
+            method = getattr(source, name, None)
+            if not callable(method):
+                continue
+            try:
+                result = method(thread_id)
+                if inspect.isawaitable(result):
+                    result = await result
+            except Exception as exc:
+                logger.warning("Reading latest run for thread %s failed: %r", thread_id, exc)
+                continue
+            if result is not None:
+                return result
+        for name in ("list_runs_for_thread", "list_runs"):
+            method = getattr(source, name, None)
+            if not callable(method):
+                continue
+            runs: Any = None
+            try:
+                runs = method(thread_id)
+                if inspect.isawaitable(runs):
+                    runs = await runs
+            except TypeError:
+                try:
+                    runs = method(thread_id=thread_id)
+                    if inspect.isawaitable(runs):
+                        runs = await runs
+                except Exception as exc:
+                    logger.warning("Listing runs for thread %s failed: %r", thread_id, exc)
+                    continue
+            except Exception as exc:
+                logger.warning("Listing runs for thread %s failed: %r", thread_id, exc)
+                continue
+            values = list(runs or [])
+            if values:
+                return max(values, key=_run_sort_key)
+    return None
+
+
+def _is_ask_user_wait(run: Any) -> bool:
+    if str(getattr(run, "stop_reason", "") or "") == "ask_user":
+        return True
+    if str(getattr(run, "status", "") or "") in ("waiting_user", "ask_user"):
+        return True
+    metadata = getattr(run, "metadata", None) or {}
+    return isinstance(metadata, dict) and (
+        metadata.get("awaiting") == "ask_user" or metadata.get("stop_reason") == "ask_user"
+    )
+
+
+def _run_sort_key(run: Any) -> float:
+    for attribute in ("created_at", "started_at"):
+        value = getattr(run, attribute, None)
+        if isinstance(value, datetime):
+            return value.timestamp()
+        if isinstance(value, int | float) and not isinstance(value, bool):
+            return float(value)
+    return 0.0
+
+
+def _thread_activity_key(thread: Any) -> float:
+    for attribute in ("last_activity_at", "created_at"):
+        value = getattr(thread, attribute, None)
+        if isinstance(value, datetime):
+            return value.timestamp()
+        if isinstance(value, int | float) and not isinstance(value, bool):
+            return float(value)
+    return 0.0
+
+
+def _interactive_only(threads: list[Thread]) -> list[Thread]:
+    """Keep the visible, non-ended interactive kinds (main/topic/legacy)."""
+    return [
+        thread
+        for thread in threads
+        if str(getattr(thread, "kind", "legacy")) in ("main", "topic", "legacy")
+        and str(getattr(thread, "state", "active")) != "ended"
+    ]
+
+
+async def _list_interactive_threads(
+    threads: ThreadRepository, conversation_id: UUID
+) -> list[Thread]:
+    try:
+        return _interactive_only(
+            list(await threads.list_interactive_threads(conversation_id))
+        )
+    except Exception as exc:
+        logger.warning(
+            "Listing interactive threads for conversation %s failed: %r",
+            conversation_id,
+            exc,
+        )
+    try:
+        all_threads = list(await threads.list_threads(conversation_id))
+    except Exception:
+        return []
+    return _interactive_only(all_threads)
+
+
+async def _list_all_threads(threads: ThreadRepository, conversation_id: UUID) -> list[Thread]:
+    try:
+        return list(await threads.list_threads(conversation_id))
+    except Exception as exc:
+        logger.warning(
+            "Listing all threads for conversation %s failed: %r",
+            conversation_id,
+            exc,
+        )
+        return []
 
 
 async def _ensure_main_thread(

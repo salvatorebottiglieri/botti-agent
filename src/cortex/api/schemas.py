@@ -159,6 +159,19 @@ class ConversationPageResponse(BaseModel):
     next_before: datetime | None = None
 
 
+class ConversationPendingConsent(BaseModel):
+    """The answerable pending consent across the conversation's threads."""
+
+    conversation_id: UUID
+    thread_id: UUID
+    session_id: UUID
+    run_id: UUID | None = None
+    tool_name: str
+    tool_call_id: str
+    question: str
+    options: list[str]
+
+
 # ─── Goal Schemas ─────────────────────────────────────────────────────────────
 
 

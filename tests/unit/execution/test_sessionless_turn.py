@@ -409,3 +409,71 @@ async def test_sessionless_turn_survives_a_raising_observability_service():
     assert [frame.event for frame in frames] == ["turn", "text", "done"]
     assert frames[-1].data["final_message"] == "ok"
     assert UUID(frames[0].data["run_id"])
+
+
+@pytest.mark.asyncio
+async def test_ask_user_reply_routes_to_waiting_thread_then_the_wait_clears():
+    from cortex.shared.loop_events import AskUserEvent
+
+    main = _main_thread()
+    topic = Session(
+        id=uuid4(),
+        conversation_id=DEFAULT_CONVERSATION_ID,
+        kind=ThreadKind.TOPIC,
+        title="Planning",
+        state=SessionState.ACTIVE,
+    )
+    threads = FakeThreadRepository([main, topic])
+
+    class SwitchRouter:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+
+        async def route(self, conversation_id, user_message, threads):
+            self.calls.append(user_message)
+            if len(self.calls) == 1:
+                return TopicDecision(thread_id=topic.id, reason="topic_match")
+            return TopicDecision(thread_id=main.id, reason="router_prefers_main")
+
+    router = SwitchRouter()
+    loop = ScriptedLoop(
+        [
+            AskUserEvent(topic.id, question="Which option?", options=["A", "B"]),
+            ResponseDoneEvent(
+                topic.id,
+                message="Which option?",
+                tools_used=[],
+                iterations=1,
+            ),
+        ]
+    )
+    module, _observability, run_repository = _module(loop, threads, topic_router=router)
+
+    first = await module.start_sessionless_turn(user_message="help me choose")
+    first_frames = [frame async for frame in first.frames]
+    assert first_frames[0].data["thread_id"] == str(topic.id)
+    assert [f.event for f in first_frames] == ["turn", "ask_user", "done"]
+    first_run = await run_repository.get_run(UUID(first_frames[0].data["run_id"]))
+    assert first_run is not None
+    assert first_run.stop_reason == "ask_user"
+    assert first_run.status == RunStatus.COMPLETED
+
+    # The reply routes to the waiting thread, even though the router prefers main.
+    loop.events = [
+        ResponseDoneEvent(topic.id, message="Option A it is", tools_used=[], iterations=1)
+    ]
+    second = await module.start_sessionless_turn(user_message="Option A")
+    second_frames = [frame async for frame in second.frames]
+    assert second_frames[0].data["thread_id"] == str(topic.id)
+    second_run = await run_repository.get_run(UUID(second_frames[0].data["run_id"]))
+    assert second_run is not None
+    routed = (await run_repository.list_debug_events(second_run.id))[0]
+    assert routed.event_type == "thread_routed"
+    assert "ask_user" in routed.payload["reason"]
+    assert routed.payload["target_thread_id"] == str(topic.id)
+
+    # The wait was consumed: a later message follows normal routing again.
+    loop.events = [ResponseDoneEvent(main.id, message="Fresh turn", tools_used=[], iterations=1)]
+    third = await module.start_sessionless_turn(user_message="new topic please")
+    third_frames = [frame async for frame in third.frames]
+    assert third_frames[0].data["thread_id"] == str(main.id)

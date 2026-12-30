@@ -89,7 +89,12 @@ class ThreadRepository(ABC):
 
     @abstractmethod
     async def create_thread(
-        self, conversation_id: UUID, *, kind: str, title: str = ""
+        self,
+        conversation_id: UUID,
+        *,
+        kind: str,
+        title: str = "",
+        metadata: dict[str, Any] | None = None,
     ) -> Thread:
         """Create a hidden thread linked to the conversation."""
         ...
@@ -136,6 +141,30 @@ class ThreadRepository(ABC):
         background threads (their summaries only, never their transcripts).
         """
         return await self.list_interactive_threads(conversation_id)
+
+    async def add_message(
+        self,
+        session_id: UUID,
+        role: MessageRole,
+        content: str,
+        tool_calls: list[dict[str, Any]] | None = None,
+        tool_call_id: str | None = None,
+        run_id: UUID | None = None,
+    ) -> Message | None:
+        """Persist one message in a thread (the main-thread report turn).
+
+        Defaults to None so a read-only test fake stays source-compatible;
+        Postgres stores the row in the same ``messages`` table.
+        """
+        return None
+
+    async def latest_run_id(self, thread_id: UUID) -> UUID | None:
+        """The newest message's run id for a thread, or None when absent.
+
+        Used to name the run behind a conversation pending consent; the
+        default keeps read-only fakes source-compatible.
+        """
+        return None
 
     async def update_summary(
         self,

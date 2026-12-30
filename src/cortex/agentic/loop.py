@@ -86,6 +86,11 @@ class AgentLoop:
         self._notices = notices
         self._consent_gate = consent_gate
 
+    @property
+    def session_repository(self) -> SessionRepository | None:
+        """The injected session store, for the execution layer's report turn."""
+        return self._session_repository
+
     async def run_chat(
         self,
         session_id: UUID,
@@ -671,6 +676,9 @@ class AgentLoop:
         description: str,
         *,
         max_iterations: int | None = None,
+        session_id: UUID | None = None,
+        run_context: RunContext | None = None,
+        debug_sink: DebugSink | None = None,
     ) -> GoalResult:
         """
         Run loop for goal mode.
@@ -682,6 +690,10 @@ class AgentLoop:
             goal_id: Unique goal identifier
             description: Goal description
             max_iterations: Optional override
+            session_id: The hidden goal thread to execute in (#287); when
+                omitted the legacy anonymous session path stays unchanged.
+            run_context: Optional sessionless run identifiers.
+            debug_sink: Optional structural debug sink.
 
         Returns:
             GoalResult with completion status
@@ -692,23 +704,40 @@ class AgentLoop:
         max_iters = max_iterations or self._max_goal_iterations
         iterations = 0
         steps_completed: list[str] = []
-        session_id = uuid4()  # Create session for goal
+        provided_thread = session_id is not None
+        if session_id is None:
+            session_id = uuid4()  # Create session for goal
 
-        # Persist a real session when a repository is wired, so tool
-        # results feed back into context across iterations (mirrors chat).
-        if self._session_repository is not None:
+        # A provided thread is the goal's hidden thread (#287): use it as-is.
+        # Without one, persist a real anonymous session when a repository is
+        # wired so tool results feed back into context across iterations.
+        if not provided_thread and self._session_repository is not None:
             session = await self._session_repository.create()
             await self._session_repository.update_state(session.id, SessionState.ACTIVE)
             session_id = session.id
 
+        run_id = run_context.run_id if run_context is not None else None
+        if provided_thread:
+            await self._add_message(
+                session_id,
+                MessageRole.USER,
+                description,
+                run_id=run_id,
+            )
+
         while iterations < max_iters:
             # 1. Context
-            context = await self._context_builder.build(
-                session_id=session_id,
-                user_message=description,
-                mode=Mode.GOAL,
-                goal_id=goal_id,
-            )
+            build_kwargs: dict[str, Any] = {
+                "session_id": session_id,
+                "user_message": description,
+                "mode": Mode.GOAL,
+                "goal_id": goal_id,
+            }
+            if run_context is not None:
+                build_kwargs["run_context"] = run_context
+            if debug_sink is not None:
+                build_kwargs["debug_sink"] = debug_sink
+            context = await self._context_builder.build(**build_kwargs)
 
             # 2. Think
             decision = await self._reasoner.reason(context)
@@ -717,10 +746,18 @@ class AgentLoop:
             match decision.decision_type:
                 case DecisionType.RESPOND:
                     # Goal complete; ExecutionModule emits the terminal event.
+                    result_message = decision.text or "Goal completed"
+                    if provided_thread:
+                        await self._add_message(
+                            session_id,
+                            MessageRole.ASSISTANT,
+                            result_message,
+                            run_id=run_id,
+                        )
                     return GoalResult(
                         goal_id=goal_id,
                         success=True,
-                        message=decision.text or "Goal completed",
+                        message=result_message,
                         iterations=iterations,
                         steps_completed=steps_completed,
                     )
@@ -731,7 +768,7 @@ class AgentLoop:
                         # Persist the assistant's tool-call decision before the
                         # tool messages that answer them (same shape as chat).
                         if self._session_repository is not None:
-                            await self._session_repository.add_message(
+                            await self._add_message(
                                 session_id,
                                 MessageRole.ASSISTANT,
                                 "",
@@ -743,6 +780,7 @@ class AgentLoop:
                                     }
                                     for call in decision.tool_calls
                                 ],
+                                run_id=run_id,
                             )
 
                         for call in decision.tool_calls:
@@ -756,7 +794,7 @@ class AgentLoop:
                         # next context build sees them.
                         if self._session_repository is not None:
                             for call, result in zip(decision.tool_calls, results):
-                                await self._session_repository.add_message(
+                                await self._add_message(
                                     session_id,
                                     MessageRole.TOOL_RESULT,
                                     (
@@ -765,6 +803,7 @@ class AgentLoop:
                                         else f"Error: {result.error}"
                                     ),
                                     tool_call_id=call.id,
+                                    run_id=run_id,
                                 )
 
                         # Track steps
