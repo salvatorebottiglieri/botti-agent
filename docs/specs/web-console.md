@@ -7,11 +7,12 @@ tracker: #290
 
 # Cortex web console — desktop-first conversation with a read-only debug panel
 
-> Tracker: issue #290, epic #280. Phase 1 design. The owner decisions Q1–Q6 are **open** in
-> `## Design answers`; the plan, review level and design answers await the owner's dated quoted
-> answer and the signed `Design answers` gate. Epic decisions already taken (#280, 2026-12-29):
-> one continuous conversation, hidden threads/runs, desktop-first web app + Flutter mobile,
-> debug panel, later voice/project tools.
+> Tracker: issue #290, epic #280. Phase 1 design. The owner answered Q1–Q6 and approved the
+> phase plan and the `high` review level on 2026-12-30 (`Accetta tutte le raccomandate
+> (Recommended)`, option A for each question); the `Design answers` gate signature in
+> `## Approvals` is applied by the owner's password through the signing tool. Epic decisions
+> already taken (#280, 2026-12-29): one continuous conversation, hidden threads/runs,
+> desktop-first web app + Flutter mobile, debug panel, later voice/project tools.
 
 ## Phase plan
 
@@ -24,8 +25,7 @@ tracker: #290
 | 5 · Program design | run | frontend routes/components/state shapes, token CSS contract, voice seam and any server mount/auth change; `docs/design/web-console.md` under the `Design` gate | — | — |
 | 6 · Implement-loop | run | — | — | ui |
 
-Approved: pending — the owner's answer in chat (with the phase plan and Q1–Q6) is required; the
-line is filled with the date and the quoted answer after that, never fabricated.
+Approved: 2026-12-30, owner in chat — "Accetta tutte le raccomandate (Recommended)"
 
 ## Review level
 
@@ -37,7 +37,7 @@ line is filled with the date and the quoted answer after that, never fabricated.
 | Tickets | 4 |
 | Suggested | high — read paths: .github/workflows/ci.yml, .scratch/product-review/web-console/, docs/design/web-console.md, docs/specs/web-console.md, mobile/lib/design/tokens.dart, src/cortex/api/, src/cortex/api/static/, tests/, web/; stored data: no; public surface: yes; tickets: 4; not med because public surface: yes |
 | Decision | high |
-| Approved | pending — the owner's dated quoted answer in chat is required |
+| Approved | 2026-12-30, owner in chat — "Accetta tutte le raccomandate (Recommended)" |
 
 ## Problem Statement
 
@@ -581,18 +581,20 @@ stateDiagram-v2
 
 ## Design answers
 
-The owner decisions Q1–Q6 are **open**; every row's Answer is pending the owner's dated quoted
-answer in chat. The `## Design answers` gate is gated by default and is signed through the owner's
-password (desk window, `wf_approve` or `wf.py approve`); no signature is fabricated here.
+The owner answered Q1–Q6 in chat on 2026-12-30 with
+`"Accetta tutte le raccomandate (Recommended)"`: every question resolves to option A (the
+recommended option). The `## Design answers` gate is gated by default and is signed through the
+owner's password (desk window, `wf_approve` or `wf.py approve`); the signature row is written by
+the approval tool and is not fabricated here.
 
 | # | Question | Options | Recommendation | Answer |
 |---|---|---|---|---|
-| Q1 | Which web stack should the console use? | A) Dedicated SPA: Vite + TypeScript + React, no third-party UI kit, CSS tokens mirrored from `tokens.dart`, built assets committed under `src/cortex/api/static/console/`. B) Dedicated SPA with a lighter framework (Svelte 5 / Preact / vanilla ES modules), no UI kit. C) Flutter web reusing `mobile/` widgets and `tokens.dart`, built with `flutter build web` and served by FastAPI. | A — native DOM accessibility/keyboard/text selection/tables suit a chat + debug panel; Flutter web costs a heavy runtime and awkward JSON/tables; no-build vanilla becomes fragile for streaming + debug state. Trade-off: new Node toolchain and a token mirror pinned by a contract test. | Pending — owner answer required |
-| Q2 | Where is the console served and how does browser auth work? | A) Served by the existing FastAPI app at `/console` (static bundle under `src/cortex/api/static/console/`); auth = existing bearer token entered once and stored in `localStorage` (`cortex.console.token`), sent as `Authorization: Bearer`; `/ui` and `/admin` untouched. B) Same serving, plus a cookie session: `POST /auth/session` exchanges the bearer token for an HttpOnly SameSite=Strict cookie, `DELETE /auth/session` logs out, auth accepts cookie or bearer, CSRF header on mutations. C) Separate static host/origin (nginx/caddy) with a configured API base URL and CORS tightened from `*`. | A now — no new auth surface, same model as `/ui` and `/admin`, single-owner bearer unchanged; mitigations CSP + no untrusted innerHTML + Forget-token + HTTPS recommendation. B is the stronger upgrade if the console is exposed beyond loopback/LAN and would be a tracked follow-up. | Pending — owner answer required |
-| Q3 | What is the visual direction and how do the design tokens evolve? | A) Adopt the mobile warm palette as the single identity (`#12100F` canvas, `#1B1817` surface, `#E0867B` accent, etc.), dark-first with a light ramp from the same roles, mirrored in CSS from `tokens.dart` and pinned by a contract test. B) Keep the existing web cool palette (`#0b0e13`, teal `#5eead4`) for the console; mobile stays warm. C) New palette for the console only; migrate mobile later. | A — one product identity across web and Android; "wow but professional" = warm graphite workspace, salmon accent only for Cortex's presence, hairline borders/surface contrast instead of glows, strict type scale, ~760 px reading column, restrained motion (150–240 ms, 3.8 s mascot breath) disabled under reduced motion, and an instrument-like dense debug panel. | Pending — owner answer required |
-| Q4 | Where does the debug panel live and what does it show by default? | A) Separate route `/console/debug` with deep links (`/console/debug/threads/:id?run=:runId`), reached from the left rail and a small inspect affordance on turns; chat clean by default (only non-main provenance badge + subtle hidden-activity chip). B) Dockable right-side drawer beside the chat with the same views. C) Full debug page plus always-visible debug strip (thread/run ids, tokens, latency) on every turn. | A — keeps the single conversation calm while making every thread/run/event one click away; threads sorted last_activity desc, all kinds by default, limit 50 + load older; run timeline shows all 12 event types with typed summaries + raw JSON payload viewer, event-type/text filters, live tail on `after_seq`/`next_after_seq` only while `running`, retention notice, strictly read-only. | Pending — owner answer required |
-| Q5 | What testing/CI tooling and build delivery does the console use? | A) Vitest + Testing Library (jsdom), `tsc --noEmit`, built bundle committed under `src/cortex/api/static/console/`, new CI job `web` (Node 22: install, typecheck, tests, build, `git diff --exit-code`), plus the dependency-free CDP demo `tests/app/demo/web-console.mjs`. B) No Node in CI: hand-written vanilla ES modules served as-is, tested by Python static-contract tests + the CDP demo. C) Multi-stage Node build inside the Docker image (assets not committed), Python CI unchanged. | A — fast unit feedback, committed build keeps Docker Python-only and runnable with `uv run`, the diff check prevents served-bundle drift, the CDP demo adds no dependencies. Trade-off: one more CI job and lockfile. | Pending — owner answer required |
-| Q6 | How is the voice entry point reserved in the shell? | A) Visible but disabled call button in the top bar (accessible label "Voice call — coming with the voice workstream"), a `VoiceSlot` seam and an unlinked `/console/voice` placeholder; no mic permission, no network call. B) Hidden behind an off-by-default flag (`?voice=1` or build flag) until the voice feature ships. C) Nothing visible; only a design note naming where the button will go. | A — reserves the affordance honestly without pretending it works; phase 2 mockup shows it; trivially enabled later. | Pending — owner answer required |
+| Q1 | Which web stack should the console use? | A) Dedicated SPA: Vite + TypeScript + React, no third-party UI kit, CSS tokens mirrored from `tokens.dart`, built assets committed under `src/cortex/api/static/console/`. B) Dedicated SPA with a lighter framework (Svelte 5 / Preact / vanilla ES modules), no UI kit. C) Flutter web reusing `mobile/` widgets and `tokens.dart`, built with `flutter build web` and served by FastAPI. | A — native DOM accessibility/keyboard/text selection/tables suit a chat + debug panel; Flutter web costs a heavy runtime and awkward JSON/tables; no-build vanilla becomes fragile for streaming + debug state. Trade-off: new Node toolchain and a token mirror pinned by a contract test. | 2026-12-30, owner in chat — "Accetta tutte le raccomandate (Recommended)" — option A |
+| Q2 | Where is the console served and how does browser auth work? | A) Served by the existing FastAPI app at `/console` (static bundle under `src/cortex/api/static/console/`); auth = existing bearer token entered once and stored in `localStorage` (`cortex.console.token`), sent as `Authorization: Bearer`; `/ui` and `/admin` untouched. B) Same serving, plus a cookie session: `POST /auth/session` exchanges the bearer token for an HttpOnly SameSite=Strict cookie, `DELETE /auth/session` logs out, auth accepts cookie or bearer, CSRF header on mutations. C) Separate static host/origin (nginx/caddy) with a configured API base URL and CORS tightened from `*`. | A now — no new auth surface, same model as `/ui` and `/admin`, single-owner bearer unchanged; mitigations CSP + no untrusted innerHTML + Forget-token + HTTPS recommendation. B is the stronger upgrade if the console is exposed beyond loopback/LAN and would be a tracked follow-up. | 2026-12-30, owner in chat — "Accetta tutte le raccomandate (Recommended)" — option A |
+| Q3 | What is the visual direction and how do the design tokens evolve? | A) Adopt the mobile warm palette as the single identity (`#12100F` canvas, `#1B1817` surface, `#E0867B` accent, etc.), dark-first with a light ramp from the same roles, mirrored in CSS from `tokens.dart` and pinned by a contract test. B) Keep the existing web cool palette (`#0b0e13`, teal `#5eead4`) for the console; mobile stays warm. C) New palette for the console only; migrate mobile later. | A — one product identity across web and Android; "wow but professional" = warm graphite workspace, salmon accent only for Cortex's presence, hairline borders/surface contrast instead of glows, strict type scale, ~760 px reading column, restrained motion (150–240 ms, 3.8 s mascot breath) disabled under reduced motion, and an instrument-like dense debug panel. | 2026-12-30, owner in chat — "Accetta tutte le raccomandate (Recommended)" — option A |
+| Q4 | Where does the debug panel live and what does it show by default? | A) Separate route `/console/debug` with deep links (`/console/debug/threads/:id?run=:runId`), reached from the left rail and a small inspect affordance on turns; chat clean by default (only non-main provenance badge + subtle hidden-activity chip). B) Dockable right-side drawer beside the chat with the same views. C) Full debug page plus always-visible debug strip (thread/run ids, tokens, latency) on every turn. | A — keeps the single conversation calm while making every thread/run/event one click away; threads sorted last_activity desc, all kinds by default, limit 50 + load older; run timeline shows all 12 event types with typed summaries + raw JSON payload viewer, event-type/text filters, live tail on `after_seq`/`next_after_seq` only while `running`, retention notice, strictly read-only. | 2026-12-30, owner in chat — "Accetta tutte le raccomandate (Recommended)" — option A |
+| Q5 | What testing/CI tooling and build delivery does the console use? | A) Vitest + Testing Library (jsdom), `tsc --noEmit`, built bundle committed under `src/cortex/api/static/console/`, new CI job `web` (Node 22: install, typecheck, tests, build, `git diff --exit-code`), plus the dependency-free CDP demo `tests/app/demo/web-console.mjs`. B) No Node in CI: hand-written vanilla ES modules served as-is, tested by Python static-contract tests + the CDP demo. C) Multi-stage Node build inside the Docker image (assets not committed), Python CI unchanged. | A — fast unit feedback, committed build keeps Docker Python-only and runnable with `uv run`, the diff check prevents served-bundle drift, the CDP demo adds no dependencies. Trade-off: one more CI job and lockfile. | 2026-12-30, owner in chat — "Accetta tutte le raccomandate (Recommended)" — option A |
+| Q6 | How is the voice entry point reserved in the shell? | A) Visible but disabled call button in the top bar (accessible label "Voice call — coming with the voice workstream"), a `VoiceSlot` seam and an unlinked `/console/voice` placeholder; no mic permission, no network call. B) Hidden behind an off-by-default flag (`?voice=1` or build flag) until the voice feature ships. C) Nothing visible; only a design note naming where the button will go. | A — reserves the affordance honestly without pretending it works; phase 2 mockup shows it; trivially enabled later. | 2026-12-30, owner in chat — "Accetta tutte le raccomandate (Recommended)" — option A |
 
 ## Further Notes
 
@@ -603,9 +605,9 @@ password (desk window, `wf_approve` or `wf.py approve`); no signature is fabrica
   Q1–Q6 and the plan are answered; phase 2's review and phase 5's `Design` gate
   (`docs/design/web-console.md`) both precede implementation.
 - The plan `Approved:` line, the `## Review level` `Approved` cell and the `## Design answers`
-  rows are filled with the owner's dated quoted answer in chat; the `## Approvals` signature is
-  applied by the owner's password through the signing tool (desk window, `wf_approve` or
-  `wf.py approve`), never written by hand.
+  rows carry the owner's 2026-12-30 answer (`"Accetta tutte le raccomandate (Recommended)"`,
+  option A for Q1–Q6); the `## Approvals` signature is applied by the owner's password through
+  the signing tool (desk window, `wf_approve` or `wf.py approve`), never written by hand.
 - If the owner picks Q1 option B or C, or Q2 option B/C, the paths and the plan (including the
   Review level `Paths`/`Suggested`, and whether `mobile/lib/` enters the change set) are amended
   before phase 2; any later change is a row in `## Plan amendments`.
