@@ -110,6 +110,46 @@ _Avoid_: trace, log line, loop event
 The structural `DebugSink` protocol defined on the agentic side (`record(kind, payload) -> None`) so the loop can emit debug events without importing the observability module; the composition root injects the observability recorder, and a sink failure is fail-open (logged, never changes the turn).
 _Avoid_: logger, exporter, trace recorder
 
+## Web console
+
+Term definitions for the desktop browser client and its read-only debug panel. Specified in
+[`docs/specs/web-console.md`](docs/specs/web-console.md), designed in
+[`docs/design/web-console.md`](docs/design/web-console.md); decision in
+[ADR-0037](docs/adr/0037-web-console.md).
+
+**Web console**:
+The desktop-first browser client served by the existing FastAPI app at `/console` from the
+committed Vite + TypeScript + React bundle (`src/cortex/api/static/console/`, source in `web/`).
+It opens on the one continuous conversation from `GET /conversation` (no session list), sends
+sessionless `POST /chat/stream` turns and resumes a cut turn with
+`GET /chat/stream/resume?turn_id=&after=`, authenticates every API call with the existing bearer
+token stored in `localStorage` under `cortex.console.token`, mirrors the warm Cortex design
+tokens from `mobile/lib/design/tokens.dart`, and reserves a disabled voice slot. It consumes
+the API over HTTP only and holds no policy (ADR-0032).
+_Avoid_: web UI (bare), session page, browser client (when the Flutter client is meant)
+
+**Debug panel**:
+The read-only `/console/debug` surface over the four shipped debug GET endpoints
+(`GET /debug/threads`, `/debug/threads/{id}`, `/debug/runs/{id}`,
+`/debug/runs/{id}/events`), with deep links `/console/debug/threads/:threadId?run=:runId`. It
+lists searchable/filterable hidden threads of every kind (`main`, `topic`, `goal`, `background`,
+`legacy`), a thread's newest-first runs and hidden internal transcript, and a run's ordered
+timeline for all twelve `DebugEventType` kinds with a raw JSON payload viewer, client-side
+filters, a live tail only while the run is `running`, and the retention notice (7-day debug
+events, 30-day hidden transcripts). It issues GET only and exposes no replay, edit, delete or
+re-run control.
+_Avoid_: admin panel, debug drawer, logs page
+
+**Turn view**:
+The client component that renders one conversation turn from the shared part model — reasoning
+block, markdown text runs, tool cards (name, running/success/error, duration, expandable
+output/error), `ask_user` cards with option chips and free-text composer, consent cards with the
+exact `CONSENT_OPTIONS` labels frozen after one answer, and inline error parts with explicit
+Retry. Parts are immutable records updated in place by id; `tool_done` resolves its card by
+`tool_call_id` (orphan results dropped, unmatched calls left unresolved), and the `done`
+frame's `final_message` never duplicates an already-rendered `ask_user` question.
+_Avoid_: chat bubble, message widget, turn card
+
 ## Notifications
 
 Term definitions for the Android client's notifications. Specified in

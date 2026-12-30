@@ -27,6 +27,7 @@ from cortex.api.routes import (
     notifications_router,
     sessions_router,
 )
+from cortex.api.static_console import mount_console
 from cortex.config.models import Settings
 
 logger = logging.getLogger(__name__)
@@ -129,5 +130,6 @@ def create_api_app(settings: Settings) -> FastAPI:
     static_dir = Path(__file__).resolve().parent / "static"
     if static_dir.is_dir():
         app.mount("/ui", NoCacheStaticFiles(directory=static_dir, html=True), name="ui")
+        mount_console(app, static_dir)
 
     return app

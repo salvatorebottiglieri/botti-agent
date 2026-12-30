@@ -1,0 +1,115 @@
+/*
+ * Cortex console design tokens.
+ * Mirrors mobile/lib/design/tokens.dart (CortexColors dark/light, CortexSpace,
+ * CortexRadius, CortexSize, CortexType, CortexMotion). Keep in sync: the
+ * contract test reads both files and fails on any drift.
+ */
+
+:root {
+  --canvas: #12100F;
+  --surface: #1B1817;
+  --raised: #241F1E;
+  --outline: #3A3230;
+  --text: #F5EFEA;
+  --text2: #C4B7B0;
+  --muted: #9A8E86;
+  --accent: #E0867B;
+  --accent-strong: #F0A197;
+  --accent-soft: #38221F;
+  --on-accent: #1A1010;
+  --success: #6DC79A;
+  --warning: #E7B75B;
+  --danger: #EC7A72;
+  --neutral: #9A8E86;
+
+  --space-none: 0px;
+  --space-xxs: 2px;
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 12px;
+  --space-lg: 16px;
+  --space-xl: 24px;
+  --space-xxl: 32px;
+  --space-xxxl: 48px;
+  --space-page-gutter: 16px;
+  --space-part-gap: 12px;
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+  --radius-pill: 999px;
+
+  --size-touch-target: 48px;
+  --size-dot: 10px;
+  --size-mascot-inline: 40px;
+  --size-mascot-card: 96px;
+  --size-mascot-hero: 160px;
+  --size-quote-bar: 3px;
+  --size-list-marker-width: 24px;
+  --size-hairline: 1px;
+  --size-max-content-width: 640px;
+  --size-caret-width: 2px;
+  --size-caret-height: 18px;
+  --size-sheet-max-height-fraction: 0.9;
+  --size-scroll-follow-slop: 80px;
+  --reading-column: 760px;
+
+  --type-display-size: 28px;
+  --type-display-height: 1.2;
+  --type-title-size: 22px;
+  --type-title-height: 1.25;
+  --type-headline-size: 18px;
+  --type-headline-height: 1.3;
+  --type-body-size: 15px;
+  --type-body-height: 1.45;
+  --type-label-size: 13px;
+  --type-label-height: 1.3;
+  --type-caption-size: 12px;
+  --type-mono-size: 13px;
+  --type-mono-height: 1.4;
+
+  --motion-instant: 90ms;
+  --motion-fast: 150ms;
+  --motion-normal: 240ms;
+  --motion-slow: 420ms;
+  --motion-breath: 3800ms;
+  --motion-caret-blink: 700ms;
+  --motion-goal-poll: 2000ms;
+  --motion-breath-min-opacity: 0.35;
+  --motion-curve-standard: cubic-bezier(0.215, 0.61, 0.355, 1);
+  --motion-curve-entrance: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --motion-curve-exit: cubic-bezier(0.32, 0, 0.67, 0);
+  --motion-curve-breath: cubic-bezier(0.37, 0, 0.63, 1);
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+[data-theme="light"] {
+  --canvas: #FBF6F2;
+  --surface: #FFFFFF;
+  --raised: #F3E9E3;
+  --outline: #E0D2C9;
+  --text: #221B18;
+  --text2: #5B4C45;
+  --muted: #726259;
+  --accent: #B0524C;
+  --accent-strong: #8F3E39;
+  --accent-soft: #F6E1DC;
+  --on-accent: #FFFFFF;
+  --success: #2E7D5B;
+  --warning: #8A6114;
+  --danger: #B3342C;
+  --neutral: #6B5B53;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

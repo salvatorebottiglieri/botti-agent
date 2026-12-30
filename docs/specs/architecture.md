@@ -600,6 +600,27 @@ GET `/debug/threads/{thread_id}`, GET `/debug/runs/{run_id}`, GET
 `admin_auth`, `health`. SSE wire contract for `/chat/stream` is in
 [agentic-loop.md](agentic-loop.md).
 
+### Web console surface (`/console`)
+
+`cortex.api.static_console` mounts the committed desktop SPA bundle from
+`src/cortex/api/static/console/` at `/console` (`mount_console(app, static_dir)` called by
+`create_api_app` after the `/ui` mount). The shell is unauthenticated like `/ui` and `/admin`,
+carries no conversation data and no token, and every shell/asset response carries the pinned
+`Content-Security-Policy` (`default-src 'self'; script-src 'self'; style-src 'self';
+img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none';
+frame-ancestors 'none'`) and `Cache-Control: no-cache`. Extension-less `GET` requests that
+accept HTML fall back to `index.html` so client routes (`/console/debug`,
+`/console/debug/threads/{id}?run={runId}`, `/console/voice`) resolve; missing assets and
+traversal answer 404 and non-GET methods answer 405. The console client is the non-Python
+package `web/` (Vite + TypeScript + React, no UI kit), consumes only the documented HTTP routes
+(`GET /conversation`, `GET /conversation/pending-consent`, sessionless `POST /chat/stream`,
+`GET /chat/stream/resume?turn_id=&after=`, and the four read-only debug GETs), keeps
+`cortex.console.token` and `cortex.console.theme` in `localStorage`, mirrors
+`mobile/lib/design/tokens.dart` and `CONSENT_OPTIONS`, renders untrusted content as text nodes,
+and holds no policy (ADR-0032, [ADR-0037](adr/0037-web-console.md),
+[web-console.md](web-console.md)). The built bundle is committed; no server route, table,
+migration or existing wire shape changes.
+
 ### Debug seam, read-only debug API and retention
 
 Every chat/goal/background **Run** (owned by `observability`, `runs`) records an
@@ -696,6 +717,14 @@ decision cannot be made or read where a prompt injection could reach it (spec
 L6). The sidecar reads the policy per request, adds no OS confinement — an
 allowlisted program or an approved call runs with the user's own rights
 ([host-access-sidecar.md](host-access-sidecar.md) § Architecture notes).
+
+The web console bundle is committed under `src/cortex/api/static/console/` and
+shipped by the existing `COPY src/ ./src/` image step (the Python package root is
+`src/cortex`): no runtime Node, no separate build stage and no extra volume are
+needed. The `./src/cortex/api/static` read-only mount carries `/ui`, `/admin`
+and the `/console` bundle alike; `web/` holds only the frontend source, tests
+and `scripts/check-bundle.mjs`, which rebuilds and diffs the committed bundle in
+the `web` CI job (Node 22).
 
 ## Configuration
 
