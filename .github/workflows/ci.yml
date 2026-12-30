@@ -165,6 +165,41 @@ jobs:
           path: mobile/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
 
+
+  web:
+    name: Web (typecheck, tests, bundle)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      - name: Check committed bundle
+        run: node scripts/check-bundle.mjs
+
+      - name: Verify committed bundle has no drift
+        run: git diff --exit-code -- ../src/cortex/api/static/console
+
   build:
     name: Docker build
     runs-on: ubuntu-latest
