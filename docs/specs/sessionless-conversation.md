@@ -1037,7 +1037,7 @@ the approval tool and is not reproducible here.
 
 ## Delivery
 
-- #285 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/0 · Model: docs/models/sessionless-conversation.md · Mutation: sessionless-conversation-285-mutation
-- #286 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/0 · Model: docs/models/sessionless-conversation.md · Mutation: sessionless-conversation-286-mutation
-- #287 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/0 · Model: docs/models/sessionless-conversation.md · Mutation: sessionless-conversation-287-mutation-r2
-- #288 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/0 · Model: docs/models/sessionless-conversation.md · Mutation: sessionless-conversation-288-mutation
+- #285 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/289 · Model: docs/models/sessionless-conversation.md · Mutation: sessionless-conversation-285-mutation
+- #286 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/289 · Model: docs/models/sessionless-conversation.md · Mutation: sessionless-conversation-286-mutation
+- #287 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/289 · Model: docs/models/sessionless-conversation.md · Mutation: sessionless-conversation-287-mutation-r2
+- #288 — PR: https://github.com/salvatorebottiglieri/botti-agent/pull/289 · Model: docs/models/sessionless-conversation.md · Mutation: sessionless-conversation-288-mutation
