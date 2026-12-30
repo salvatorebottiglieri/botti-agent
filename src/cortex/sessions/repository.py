@@ -1,5 +1,6 @@
 """PostgreSQL implementations of the session and thread repositories."""
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -70,6 +71,8 @@ def _row_to_session(row: Any) -> Session:
         title=_field(row, "title", "") or "",
         summary=_field(row, "summary"),
         summary_through_message_id=_field(row, "summary_through_message_id"),
+        message_count=int(_field(row, "message_count", 0) or 0),
+        run_count=int(_field(row, "run_count", 0) or 0),
     )
 
 
@@ -104,6 +107,13 @@ class PostgresSessionRepository(SessionRepository):
     Uses the shared db session for connection pooling.
     """
 
+    def __init__(self, session_factory: Callable[[], Any] | None = None) -> None:
+        self._session_factory = session_factory
+
+    def _session(self) -> Any:
+        """The injected connection factory or the shared asyncpg pool."""
+        return self._session_factory() if self._session_factory is not None else DbSession()
+
     async def create(self, trace_enabled: bool = False) -> Session:
         """Create a new session in the database.
 
@@ -111,7 +121,7 @@ class PostgresSessionRepository(SessionRepository):
         The DB defaults fill conversation_id (the default conversation) and
         kind='legacy', so old INSERT shapes remain source-compatible.
         """
-        async with DbSession() as db:
+        async with self._session() as db:
             row = await db.fetchrow(
                 f"""
                 INSERT INTO sessions (state, trace_enabled)
@@ -125,7 +135,7 @@ class PostgresSessionRepository(SessionRepository):
 
     async def get(self, session_id: UUID) -> Session | None:
         """Get a session by ID."""
-        async with DbSession() as db:
+        async with self._session() as db:
             row = await db.fetchrow(
                 f"""
                 SELECT {_SESSION_COLUMNS}
@@ -145,7 +155,7 @@ class PostgresSessionRepository(SessionRepository):
         ended_at: datetime | None = None,
     ) -> Session | None:
         """Update session state."""
-        async with DbSession() as db:
+        async with self._session() as db:
             row = await db.fetchrow(
                 f"""
                 UPDATE sessions
@@ -163,7 +173,7 @@ class PostgresSessionRepository(SessionRepository):
 
     async def update_activity(self, session_id: UUID) -> None:
         """Update last_activity_at timestamp."""
-        async with DbSession() as db:
+        async with self._session() as db:
             await db.execute(
                 """
                 UPDATE sessions
@@ -184,7 +194,7 @@ class PostgresSessionRepository(SessionRepository):
         run_id: UUID | None = None,
     ) -> Message:
         """Add a message to a session."""
-        async with DbSession() as db:
+        async with self._session() as db:
             row = await db.fetchrow(
                 f"""
                 INSERT INTO messages (session_id, role, content, tool_calls, tool_call_id, run_id)
@@ -213,7 +223,7 @@ class PostgresSessionRepository(SessionRepository):
         before: datetime | None = None,
     ) -> list[Message]:
         """Get messages for a session, newest first."""
-        async with DbSession() as db:
+        async with self._session() as db:
             if before:
                 rows = await db.fetch(
                     f"""
@@ -244,7 +254,7 @@ class PostgresSessionRepository(SessionRepository):
 
     async def list_active(self, limit: int = 10) -> list[Session]:
         """List active sessions, most recent first."""
-        async with DbSession() as db:
+        async with self._session() as db:
             rows = await db.fetch(
                 f"""
                 SELECT {_SESSION_COLUMNS}
@@ -261,9 +271,16 @@ class PostgresSessionRepository(SessionRepository):
 class PostgresThreadRepository(ThreadRepository):
     """PostgreSQL implementation of the conversation/thread read model."""
 
+    def __init__(self, session_factory: Callable[[], Any] | None = None) -> None:
+        self._session_factory = session_factory
+
+    def _session(self) -> Any:
+        """The injected connection factory or the shared asyncpg pool."""
+        return self._session_factory() if self._session_factory is not None else DbSession()
+
     async def get_default_conversation(self) -> Conversation | None:
         """Return the fixed default Conversation, or None when missing."""
-        async with DbSession() as db:
+        async with self._session() as db:
             row = await db.fetchrow(
                 """
                 SELECT id, title, created_at, metadata
@@ -286,7 +303,7 @@ class PostgresThreadRepository(ThreadRepository):
     ) -> Thread:
         """Create an active hidden thread in the conversation."""
         kind_value = ThreadKind(kind).value
-        async with DbSession() as db:
+        async with self._session() as db:
             if metadata is not None:
                 row = await db.fetchrow(
                     f"""
@@ -329,7 +346,7 @@ class PostgresThreadRepository(ThreadRepository):
         turn's first-message timestamp; the newest `limit` turns beneath it are
         returned oldest-first with `next_before` set while older turns remain.
         """
-        async with DbSession() as db:
+        async with self._session() as db:
             conversation_row = await db.fetchrow(
                 """
                 SELECT id, title, created_at, metadata
@@ -464,10 +481,11 @@ class PostgresThreadRepository(ThreadRepository):
     ) -> ThreadPage:
         """Search all hidden threads by text, kind and state, newest first."""
         fetch_limit = limit + 1
-        async with DbSession() as db:
+        async with self._session() as db:
             rows = await db.fetch(
                 f"""
-                SELECT {_SESSION_COLUMNS}
+                SELECT {_SESSION_COLUMNS},
+                       (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count
                 FROM sessions s
                 WHERE ($1::text IS NULL OR to_tsvector(
                            'simple',
@@ -500,7 +518,7 @@ class PostgresThreadRepository(ThreadRepository):
 
     async def list_interactive_threads(self, conversation_id: UUID) -> list[Thread]:
         """List non-ended visible threads of a conversation."""
-        async with DbSession() as db:
+        async with self._session() as db:
             rows = await db.fetch(
                 f"""
                 SELECT {_SESSION_COLUMNS}
@@ -516,7 +534,7 @@ class PostgresThreadRepository(ThreadRepository):
 
     async def list_threads(self, conversation_id: UUID) -> list[Thread]:
         """List every thread of a conversation (all kinds), newest activity first."""
-        async with DbSession() as db:
+        async with self._session() as db:
             rows = await db.fetch(
                 f"""
                 SELECT {_SESSION_COLUMNS}
@@ -530,12 +548,13 @@ class PostgresThreadRepository(ThreadRepository):
 
     async def get_thread_by_id(self, thread_id: UUID) -> Thread | None:
         """Get a thread by id, or None when missing."""
-        async with DbSession() as db:
+        async with self._session() as db:
             row = await db.fetchrow(
                 f"""
-                SELECT {_SESSION_COLUMNS}
-                FROM sessions
-                WHERE id = $1
+                SELECT {_SESSION_COLUMNS},
+                       (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count
+                FROM sessions s
+                WHERE s.id = $1
                 """,
                 thread_id,
             )
@@ -553,7 +572,7 @@ class PostgresThreadRepository(ThreadRepository):
         run_id: UUID | None = None,
     ) -> Message:
         """Persist one message in a thread and return the stored row."""
-        async with DbSession() as db:
+        async with self._session() as db:
             row = await db.fetchrow(
                 f"""
                 INSERT INTO messages (session_id, role, content, tool_calls, tool_call_id, run_id)
@@ -576,7 +595,7 @@ class PostgresThreadRepository(ThreadRepository):
 
     async def latest_run_id(self, thread_id: UUID) -> UUID | None:
         """Return the newest message run id of a thread, or None."""
-        async with DbSession() as db:
+        async with self._session() as db:
             row = await db.fetchrow(
                 """
                 SELECT run_id
@@ -606,7 +625,7 @@ class PostgresThreadRepository(ThreadRepository):
         summary_through_message_id: UUID | None = None,
     ) -> Thread | None:
         """Persist a thread summary and its bounded message watermark."""
-        async with DbSession() as db:
+        async with self._session() as db:
             row = await db.fetchrow(
                 f"""
                 UPDATE sessions
@@ -621,3 +640,56 @@ class PostgresThreadRepository(ThreadRepository):
             if row is None:
                 return None
             return _row_to_session(row)
+    async def list_thread_messages(
+        self,
+        thread_id: UUID,
+        *,
+        limit: int = 50,
+        before: datetime | None = None,
+    ) -> list[Message]:
+        """Read one hidden thread's messages for the debug detail read model."""
+        async with self._session() as db:
+            if before is not None:
+                rows = await db.fetch(
+                    f"""
+                    SELECT {_MESSAGE_COLUMNS}
+                    FROM messages
+                    WHERE session_id = $1 AND created_at < $2
+                    ORDER BY created_at DESC, id DESC
+                    LIMIT $3
+                    """,
+                    thread_id,
+                    before,
+                    limit,
+                )
+            else:
+                rows = await db.fetch(
+                    f"""
+                    SELECT {_MESSAGE_COLUMNS}
+                    FROM messages
+                    WHERE session_id = $1
+                    ORDER BY created_at DESC, id DESC
+                    LIMIT $2
+                    """,
+                    thread_id,
+                    limit,
+                )
+            return [_row_to_message(row) for row in reversed(rows)]
+
+    async def delete_hidden_transcript_messages(self, cutoff: datetime) -> int:
+        """Delete hidden goal/background raw transcript rows older than cutoff."""
+        async with self._session() as db:
+            status = await db.execute(
+                """
+                DELETE FROM messages m
+                USING sessions s
+                WHERE m.session_id = s.id
+                  AND s.kind IN ('goal', 'background')
+                  AND m.created_at < $1
+                """,
+                cutoff,
+            )
+        try:
+            return int(str(status).rsplit(" ", 1)[-1])
+        except (TypeError, ValueError):
+            return 0

@@ -7,6 +7,7 @@ never imports sessions, execution or agentic.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -98,9 +99,16 @@ def _row_to_event(row: Any) -> DebugEvent:
 class PostgresRunRepository(RunRepository, DebugEventRepository):
     """PostgreSQL store for runs and their ordered debug events."""
 
+    def __init__(self, session_factory: Callable[[], Any] | None = None) -> None:
+        self._session_factory = session_factory
+
+    def _session(self) -> Any:
+        """The injected connection factory or the shared asyncpg pool."""
+        return self._session_factory() if self._session_factory is not None else DbSession()
+
     async def insert_run(self, run: Run) -> Run:
         """Insert a new run row."""
-        async with DbSession() as db:
+        async with self._session() as db:
             row = await db.fetchrow(
                 f"""
                 INSERT INTO runs (
@@ -145,7 +153,7 @@ class PostgresRunRepository(RunRepository, DebugEventRepository):
                 )
             args.append(value)
 
-        async with DbSession() as db:
+        async with self._session() as db:
             row = await db.fetchrow(
                 f"""
                 UPDATE runs
@@ -161,7 +169,7 @@ class PostgresRunRepository(RunRepository, DebugEventRepository):
 
     async def get_run(self, run_id: UUID) -> Run | None:
         """Return a run by id, or None."""
-        async with DbSession() as db:
+        async with self._session() as db:
             row = await db.fetchrow(
                 f"SELECT {_RUN_COLUMNS} FROM runs WHERE id = $1",
                 run_id,
@@ -178,7 +186,7 @@ class PostgresRunRepository(RunRepository, DebugEventRepository):
         limit: int = 50,
     ) -> list[Run]:
         """List runs newest first, optionally filtered by thread/conversation."""
-        async with DbSession() as db:
+        async with self._session() as db:
             rows = await db.fetch(
                 f"""
                 SELECT {_RUN_COLUMNS}
@@ -202,7 +210,7 @@ class PostgresRunRepository(RunRepository, DebugEventRepository):
         payload: dict[str, Any],
     ) -> DebugEvent:
         """Append an event, deriving conversation/thread ids from its run row."""
-        async with DbSession() as db:
+        async with self._session() as db:
             row = await db.fetchrow(
                 f"""
                 INSERT INTO debug_events (
@@ -229,7 +237,7 @@ class PostgresRunRepository(RunRepository, DebugEventRepository):
         limit: int = 500,
     ) -> list[DebugEvent]:
         """List debug events for a run with seq > after_seq, ordered by seq."""
-        async with DbSession() as db:
+        async with self._session() as db:
             rows = await db.fetch(
                 f"""
                 SELECT {_EVENT_COLUMNS}
@@ -243,3 +251,24 @@ class PostgresRunRepository(RunRepository, DebugEventRepository):
                 limit,
             )
             return [_row_to_event(row) for row in rows]
+    async def count_runs_for_thread(self, thread_id: UUID) -> int:
+        """Count the runs linked to one thread."""
+        async with self._session() as db:
+            row = await db.fetchrow(
+                "SELECT COUNT(*) AS count FROM runs WHERE thread_id = $1",
+                thread_id,
+            )
+            if row is None:
+                return 0
+            return int(_field(row, "count", 0) or 0)
+
+    async def delete_debug_events_before(self, cutoff: datetime) -> int:
+        """Delete debug events created strictly before ``cutoff``."""
+        async with self._session() as db:
+            status = await db.execute(
+                "DELETE FROM debug_events WHERE created_at < $1", cutoff
+            )
+        try:
+            return int(str(status).rsplit(" ", 1)[-1])
+        except (TypeError, ValueError):
+            return 0

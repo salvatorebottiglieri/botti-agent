@@ -9,17 +9,24 @@ from cortex.observability.interfaces import DebugEventRepository, RunRepository
 from cortex.observability.models import (
     DebugEvent,
     DebugEventType,
+    RetentionPolicy,
+    RetentionReport,
     Run,
     RunKind,
     RunStatus,
 )
 from cortex.observability.repository import PostgresRunRepository
-from cortex.observability.service import ObservabilityService
+from cortex.observability.service import (
+    ObservabilityService,
+    run_retention_cleanup,
+)
 
 __all__ = [
     # Models
     "DebugEvent",
     "DebugEventType",
+    "RetentionPolicy",
+    "RetentionReport",
     "Run",
     "RunKind",
     "RunStatus",
@@ -29,4 +36,5 @@ __all__ = [
     # Service and implementation
     "ObservabilityService",
     "PostgresRunRepository",
+    "run_retention_cleanup",
 ]

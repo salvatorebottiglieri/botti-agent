@@ -59,10 +59,13 @@ async def get_observability_service() -> ObservabilityService:
     return cast("ObservabilityService", state["observability_service"])
 
 
-async def get_run_repository() -> RunRepository:
-    """Get the runs repository (used by the debug read API in #288)."""
-    state = get_app_state()
-    return cast("RunRepository", state["run_repository"])
+async def get_run_repository() -> RunRepository | None:
+    """Get the runs repository used by the read-only debug API (#288)."""
+    try:
+        state = get_app_state()
+    except RuntimeError:
+        return None
+    return cast("RunRepository | None", state.get("run_repository"))
 
 
 async def get_execution_module() -> ExecutionModule:

@@ -295,3 +295,78 @@ def test_execution_internals_are_private_to_execution():
                     )
 
     assert violations == [], f"runtime imports of execution internals: {violations}"
+
+
+def _runtime_import_violations(importer: str, source: str, contract: dict) -> list[str]:
+    """Runtime imports in ``source`` that reach ``contract``'s protected modules."""
+    allowed = contract["allowed_importers"]
+    protected = contract["protected_modules"]
+    violations: list[str] = []
+    tree = ast.parse(source)
+    parents = {
+        child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)
+    }
+    for node, module in _cortex_imports(tree):
+        if _type_only(node, parents):
+            continue
+        targets = [module]
+        if isinstance(node, ast.ImportFrom):
+            targets.extend(f"{module}.{alias.name}" for alias in node.names)
+        for target in targets:
+            if any(
+                target == protected_module or target.startswith(f"{protected_module}.")
+                for protected_module in protected
+            ):
+                if not any(
+                    importer == allowed_module
+                    or importer.startswith(f"{allowed_module}.")
+                    for allowed_module in allowed
+                ):
+                    violations.append(f"{importer} imports {target}")
+    return violations
+
+
+def test_observability_internals_are_private_to_observability() -> None:
+    """Observability is group 3, protected, and kept out of the shared kernel."""
+    name = "observability internals are private to observability"
+    contract = _contract(name)
+
+    assert contract["type"] == "protected", f"{name} is not a protected contract"
+    assert set(contract["protected_modules"]) == {
+        "cortex.observability.service",
+        "cortex.observability.repository",
+    }, contract["protected_modules"]
+    assert contract["allowed_importers"] == [
+        "cortex.observability",
+        "cortex.main",
+        "cortex.cli",
+    ], contract["allowed_importers"]
+    assert "ignore_imports" not in contract
+
+    layers = _contract("layers: the enforced order")["layers"]
+    assert any("cortex.observability" in layer for layer in layers), layers
+    observability_layer = next(
+        layer for layer in layers if "cortex.observability" in layer
+    )
+    assert observability_layer == "cortex.eval : cortex.observability : cortex.trace"
+    assert "cortex.observability" in _contract(SHARED_KERNEL_CONTRACT)["forbidden_modules"]
+
+    violations: list[str] = []
+    for path in sorted((ROOT / "src" / "cortex").rglob("*.py")):
+        violations.extend(
+            _runtime_import_violations(
+                _module_name(path), path.read_text(encoding="utf-8"), contract
+            )
+        )
+    assert violations == [], f"runtime imports of observability internals: {violations}"
+
+    # Control violation: the scan catches an importer reaching into the repository.
+    control = _runtime_import_violations(
+        "cortex.api.routes.debug",
+        "from cortex.observability.repository import PostgresRunRepository\n",
+        contract,
+    )
+    assert control and all(
+        item.startswith("cortex.api.routes.debug imports cortex.observability.repository")
+        for item in control
+    ), control

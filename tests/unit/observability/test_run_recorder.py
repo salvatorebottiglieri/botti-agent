@@ -134,6 +134,13 @@ async def test_run_lifecycle_and_event_seq():
     assert finished.ended_at is not None
     stored = await repository.get_run(run.id)
     assert stored is not None and stored.status == RunStatus.COMPLETED
+    finished_events = await repository.list_debug_events(run.id)
+    assert [event.event_type for event in finished_events] == [
+        "thread_routed",
+        "context_assembled",
+        "run_finished",
+    ]
+    assert [event.seq for event in finished_events] == [1, 2, 3]
 
     # A second run starts its own seq at 1 and a fresh lifecycle.
     second = await service.start_run(conversation_id, thread_id, "goal", goal_id=thread_id)
@@ -222,3 +229,41 @@ async def test_observability_package_imports_boundary_is_clean():
     source = "\n".join(path.read_text(encoding="utf-8") for path in package.glob("*.py"))
     for forbidden in ("cortex.agentic", "cortex.sessions", "cortex.execution"):
         assert forbidden not in source
+
+
+@pytest.mark.asyncio
+async def test_failed_event_insert_leaves_no_seq_gap():
+    """I9: a dropped debug event does not consume a sequence number."""
+    repository = InMemoryRunRepository()
+    service = ObservabilityService(repository=repository)
+    run = await service.start_run(
+        __import__("uuid").uuid4(), __import__("uuid").uuid4(), "chat"
+    )
+    await service.record(run.id, "run_started", {})
+
+    repository.fail_insert_event = RuntimeError("debug storage down")
+    await service.record(run.id, "prompt", {"messages": []})
+    repository.fail_insert_event = None
+    await service.record(run.id, "model_response", {"decision": "respond"})
+
+    events = await repository.list_debug_events(run.id)
+    assert [event.event_type for event in events] == ["run_started", "model_response"]
+    assert [event.seq for event in events] == [1, 2]
+
+
+@pytest.mark.asyncio
+async def test_finish_run_is_terminal_only_and_records_one_run_finished():
+    repository = InMemoryRunRepository()
+    service = ObservabilityService(repository=repository)
+    run = await service.start_run(
+        __import__("uuid").uuid4(), __import__("uuid").uuid4(), "chat"
+    )
+
+    assert await service.finish_run(run.id, status="running") is None
+    assert await service.finish_run(run.id, status="pending") is None
+
+    first = await service.finish_run(run.id, status="completed")
+    second = await service.finish_run(run.id, status="completed")
+    assert first is not None and second is not None
+    events = await repository.list_debug_events(run.id)
+    assert [event.event_type for event in events].count("run_finished") == 1

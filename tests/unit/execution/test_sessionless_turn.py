@@ -216,12 +216,14 @@ async def test_sessionless_turn_emits_ids_creates_run_and_records_routing():
     assert run.thread_id == main.id
 
     debug_events = await run_repository.list_debug_events(run.id)
-    assert [event.seq for event in debug_events] == [1, 2]
+    assert [event.seq for event in debug_events] == [1, 2, 3, 4]
     assert [event.event_type for event in debug_events] == [
+        "run_started",
         "thread_routed",
         "context_assembled",
+        "run_finished",
     ]
-    routed = debug_events[0]
+    routed = debug_events[1]
     assert routed.conversation_id == DEFAULT_CONVERSATION_ID
     assert routed.thread_id == main.id
     assert routed.payload["source_thread_id"] == str(main.id)
@@ -267,7 +269,11 @@ async def test_sessionless_turn_uses_topic_router_and_default_conversation():
     run = await run_repository.get_run(UUID(frames[0].data["run_id"]))
     assert run is not None and run.thread_id == topic.id
     assert threads.default_conversation_calls == 1
-    routed = (await run_repository.list_debug_events(run.id))[0]
+    routed = next(
+        event
+        for event in await run_repository.list_debug_events(run.id)
+        if event.event_type == "thread_routed"
+    )
     assert routed.payload["target_thread_id"] == str(topic.id)
     assert routed.payload["source_thread_id"] == str(main.id)
     assert routed.payload["reason"] == "same_topic"
@@ -293,8 +299,11 @@ async def test_failing_topic_router_still_completes_on_main():
     assert frames[-1].event == "done"
     run = await run_repository.get_run(UUID(frames[0].data["run_id"]))
     assert run is not None and run.status == RunStatus.COMPLETED
-    routed = (await run_repository.list_debug_events(run.id))[0]
-    assert routed.event_type == "thread_routed"
+    routed = next(
+        event
+        for event in await run_repository.list_debug_events(run.id)
+        if event.event_type == "thread_routed"
+    )
     assert routed.payload["target_thread_id"] == str(main.id)
     assert routed.payload["degraded"] is True
 
@@ -467,8 +476,11 @@ async def test_ask_user_reply_routes_to_waiting_thread_then_the_wait_clears():
     assert second_frames[0].data["thread_id"] == str(topic.id)
     second_run = await run_repository.get_run(UUID(second_frames[0].data["run_id"]))
     assert second_run is not None
-    routed = (await run_repository.list_debug_events(second_run.id))[0]
-    assert routed.event_type == "thread_routed"
+    routed = next(
+        event
+        for event in await run_repository.list_debug_events(second_run.id)
+        if event.event_type == "thread_routed"
+    )
     assert "ask_user" in routed.payload["reason"]
     assert routed.payload["target_thread_id"] == str(topic.id)
 

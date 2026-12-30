@@ -77,6 +77,9 @@ class Session(BaseModel):
     title: str = ""
     summary: str | None = None
     summary_through_message_id: UUID | None = None
+    # Debug read-model counters (optional, populated by the thread repository).
+    message_count: int = 0
+    run_count: int = 0
 
     model_config = ConfigDict(use_enum_values=True)
 

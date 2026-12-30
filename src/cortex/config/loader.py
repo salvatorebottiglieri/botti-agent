@@ -41,6 +41,7 @@ _SETTINGS_SECTIONS = (
     "tools",
     "safety",
     "access",
+    "observability",
 )
 
 

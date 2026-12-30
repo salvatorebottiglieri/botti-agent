@@ -172,10 +172,19 @@ async def test_sessionless_route_real_loop_assembles_context_and_finishes_run():
 
     events = await runs.list_debug_events(run_id)
     types = [event.event_type for event in events]
-    assert types[0] == "thread_routed"
+    assert types[0] == "run_started"
+    assert types[-1] == "run_finished"
+    assert "thread_routed" in types
     assert "context_assembled" in types
     assert "thread_summary_updated" in types
+    assert "prompt" in types
+    assert "model_response" in types
     assert [event.seq for event in events] == list(range(1, len(events) + 1))
+    assert all(
+        (event.run_id, event.conversation_id, event.thread_id)
+        == (run_id, run.conversation_id, run.thread_id)
+        for event in events
+    )
 
     # Messages persisted by the run carry the run_id.
     stored = sessions.messages[main.id]

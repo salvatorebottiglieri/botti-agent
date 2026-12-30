@@ -5,6 +5,7 @@ from cortex.api.routes import (
     admin_panel,
     chat,
     conversation,
+    debug,
     goals,
     health,
     minions,
@@ -16,6 +17,7 @@ from cortex.api.routes import (
 health_router = health.router
 chat_router = chat.router
 conversation_router = conversation.router
+debug_router = debug.router
 sessions_router = sessions.router
 goals_router = goals.router
 minions_router = minions.router
@@ -27,6 +29,7 @@ __all__ = [
     "health_router",
     "chat_router",
     "conversation_router",
+    "debug_router",
     "sessions_router",
     "goals_router",
     "minions_router",

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -41,6 +42,22 @@ class RunRepository(ABC):
         """
         return []
 
+    async def count_runs_for_thread(self, thread_id: UUID) -> int:
+        """Count the runs linked to one thread; default derives from list_runs."""
+        return len(await self.list_runs(thread_id, limit=1000))
+
+    async def list_debug_events(
+        self,
+        run_id: UUID,
+        after_seq: int = 0,
+        limit: int = 500,
+    ) -> list[DebugEvent]:
+        """Read a run's ordered debug events through the combined door.
+
+        Defaults to an empty list so a minimal RunRepository fake stays
+        source-compatible; Postgres implements it on the same repository.
+        """
+        return []
 
 class DebugEventRepository(ABC):
     """Persistence contract for append-only debug events."""
@@ -65,3 +82,11 @@ class DebugEventRepository(ABC):
     ) -> list[DebugEvent]:
         """List a run's debug events ordered by seq (oldest first)."""
         ...
+
+    async def delete_debug_events_before(self, cutoff: datetime) -> int:
+        """Delete debug events created strictly before ``cutoff``.
+
+        Defaults to zero so a minimal fake repository stays source-compatible;
+        Postgres deletes only from ``debug_events``.
+        """
+        return 0

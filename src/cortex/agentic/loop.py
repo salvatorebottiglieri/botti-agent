@@ -91,6 +91,144 @@ class AgentLoop:
         """The injected session store, for the execution layer's report turn."""
         return self._session_repository
 
+    # ── Debug seam helpers (fail-open: a sink failure never alters the loop) ──
+
+    def _emit_debug(
+        self,
+        debug_sink: DebugSink | None,
+        kind: str,
+        payload: dict[str, Any],
+    ) -> None:
+        """Record one structured process event; a sink failure is logged, never fatal."""
+        if debug_sink is None:
+            return
+        try:
+            debug_sink.record(kind, payload)
+        except Exception as exc:
+            logger.warning(
+                "Agent loop debug record %s failed; continuing turn: %r", kind, exc
+            )
+
+    def _model_name(self) -> str | None:
+        """Best-effort model name from the injected reasoner/LLM, or None."""
+        reasoner = self._reasoner
+        sources = (reasoner, getattr(reasoner, "_llm", None))
+        for source in sources:
+            if source is None:
+                continue
+            for attribute in ("model", "model_name", "_model"):
+                value = getattr(source, attribute, None)
+                if isinstance(value, str) and value:
+                    return value
+        return None
+
+    @staticmethod
+    def _message_payload(message: Any) -> dict[str, Any]:
+        return {
+            "role": str(getattr(message, "role", "")),
+            "content": getattr(message, "content", ""),
+            "tool_call_id": getattr(message, "tool_call_id", None),
+            "tool_calls": getattr(message, "tool_calls", None),
+        }
+
+    def _prompt_payload(self, context: Any, iteration: int) -> dict[str, Any]:
+        tools = list(getattr(context, "tools", []) or [])
+        return {
+            "iteration": iteration,
+            "model": self._model_name(),
+            "messages": [
+                self._message_payload(message)
+                for message in (getattr(context, "conversation", []) or [])
+            ],
+            "tools": [
+                getattr(tool, "name", str(tool)) for tool in tools
+            ],
+            "system_context": list(getattr(context, "system_context", []) or []),
+        }
+
+    @staticmethod
+    def _usage_payload(usage: Any) -> dict[str, int] | None:
+        if usage is None:
+            return None
+        if hasattr(usage, "model_dump"):
+            data = usage.model_dump()
+        elif isinstance(usage, dict):
+            data = dict(usage)
+        else:
+            data = {
+                "prompt_tokens": getattr(usage, "prompt_tokens", 0),
+                "completion_tokens": getattr(usage, "completion_tokens", 0),
+                "total_tokens": getattr(usage, "total_tokens", 0),
+            }
+        return {
+            "prompt_tokens": int(data.get("prompt_tokens", 0) or 0),
+            "completion_tokens": int(data.get("completion_tokens", 0) or 0),
+            "total_tokens": int(data.get("total_tokens", 0) or 0),
+        }
+
+    def _model_response_payload(
+        self, decision: Decision, latency_ms: float, iteration: int
+    ) -> dict[str, Any]:
+        usage = self._usage_payload(decision.usage)
+        stop_reason = (
+            "responded"
+            if decision.decision_type == DecisionType.RESPOND
+            else "tool_calls"
+        )
+        payload: dict[str, Any] = {
+            "iteration": iteration,
+            "model": self._model_name(),
+            "decision": decision.decision_type.value,
+            "text": decision.text,
+            "reasoning": decision.reasoning,
+            "tool_calls": [
+                {
+                    "id": call.id,
+                    "name": call.name,
+                    "arguments": call.arguments,
+                }
+                for call in (decision.tool_calls or [])
+            ],
+            "usage": usage,
+            "prompt_tokens": usage["prompt_tokens"] if usage else 0,
+            "completion_tokens": usage["completion_tokens"] if usage else 0,
+            "total_tokens": usage["total_tokens"] if usage else 0,
+            "latency_ms": latency_ms,
+            "stop_reason": stop_reason,
+            "finish_reason": stop_reason,
+        }
+        return payload
+
+    @staticmethod
+    def _tool_start_payload(call: Any, iteration: int) -> dict[str, Any]:
+        return {
+            "iteration": iteration,
+            "tool_name": call.name,
+            "tool_call_id": call.id,
+            "arguments": call.arguments,
+        }
+
+    @staticmethod
+    def _tool_done_payload(
+        call: Any | None, result: Any, iteration: int
+    ) -> dict[str, Any]:
+        duration = getattr(result, "execution_time_ms", None)
+        arguments = getattr(call, "arguments", None) if call is not None else None
+        return {
+            "iteration": iteration,
+            "tool_name": getattr(result, "tool_name", None)
+            or (call.name if call is not None else ""),
+            "tool_call_id": getattr(result, "tool_call_id", None)
+            or (call.id if call is not None else ""),
+            "arguments": arguments,
+            "success": bool(getattr(result, "success", False)),
+            "output": getattr(result, "output", None),
+            "error": getattr(result, "error", None),
+            "duration_ms": duration,
+            "execution_time_ms": duration,
+            "control": getattr(result, "control", None),
+        }
+
     async def run_chat(
         self,
         session_id: UUID,
@@ -234,7 +372,11 @@ class AgentLoop:
             # re-issues the exact call, a denial is a tool result. The resumed
             # round is part of this turn's context.
             for event in await self._consent_turn(
-                session_id, user_message, messages, run_id=run_id
+                session_id,
+                user_message,
+                messages,
+                run_id=run_id,
+                debug_sink=debug_sink,
             ):
                 yield event
 
@@ -253,12 +395,16 @@ class AgentLoop:
 
                 # Inject current messages into context
                 context.conversation = messages
+                self._emit_debug(
+                    debug_sink, "prompt", self._prompt_payload(context, iterations)
+                )
 
                 # 2. Think - reason about what to do.
                 # In stream mode the response text arrives as deltas before the
                 # final Decision; each delta is emitted as it lands. Tool-call
                 # turns carry no text, so `streamed_parts` stays empty there.
                 streamed_parts: list[str] = []
+                reason_started = time.perf_counter()
                 if stream:
                     decision = None
                     async for item in self._reasoner.reason_stream(context):
@@ -271,6 +417,14 @@ class AgentLoop:
                         raise ValueError("reason_stream ended without a Decision")
                 else:
                     decision = await self._reasoner.reason(context)
+                reason_latency_ms = (time.perf_counter() - reason_started) * 1000.0
+                self._emit_debug(
+                    debug_sink,
+                    "model_response",
+                    self._model_response_payload(
+                        decision, reason_latency_ms, iterations
+                    ),
+                )
 
                 # Accumulate per-call usage so the final done event carries
                 # the whole task's token spend (prompt/completion/total).
@@ -336,7 +490,17 @@ class AgentLoop:
                             # falls through to the normal path, which would
                             # re-execute the same call).
                             ask_call.session_id = session_id
+                            self._emit_debug(
+                                debug_sink,
+                                "tool_start",
+                                self._tool_start_payload(ask_call, iterations),
+                            )
                             result = await self._executor.execute_single(ask_call)
+                            self._emit_debug(
+                                debug_sink,
+                                "tool_done",
+                                self._tool_done_payload(ask_call, result, iterations),
+                            )
                             if result.control == ASK_USER_CONTROL:
                                 question = result.output or "Could you clarify?"
                                 options = list(
@@ -397,7 +561,17 @@ class AgentLoop:
                                 # The executor is handed the session the call
                                 # belongs to (a host access call needs it).
                                 call.session_id = session_id
+                                self._emit_debug(
+                                    debug_sink,
+                                    "tool_start",
+                                    self._tool_start_payload(call, iterations),
+                                )
                                 result = await self._executor.execute_single(call)
+                                self._emit_debug(
+                                    debug_sink,
+                                    "tool_done",
+                                    self._tool_done_payload(call, result, iterations),
+                                )
 
                                 yield ToolResultEvent(
                                     session_id,
@@ -427,6 +601,18 @@ class AgentLoop:
                                     (halted.metadata or {}).get("question")
                                     or halted.error
                                     or f"Approve {halted.tool_name}?"
+                                )
+                                self._emit_debug(
+                                    debug_sink,
+                                    "consent_requested",
+                                    {
+                                        "iteration": iterations,
+                                        "session_id": str(session_id),
+                                        "tool_name": halted.tool_name,
+                                        "tool_call_id": halted.tool_call_id,
+                                        "question": question,
+                                        "options": list(CONSENT_OPTIONS),
+                                    },
                                 )
                                 await self._add_message(
                                     session_id,
@@ -493,10 +679,20 @@ class AgentLoop:
             # Exceeded max iterations
             raise MaxIterationsError(max_iters)
         except Exception as exc:
+            code = "max_iterations" if isinstance(exc, MaxIterationsError) else None
+            self._emit_debug(
+                debug_sink,
+                "error",
+                {
+                    "error": str(exc),
+                    "code": code,
+                    "type": type(exc).__name__,
+                },
+            )
             yield ErrorEvent(
                 session_id,
                 error=str(exc),
-                code="max_iterations" if isinstance(exc, MaxIterationsError) else None,
+                code=code,
             )
             raise exc
 
@@ -550,6 +746,7 @@ class AgentLoop:
         messages: list[Message] | None = None,
         *,
         run_id: UUID | None = None,
+        debug_sink: DebugSink | None = None,
     ) -> list[LoopEvent]:
         """Resolve a pending consent before the reasoner runs.
 
@@ -585,6 +782,53 @@ class AgentLoop:
             )
         if result is None:
             return []
+
+        decision_value = getattr(decision, "value", str(decision))
+        self._emit_debug(
+            debug_sink,
+            "consent_resolved",
+            {
+                "session_id": str(session_id),
+                "decision": decision_value,
+                "tool_name": result.tool_name
+                or (call.name if call is not None else ""),
+                "tool_call_id": result.tool_call_id
+                or (call.id if call is not None else ""),
+                "success": bool(result.success),
+                "output": result.output,
+                "error": result.error,
+                "duration_ms": result.execution_time_ms,
+                "execution_time_ms": result.execution_time_ms,
+            },
+        )
+        resolved_call = call
+        if resolved_call is not None:
+            self._emit_debug(
+                debug_sink,
+                "tool_start",
+                self._tool_start_payload(resolved_call, 0),
+            )
+            self._emit_debug(
+                debug_sink,
+                "tool_done",
+                self._tool_done_payload(resolved_call, result, 0),
+            )
+        else:
+            self._emit_debug(
+                debug_sink,
+                "tool_start",
+                {
+                    "iteration": 0,
+                    "tool_name": result.tool_name,
+                    "tool_call_id": result.tool_call_id,
+                    "arguments": {},
+                },
+            )
+            self._emit_debug(
+                debug_sink,
+                "tool_done",
+                self._tool_done_payload(None, result, 0),
+            )
 
         if call is not None:
             await self._persist_round(
@@ -738,9 +982,31 @@ class AgentLoop:
             if debug_sink is not None:
                 build_kwargs["debug_sink"] = debug_sink
             context = await self._context_builder.build(**build_kwargs)
+            self._emit_debug(
+                debug_sink, "prompt", self._prompt_payload(context, iterations)
+            )
 
             # 2. Think
-            decision = await self._reasoner.reason(context)
+            reason_started = time.perf_counter()
+            try:
+                decision = await self._reasoner.reason(context)
+            except Exception as exc:
+                self._emit_debug(
+                    debug_sink,
+                    "error",
+                    {
+                        "error": str(exc),
+                        "code": None,
+                        "type": type(exc).__name__,
+                    },
+                )
+                raise
+            reason_latency_ms = (time.perf_counter() - reason_started) * 1000.0
+            self._emit_debug(
+                debug_sink,
+                "model_response",
+                self._model_response_payload(decision, reason_latency_ms, iterations),
+            )
 
             # Handle decision
             match decision.decision_type:
@@ -785,7 +1051,34 @@ class AgentLoop:
 
                         for call in decision.tool_calls:
                             call.session_id = session_id
+                            self._emit_debug(
+                                debug_sink,
+                                "tool_start",
+                                self._tool_start_payload(call, iterations),
+                            )
                         results = await self._executor.execute_tools(decision.tool_calls)
+                        for call, result in zip(decision.tool_calls, results):
+                            self._emit_debug(
+                                debug_sink,
+                                "tool_done",
+                                self._tool_done_payload(call, result, iterations),
+                            )
+                            if getattr(result, "control", None) == "consent_required":
+                                self._emit_debug(
+                                    debug_sink,
+                                    "consent_requested",
+                                    {
+                                        "iteration": iterations,
+                                        "session_id": str(session_id),
+                                        "tool_name": result.tool_name,
+                                        "tool_call_id": result.tool_call_id,
+                                        "question": (
+                                            (result.metadata or {}).get("question")
+                                            or result.error
+                                            or f"Approve {result.tool_name}?"
+                                        ),
+                                    },
+                                )
                         # No human is watching a background goal, so a
                         # consent_required result is passed through as a failed
                         # tool result and the goal continues; only chat halts.

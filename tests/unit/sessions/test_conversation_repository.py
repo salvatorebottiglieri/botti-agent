@@ -696,3 +696,49 @@ class TestPostgresSessionRepositoryCompatibility:
             None,
             None,
         )
+
+
+@pytest.mark.asyncio
+async def test_thread_repository_exposes_hidden_messages_and_message_counts(thread_repo):
+    """Debug read model: hidden-thread messages and message counts via the repository."""
+    repo, session = thread_repo
+    thread_id = uuid4()
+    row = _session_row(
+        id=thread_id,
+        kind="goal",
+        title="Audit",
+        summary="Goal summary",
+        conversation_id=DEFAULT_CONVERSATION_ID,
+        message_count=2,
+    )
+    session.fetch.return_value = [row]
+    page = await repo.search_threads(q="Audit", kind="goal")
+    assert page.items[0].id == thread_id
+    assert page.items[0].message_count == 2
+    search_sql, *search_args = session.fetch.await_args.args
+    assert "message_count" in search_sql
+    assert search_args[0] == "Audit"
+
+    session.fetchrow.return_value = row
+    fetched = await repo.get_thread_by_id(thread_id)
+    assert fetched is not None and fetched.message_count == 2
+    get_sql, _ = session.fetchrow.await_args.args
+    assert "message_count" in get_sql
+
+    session.fetch.return_value = [
+        {
+            "id": uuid4(),
+            "session_id": thread_id,
+            "role": "assistant",
+            "content": "INTERNAL GOAL TRANSCRIPT",
+            "tool_calls": None,
+            "tool_call_id": None,
+            "run_id": uuid4(),
+            "created_at": NOW,
+        }
+    ]
+    messages = await repo.list_thread_messages(thread_id, limit=10)
+    assert [message.content for message in messages] == ["INTERNAL GOAL TRANSCRIPT"]
+    messages_sql, *messages_args = session.fetch.await_args.args
+    assert "FROM messages" in messages_sql
+    assert messages_args == [thread_id, 10]

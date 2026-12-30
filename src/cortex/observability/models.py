@@ -8,7 +8,8 @@ store and is never mixed with these models.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Any
 from uuid import UUID, uuid4
@@ -83,3 +84,29 @@ class DebugEvent(BaseModel):
     event_type: str
     payload: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
+@dataclass(frozen=True)
+class RetentionPolicy:
+    """Configurable retention windows for the two deletable debug tiers."""
+
+    hidden_transcript_retention_days: int = 30
+    debug_event_retention_days: int = 7
+
+
+@dataclass(frozen=True)
+class RetentionReport:
+    """Counts and cutoffs from one idempotent retention cleanup pass."""
+
+    debug_events_deleted: int
+    transcript_messages_deleted: int
+    debug_cutoff: datetime
+    transcript_cutoff: datetime
+
+
+def retention_cutoffs(now: datetime, policy: RetentionPolicy) -> tuple[datetime, datetime]:
+    """The ``(debug_cutoff, transcript_cutoff)`` for ``now`` and ``policy``."""
+    return (
+        now - timedelta(days=policy.debug_event_retention_days),
+        now - timedelta(days=policy.hidden_transcript_retention_days),
+    )

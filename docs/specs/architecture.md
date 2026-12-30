@@ -49,6 +49,7 @@ flowchart TB
 
     subgraph G3["G3 consumers"]
         Eval[eval]
+        Obs[observability]
         Trace[trace]
     end
 
@@ -108,13 +109,19 @@ flowchart TB
     API --> Execution
     API --> Interaction
     API --> MinionSvc
+    API --> Obs
+    API --> Sessions
     API --> Shared
     Execution --> Loop
+    Execution --> Obs
+    Execution --> Sessions
     Interaction --> Sessions
 
     Eval --> Loop
     Eval --> Rules
     Eval --> Shared
+    Obs --> DB
+    Obs --> Shared
     Trace --> DB
     Trace --> Sidecar
     Trace --> Shared
@@ -330,7 +337,7 @@ Full contract in [agentic-loop.md](agentic-loop.md).
 | Module | Path | Public seam |
 |---|---|---|
 | Eval | `src/cortex/eval/` | fixtures, runner, grader, judge, metrics, baseline, gate; the runner builds a real `AgentLoop` per task inside a sandbox. See [eval-system.md](eval-system.md) |
-| Observability | `src/cortex/observability/` | Sessionless run lifecycle (`Run`, `ObservabilityService`) and the structured debug-event seam (`DebugEvent`); owns `runs` and `debug_events`. `loop_events` stays with `trace`. |
+| Observability | `src/cortex/observability/` | Sessionless run lifecycle (`Run`, `ObservabilityService`), the structured clear-text debug-event seam (`DebugEvent`, `DebugEventType`, fail-open `record` with gap-free per-run `seq`), retention helpers (`RetentionPolicy`, `RetentionReport`, `run_retention_cleanup`); owns `runs` and `debug_events`. `loop_events` stays with `trace` and is never mixed with this module. |
 | Trace | `src/cortex/trace/` | `TraceRepository`, `TraceRecorder` (consumes the `LoopEvent` stream), `Pseudonymizer`, `audit`. See [trace-system.md](trace-system.md) |
 
 ### Group 2 — orchestration
@@ -368,7 +375,7 @@ because building the concretes is its job.
 | `goals` | `GoalRepository`, `InMemoryGoalRepository`, `PostgresGoalRepository` | `repository` |
 | `execution` | `ExecutionModule`, `TurnBuffer`, `TurnStream`, `WireFrame`, `NoResumableTurn`, `encode_frame`, `ThreadRouter`, `TopicRouter`, `TopicRoute`, `TopicDecision`, `RoutingDecision`, `route_sessionless_message`, `ensure_goal_thread`, `ensure_background_thread`, `ensure_main_thread`, `find_consent_thread`, `find_ask_user_thread` | `module`, `turns`, `routing` |
 | `validation` | `LogicEngine`, `ConceptValidationService`, `ConceptDerivationService`, `ground_atom`, `fact_atom`, `sanitize_value`, `RuleShape`, `ValidationResult`, `DerivationOutcome`, and the abduction surface (`AbductionService`, `AbductionGate`, `Hypothesis`, `HypothesisVerdict`, `abduction_prompt`, `parse_hypotheses`, `MAX_HYPOTHESES`, `MAX_CONTEXT_FACTS`, `ABDUCTION_PRIOR`, `ABDUCTION_SALIENCE`) | `abduction_gate`, `abduction_prompt`, `abduction_service`, `derivation_service`, `logic_engine`, `service` |
-| `observability` | `ObservabilityService`, `PostgresRunRepository`, `RunRepository`, `DebugEventRepository`, `Run`, `RunKind`, `RunStatus`, `DebugEvent`, `DebugEventType` | `service`, `repository` |
+| `observability` | `ObservabilityService`, `PostgresRunRepository`, `RunRepository`, `DebugEventRepository`, `Run`, `RunKind`, `RunStatus`, `DebugEvent`, `DebugEventType`, `RetentionPolicy`, `RetentionReport`, `run_retention_cleanup` | `service`, `repository` |
 | `trace` | `TraceRepository`, `TraceEvent`, `PostgresTraceRepository` | `recorder`, `audit`, `repository`, `pseudonymizer` |
 | `hostaccess` | `AccessPolicy`, `AccessService`, `AuditLog`, `AuditRecord`, `PolicyDecision`, `PolicyError`, `create_access_app`, `decide`, `load_policy` | `policy`, `service`, `audit`, `server`, `__main__` |
 | `notifications` | `PushSubscription`, `PushSubscriptionRepository`, `InMemoryPushSubscriptionRepository`, `PostgresPushSubscriptionRepository`, `Notification`, `NotificationKind`, `notification_for_event`, `NotificationPublisher` | `repository`, `publisher` |
@@ -422,6 +429,7 @@ flowchart TB
 
     subgraph G3[G3 consumers]
         Ev[eval]
+        Obs[observability]
         Tr[trace]
     end
 
@@ -467,6 +475,7 @@ flowchart TB
 
     API --> Exec
     API --> Inter
+    API --> Obs
     API --> Rul
     API --> Sess
     API --> Notif
@@ -479,6 +488,8 @@ flowchart TB
     Exec --> Loop
     Exec --> Goals
     Exec --> Events
+    Exec --> Obs
+    Exec --> Sess
     Inter --> Sess
     Ev --> Loop
     Ev --> Conf
@@ -488,6 +499,9 @@ flowchart TB
     Ev --> Sess
     Ev --> Shared
     Ev --> Tools
+    Obs --> Conf
+    Obs --> DB
+    Obs --> Shared
     Tr --> Conf
     Tr --> DB
     Tr --> Ev
@@ -545,7 +559,7 @@ through the `ContextProvider` bundle seam, never through raw SQL or
 ## Composition root
 
 `initialize_app()` in `src/cortex/main.py` applies migrations, then wires in order:
-sessions → goals → trace → memory → rules → LLM factory → validation pipeline
+sessions → goals → trace → observability (`PostgresRunRepository` → `ObservabilityService`) → memory → rules → LLM factory → validation pipeline
 (`LogicEngine` → `ConceptValidationService` → `ConceptDerivationService`) →
 tool registry → `ToolExecutorService` → `ContextBuilder`/`Reasoner`/`LoopExecutor`/`AgentLoop`
 → `ExecutionModule` → `InteractionService` → optional `MinionService`.
@@ -572,17 +586,52 @@ Migrations in `migrations/` (raw SQL, applied by `src/cortex/db/migrations/runne
 | `minions` | Registered minions, state, last heartbeat |
 | `api_keys` | Admin API tokens (hashed) |
 | `loop_events` | Pseudonymized runtime traces (ADR-0017) |
-| `runs`, `debug_events` | Sessionless runs (`conversation_id`, `thread_id`, `kind`, status, timing, usage) and structured debug events (owned by `observability`, ADR-0022; not mixed with `loop_events`) |
+| `runs`, `debug_events` | Sessionless runs (`conversation_id`, `thread_id`, `kind`, status, timing, usage) and structured debug events (owned by `observability`, ADR-0022; not mixed with `loop_events`). Retention tiers: visible turns + thread summaries until owner deletion; hidden `goal`/`background` raw transcript rows default 30 days; `debug_events` default 7 days; both windows configurable in `observability.*` and cleaned by `cortex debug:cleanup` (never touches visible turns or summaries) |
 | `rules`, `rule_uses` | Learned rules and the ledger of their applications (ADR-0020, [rule-system.md](rule-system.md)) |
 | `bn_cpts` | The latent-context network's learnable cells: one Dirichlet `counts` per (node, parent_state); the CPT is `counts / sum(counts)` at read time, `samples_seen` is derived (ADR-0026, [bayesian-context.md](bayesian-context.md)) |
 
 ## API surface
 
 FastAPI routes under `src/cortex/api/routes/`: `chat` (POST `/chat`, POST
-`/chat/stream`), `conversation` (GET `/conversation`, GET
-`/conversation/pending-consent`), `sessions`, `goals`, `minions` (admin),
+`/chat/stream`, GET `/chat/stream/resume`), `conversation` (GET `/conversation`, GET
+`/conversation/pending-consent`), `debug` (read-only GET `/debug/threads`,
+GET `/debug/threads/{thread_id}`, GET `/debug/runs/{run_id}`, GET
+`/debug/runs/{run_id}/events`), `sessions`, `goals`, `minions` (admin),
 `admin_auth`, `health`. SSE wire contract for `/chat/stream` is in
 [agentic-loop.md](agentic-loop.md).
+
+### Debug seam, read-only debug API and retention
+
+Every chat/goal/background **Run** (owned by `observability`, `runs`) records an
+append-only stream of clear-text **debug events** (`debug_events`) through a
+fail-open recorder: `run_started`, `thread_routed`, `context_assembled` (blocks +
+truncation manifest), `prompt`, `model_response` (decision/text/reasoning, usage,
+latency, model, stop info), `tool_start`/`tool_done` (name, call id, arguments,
+output/error, duration), `consent_requested`/`consent_resolved`,
+`thread_summary_updated`, `error` and `run_finished`. Events carry the
+conversation/thread/run ids and a per-run `seq` starting at 1, gap-free and
+monotonic (a failed insert logs a warning and does not consume a sequence
+number). The agentic loop receives a structural `DebugSink` protocol and never
+imports `observability`; the composition root injects the recorder. `loop_events`
+remains the separate opt-in, pseudonymized trace store and the debug seam never
+reads or writes it.
+
+The debug API is read-only, authenticated by the existing bearer token
+(`get_api_key`), returns 401 without it, 404 for an unknown thread/run and 422
+for malformed filters; it accepts no mutating HTTP method. `GET /debug/threads`
+searches (`q` over title/summary/message content) and filters hidden threads by
+`kind`/`state` with `limit`/`before` pagination; `GET /debug/threads/{thread_id}`
+returns the summary, newest-first runs and the hidden internal transcript (for
+goal/background threads too); `GET /debug/runs/{run_id}` returns the Run record;
+`GET /debug/runs/{run_id}/events?after_seq=&limit=` returns ordered events with
+`next_after_seq`.
+
+Retention (`cortex debug:cleanup`, `src/cortex/cli.py`): visible turns and thread
+summaries stay until owner deletion; hidden `goal`/`background` raw transcripts
+expire after `observability.hidden_transcript_retention_days` (default 30) and
+debug events after `observability.debug_event_retention_days` (default 7). The
+job is idempotent, uses strict `created_at < cutoff` predicates, and never
+deletes visible turns, thread rows or summaries.
 
 ## Deployment
 
@@ -597,8 +646,8 @@ FastAPI routes under `src/cortex/api/routes/`: `chat` (POST `/chat`, POST
 | `rizzo-pii` | pinned upstream `Rizzo-AI-Academy/rizzo-pii@v2.0.0` | Opt-in `--profile trace`; pseudonymization sidecar for trace capture |
 
 CLI (`cortex <command>`, `src/cortex/cli.py`): `token:create`, `traces:cleanup`,
-`rules:list`, `rules:show`, `rules:archive`, `memory:backfill-embeddings`,
-`backup:create`, `backup:restore`, `undo`, `version`.
+`debug:cleanup`, `rules:list`, `rules:show`, `rules:archive`,
+`memory:backfill-embeddings`, `backup:create`, `backup:restore`, `undo`, `version`.
 
 Backups and the safety store live at `SAFETY_STORE_DIR`
 (`~/.local/share/cortex`), outside the repo and outside every Compose volume:
@@ -657,7 +706,9 @@ judge model, pricing, circuit breaker), `mqtt` (broker_url, keepalive, reconnect
 `learning`, `tools` (allow-list), `safety` (store dir, backup retention,
 snapshot toggle, shell-guard bypass, pre-migration policy), `access` (the host
 access sidecar: enabled, socket or loopback URL, token file, timeout, consent
-TTL — off by default). `config.yaml` carries
+TTL — off by default), `observability` (`hidden_transcript_retention_days`
+default 30, `debug_event_retention_days` default 7; env namespace
+`OBSERVABILITY_`). `config.yaml` carries
 one optional section per slice. Sources rank `env > constructor arguments (config.yaml) > .env >
 secrets dir` (ADR-0019), implemented by
 `CortexSettings.settings_customise_sources` in `src/cortex/config/base.py`:
@@ -666,7 +717,8 @@ as a constructor argument beats `.env`, and `.env` beats the field default.
 
 Each slice reads its own environment namespace: `DATABASE_URL`/`DB_POOL_*`,
 `LLM_*` (plus the legacy `CIRCUIT_BREAKER_*` spellings), `MQTT_*`, `APP_*`,
-`TRACE_*`, `LOG_*`, `LEARNING_*`, `TOOLS_*`, `SAFETY_*`, `ACCESS_*`. The slices are nested fields of
+`TRACE_*`, `LOG_*`, `LEARNING_*`, `TOOLS_*`, `SAFETY_*`, `ACCESS_*`,
+`OBSERVABILITY_*`. The slices are nested fields of
 the root, so a bare variable named after one (`APP`, `LLM`, `TRACE`, …) is read
 as that slice and surfaces as a validation error rather than being ignored.
 

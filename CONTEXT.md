@@ -71,6 +71,45 @@ _Avoid_: guard clause, requirement, capability check
 The filter in `ContextBuilder.build()` and `build_quick()` that removes tool schemas whose tool precondition a checker proves false. Runs on every iteration, so a tool that becomes usable again reappears on the next one; a tool with no precondition, an unknown condition, an unknown tool or a failing checker is kept.
 _Avoid_: tool filter, permission layer, sandbox
 
+## Sessionless conversation
+
+Term definitions for the single-conversation model and its hidden internal work. Specified in
+[`docs/specs/sessionless-conversation.md`](docs/specs/sessionless-conversation.md), documented in
+[`docs/specs/sessions.md`](docs/specs/sessions.md); decision in
+[ADR-0036](docs/adr/0036-sessionless-conversation.md).
+
+**Conversation**:
+The one persistent conversation per Cortex installation that every client and bearer token shares. It is the only conversation the user experiences; it is not a session list. The visible timeline is a read model projecting turns from its visible threads (`main`, `topic`, `legacy`).
+_Avoid_: session, chat, thread
+
+**Thread**:
+A hidden container of messages and runs inside the Conversation, stored as a `sessions` row with `conversation_id`, `kind` (`main`, `topic`, `goal`, `background`, `legacy`), `title` and `summary`. A `main` thread is the interactive default; goals and background tasks get hidden threads; legacy sessions stay `kind='legacy'`.
+_Avoid_: session, channel, topic (bare)
+
+**Legacy session**:
+A pre-sessionless client's session, kept wire-compatible through `/sessions` and stored as a hidden `legacy` thread linked to the Conversation. Its `/chat`, `/chat/stream`, `/chat/stream/resume` and `/sessions/{id}/pending-consent` contracts are unchanged.
+_Avoid_: old session, migrated session
+
+**Run**:
+One execution of a thread — a sessionless chat turn, a goal run or a background task — with a stable `run_id`, `conversation_id`, `thread_id`, kind, status (`pending` → `running` → `completed`/`failed`/`cancelled`), timing, token totals and optional `goal_id`. Messages produced by a run carry its `run_id`.
+_Avoid_: execution, job, trace
+
+**Thread summary**:
+A bounded textual summary stored on a Thread with a `summary_through_message_id` watermark; sibling threads contribute only their summaries to cross-thread context, and visible summaries stay until owner deletion.
+_Avoid_: context window, memory, digest
+
+**Topic routing**:
+the deterministic-first routing policy for a sessionless message: consent/ask_user owners first, then the `main` default, then an injected small topic router that may reuse or create a `topic` thread; every decision is recorded as a `thread_routed` debug event.
+_Avoid_: intent detection, classifier
+
+**Debug event**:
+One append-only, clear-text structured process record scoped to a Run (`run_started`, `thread_routed`, `context_assembled`, `prompt`, `model_response`, `tool_start`, `tool_done`, `consent_requested`, `consent_resolved`, `thread_summary_updated`, `error`, `run_finished`) with a per-run monotonic `seq` starting at 1 and the conversation/thread/run ids. Stored in `debug_events` (observability module, default 7-day retention); distinct from the opt-in pseudonymized `loop_events` trace store.
+_Avoid_: trace, log line, loop event
+
+**Debug sink**:
+The structural `DebugSink` protocol defined on the agentic side (`record(kind, payload) -> None`) so the loop can emit debug events without importing the observability module; the composition root injects the observability recorder, and a sink failure is fail-open (logged, never changes the turn).
+_Avoid_: logger, exporter, trace recorder
+
 ## Notifications
 
 Term definitions for the Android client's notifications. Specified in

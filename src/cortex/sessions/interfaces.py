@@ -174,3 +174,25 @@ class ThreadRepository(ABC):
     ) -> Thread | None:
         """Persist a bounded thread summary and its message watermark."""
         return None
+
+    async def list_thread_messages(
+        self,
+        thread_id: UUID,
+        *,
+        limit: int = 50,
+        before: datetime | None = None,
+    ) -> list[Message]:
+        """Read one hidden thread's messages for the debug seam.
+
+        Defaults to an empty list so a minimal read-only ThreadRepository fake
+        stays source-compatible; Postgres returns the thread's own messages.
+        """
+        return []
+
+    async def delete_hidden_transcript_messages(self, cutoff: datetime) -> int:
+        """Delete hidden goal/background raw transcript rows older than cutoff.
+
+        Visible turns (main/topic/legacy) and thread summaries are never
+        touched. Defaults to zero for source-compatible fakes.
+        """
+        return 0

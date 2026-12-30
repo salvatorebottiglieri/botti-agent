@@ -49,32 +49,52 @@ class _RunDebugSink:
     """Synchronous structural DebugSink bound to a run and observability service.
 
     The agentic protocol is synchronous (``record(kind, payload) -> None``) while
-    persistence is async; each record schedules the service call as a task and
-    ``flush`` awaits them before the run is finished, preserving event order and
-    ensuring no debug event is lost. The service itself is fail-open.
+    persistence is async; each record chains the service call after the previous
+    one and ``flush`` awaits the chain before the run is finished, preserving
+    exact event order and ensuring no debug event is lost. The service itself is
+    fail-open: a recorder failure logs a warning and never breaks the run.
     """
 
     def __init__(self, observability: ObservabilityService | None, run_id: UUID) -> None:
         self._observability = observability
         self._run_id = run_id
+        self._tail: asyncio.Task[None] | None = None
         self._tasks: list[asyncio.Task[None]] = []
+        self._seen: set[str] = set()
 
     def record(self, kind: str, payload: dict[str, Any]) -> None:
+        self._seen.add(kind)
         if self._observability is None:
             return
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
+            logger.warning(
+                "Debug sink record %s called outside a running loop; dropped", kind
+            )
             return
-        task = loop.create_task(self._record(kind, payload))
+        previous = self._tail
+        task = loop.create_task(self._record_after(previous, kind, payload))
+        self._tail = task
         self._tasks.append(task)
         task.add_done_callback(self._forget)
+
+    def has_recorded(self, kind: str) -> bool:
+        """Whether this run's loop already emitted an event of ``kind``."""
+        return kind in self._seen
 
     def _forget(self, task: asyncio.Task[None]) -> None:
         if task in self._tasks:
             self._tasks.remove(task)
 
-    async def _record(self, kind: str, payload: dict[str, Any]) -> None:
+    async def _record_after(
+        self,
+        previous: asyncio.Task[None] | None,
+        kind: str,
+        payload: dict[str, Any],
+    ) -> None:
+        if previous is not None:
+            await asyncio.gather(previous, return_exceptions=True)
         if self._observability is None:
             return
         try:
@@ -83,12 +103,11 @@ class _RunDebugSink:
             logger.warning("Debug sink record failed; continuing turn", exc_info=True)
 
     async def flush(self) -> None:
-        while self._tasks:
-            pending = list(self._tasks)
+        while True:
+            pending = [task for task in self._tasks if not task.done()]
+            if not pending:
+                return
             await asyncio.gather(*pending, return_exceptions=True)
-            for task in pending:
-                if task in self._tasks:
-                    self._tasks.remove(task)
 
 
 class ExecutionModule:
@@ -442,22 +461,54 @@ class ExecutionModule:
         *,
         goal_id: UUID | None = None,
     ) -> Run:
+        run: Run
         if self._observability is not None:
             try:
                 if goal_id is not None:
-                    return await self._observability.start_run(
+                    run = await self._observability.start_run(
                         conversation_id, thread_id, kind, goal_id=goal_id
                     )
-                return await self._observability.start_run(
-                    conversation_id, thread_id, kind
-                )
+                else:
+                    run = await self._observability.start_run(
+                        conversation_id, thread_id, kind
+                    )
             except Exception:
                 logger.warning("Starting run failed; continuing untracked", exc_info=True)
+                run = self._untracked_run(
+                    conversation_id, thread_id, kind, goal_id
+                )
+        else:
+            run = self._untracked_run(conversation_id, thread_id, kind, goal_id)
+        await self._record(
+            run.id,
+            "run_started",
+            {
+                "run_id": str(run.id),
+                "conversation_id": str(conversation_id),
+                "thread_id": str(thread_id),
+                "kind": str(RunKind(kind).value if kind in {k.value for k in RunKind} else kind),
+                "goal_id": str(goal_id) if goal_id is not None else None,
+                "status": RunStatus.RUNNING.value,
+            },
+        )
+        return run
+
+    @staticmethod
+    def _untracked_run(
+        conversation_id: UUID,
+        thread_id: UUID,
+        kind: str,
+        goal_id: UUID | None,
+    ) -> Run:
+        try:
+            kind_value = RunKind(kind)
+        except ValueError:
+            kind_value = RunKind.CHAT
         return Run(
             id=uuid4(),
             conversation_id=conversation_id,
             thread_id=thread_id,
-            kind=RunKind(kind),
+            kind=kind_value,
             status=RunStatus.RUNNING,
             goal_id=goal_id,
             started_at=datetime.now(UTC),
@@ -555,6 +606,16 @@ class ExecutionModule:
                 if isinstance(event, ErrorEvent):
                     elapsed = int(round((time.monotonic() - started) * 1000))
                     await sink.flush()
+                    if not sink.has_recorded("error"):
+                        await self._record(
+                            run.id,
+                            "error",
+                            {
+                                "error": event.error,
+                                "code": event.code,
+                                "source": "loop",
+                            },
+                        )
                     await self._finish_run(
                         run.id,
                         status="failed",
@@ -573,6 +634,20 @@ class ExecutionModule:
             elapsed = int(round((time.monotonic() - started) * 1000))
             await sink.flush()
             if not finished:
+                if not sink.has_recorded("error"):
+                    await self._record(
+                        run.id,
+                        "error",
+                        {
+                            "error": str(exc),
+                            "code": (
+                                "max_iterations"
+                                if isinstance(exc, MaxIterationsError)
+                                else None
+                            ),
+                            "type": type(exc).__name__,
+                        },
+                    )
                 await self._finish_run(
                     run.id,
                     status="failed",
@@ -590,6 +665,16 @@ class ExecutionModule:
             if not finished:
                 elapsed = int(round((time.monotonic() - started) * 1000))
                 await sink.flush()
+                if not sink.has_recorded("error"):
+                    await self._record(
+                        run.id,
+                        "error",
+                        {
+                            "error": "turn ended without a terminal response",
+                            "code": None,
+                            "source": "execution",
+                        },
+                    )
                 await self._finish_run(
                     run.id,
                     status="failed",
@@ -728,6 +813,21 @@ class ExecutionModule:
         )
         run = await self._start_run(conversation_id, thread.id, "goal", goal_id=goal.id)
         self._goal_runs[goal.id] = run
+        await self._record(
+            run.id,
+            "thread_routed",
+            {
+                "conversation_id": str(conversation_id),
+                "source_thread_id": None,
+                "target_thread_id": str(thread.id),
+                "from_thread_id": None,
+                "to_thread_id": str(thread.id),
+                "reason": "goal_thread",
+                "created_thread": False,
+                "degraded": False,
+                "goal_id": str(goal.id),
+            },
+        )
         return thread, run
 
     async def get_goal(self, goal_id: UUID) -> Goal | None:
@@ -1013,6 +1113,20 @@ class ExecutionModule:
         conversation_id = await self._resolve_conversation_id()
         thread = await ensure_background_thread(self._thread_repository, conversation_id, text)
         run = await self._start_run(conversation_id, thread.id, "background")
+        await self._record(
+            run.id,
+            "thread_routed",
+            {
+                "conversation_id": str(conversation_id),
+                "source_thread_id": None,
+                "target_thread_id": str(thread.id),
+                "from_thread_id": None,
+                "to_thread_id": str(thread.id),
+                "reason": "background_thread",
+                "created_thread": True,
+                "degraded": False,
+            },
+        )
         task = asyncio.create_task(
             self._run_background_task(
                 thread,
@@ -1102,6 +1216,12 @@ class ExecutionModule:
             reply = reply or error
         elapsed = int(round((time.monotonic() - started) * 1000))
         await sink.flush()
+        if error and not sink.has_recorded("error"):
+            await self._record(
+                run.id,
+                "error",
+                {"error": error, "code": None, "source": "background"},
+            )
         await self._finish_run(
             run.id,
             status=status,
@@ -1139,6 +1259,12 @@ class ExecutionModule:
         _thread, run = execution
         if sink is not None:
             await sink.flush()
+        if error and (sink is None or not sink.has_recorded("error")):
+            await self._record(
+                run.id,
+                "error",
+                {"error": error, "code": stop_reason, "source": "goal"},
+            )
         await self._finish_run(
             run.id,
             status=status,

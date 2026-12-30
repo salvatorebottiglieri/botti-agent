@@ -17,6 +17,7 @@ from cortex.config.learning import LearningSettings
 from cortex.config.llm import LLMSettings, ModelPricing, derive_cost
 from cortex.config.logging import LoggingSettings
 from cortex.config.mqtt import MQTTSettings
+from cortex.config.observability import ObservabilitySettings
 from cortex.config.safety import SafetySettings
 from cortex.config.tools import ToolsSettings
 from cortex.config.trace import TraceSettings
@@ -30,6 +31,7 @@ __all__ = [
     "LoggingSettings",
     "MQTTSettings",
     "ModelPricing",
+    "ObservabilitySettings",
     "SafetySettings",
     "Settings",
     "ToolsSettings",
@@ -65,6 +67,7 @@ class Settings(CortexSettings):
     tools: ToolsSettings = Field(default_factory=ToolsSettings)
     safety: SafetySettings = Field(default_factory=SafetySettings)
     access: HostAccessSettings = Field(default_factory=HostAccessSettings)
+    observability: ObservabilitySettings = Field(default_factory=ObservabilitySettings)
 
     def __repr__(self) -> str:
         """Hide sensitive values in repr."""

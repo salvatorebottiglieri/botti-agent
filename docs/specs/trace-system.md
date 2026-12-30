@@ -20,7 +20,12 @@ Distinct from:
 
 - the **conversation** (`messages` table), which feeds the context builder and
   keeps real data;
-- a **transcript** (the in-memory `Sequence[LoopEvent]` the judge consumes).
+- a **transcript** (the in-memory `Sequence[LoopEvent]` the judge consumes);
+- the observability module's clear-text **debug events** (`debug_events` table,
+  7-day default retention), which record sessionless goal/background runs for
+  the read-only debug API. The two stores never mix: a debug event is never
+  written to or read from `loop_events`, and trace capture never writes debug
+  events.
 
 ## Capture
 
