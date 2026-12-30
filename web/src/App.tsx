@@ -64,7 +64,12 @@ export default function App() {
   }, []);
 
   const handleConnect = useCallback(() => {
-    setToken(readToken());
+    const stored = readToken();
+    if (!stored) {
+      setGateError("Could not read the saved token. Enter it again.");
+      return;
+    }
+    setToken(stored);
     setGeneration((value) => value + 1);
     setUnauthorized(false);
     setGateError(null);

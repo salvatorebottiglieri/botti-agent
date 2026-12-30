@@ -33,7 +33,12 @@ export function parseRoute(pathname: string, search: string): ConsoleRoute {
     const rest = path.slice("/console/debug/threads/".length);
     const segment = rest.split("/")[0] ?? "";
     if (segment.length > 0) {
-      const threadId = decodeURIComponent(segment);
+      let threadId = segment;
+      try {
+        threadId = decodeURIComponent(segment);
+      } catch {
+        threadId = segment;
+      }
       const runId = params.get("run");
       return runId
         ? { name: "debug", threadId, runId }

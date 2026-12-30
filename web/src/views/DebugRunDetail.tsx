@@ -252,15 +252,20 @@ export function DebugRunDetail({
         if (cancelled) return;
         if (cause instanceof UnauthorizedError) {
           unauthorizedRef.current?.(cause);
-        } else if (
+          stopped = true;
+          return;
+        }
+        if (
           cause instanceof NotFoundError ||
           (cause instanceof ApiError && cause.status === 404)
         ) {
           setRun(null);
           setEvents([]);
           setNotFound(true);
+          stopped = true;
+          return;
         }
-        stopped = true;
+        schedule();
         return;
       }
       schedule();
