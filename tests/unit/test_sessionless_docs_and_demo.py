@@ -89,10 +89,11 @@ def test_adr_records_sessionless_model_migration_compatibility_debug_and_retenti
 
 
 def test_demo_script_covers_ac_1_to_ac_11_and_runs_green(tmp_path: Path) -> None:
+    """The ticket acceptance set is feature-wide AC-1..AC-18; the historical name stays for traceability."""
     assert DEMO.is_file(), "tests/app/demo/sessionless-conversation.py is missing"
     assert DEMO.stat().st_mode & 0o111, "the demo script must be executable"
     source = DEMO.read_text(encoding="utf-8")
-    for number in range(1, 12):
+    for number in range(1, 19):
         assert f"    {number}: " in source or f"\"{number}\": " in source or f"'{number}': " in source
     out = tmp_path / "demo-run.txt"
     completed = subprocess.run(
@@ -109,7 +110,7 @@ def test_demo_script_covers_ac_1_to_ac_11_and_runs_green(tmp_path: Path) -> None
         + completed.stderr
     )
     lines = completed.stdout.splitlines()
-    for number in range(1, 12):
+    for number in range(1, 19):
         expected = f"AC-{number} \u2014 "
         matching = [line for line in lines if line.startswith(expected)]
         assert matching, f"demo did not print AC-{number}: {lines}\n{completed.stderr}"

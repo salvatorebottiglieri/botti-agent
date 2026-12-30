@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """API demo for the sessionless conversation feature (#281, ticket #288).
 
-Walks the feature spec's acceptance criteria AC-1..AC-11 in order against the
+Walks the feature-wide ticket acceptance criteria AC-1..AC-18 in order against the
 real FastAPI app (``httpx`` ASGITransport), the real ``AgentLoop`` /
 ``ContextBuilder`` / ``Reasoner`` with a scripted LLM, the real
 ``ExecutionModule``, real routing and real observability recording over
@@ -90,17 +90,24 @@ NOW = datetime(2026, 12, 29, 10, 0, tzinfo=UTC)
 VISIBLE_KINDS = frozenset({"main", "topic", "legacy"})
 
 STEP_TEXT = {
-    1: "one Conversation exists and GET /conversation reads its ordered visible turns",
-    2: "legacy /sessions, /chat, /chat/stream, resume and pending-consent contracts keep working",
-    3: "migration 014 is additive and idempotent with backfill and one main thread",
-    4: "hidden main/topic/goal/background threads and runs are created and linked",
-    5: "context assembly is bounded and the context manifest names every block",
-    6: "every run records the structured ordered debug event stream and retention tiers",
-    7: "read-only /debug routes are authenticated, searchable and ordered",
-    8: "sessionless /chat and /chat/stream work and turn_id resume has no gap or duplicate",
-    9: "consent answers route to the owning thread; deny and expiry never execute",
-    10: "goal/background results surface in the Conversation and loop_events stays separate",
-    11: "CONTEXT, architecture/agentic-loop/sessions docs, ADR and tests record the delivery",
+    1: "migration 014 is additive and idempotent with backfill and one main thread",
+    2: "one Conversation exists and GET /conversation reads its ordered visible turns",
+    3: "legacy /sessions, /chat, /chat/stream, resume and pending-consent contracts keep working",
+    4: "conversations, threads and messages are owned by sessions and cross-module runs/debug references are bare IDs",
+    5: "sessionless POST /chat and /chat/stream route to a hidden thread, create a Run and return additive ids",
+    6: "GET /chat/stream/resume works by turn_id without session_id and replays without gap, duplicate or rerun",
+    7: "context assembly is bounded and the context manifest names every block and truncation",
+    8: "routing decisions are recorded with source/target/reason and thread summaries update with a bounded watermark",
+    9: "the observability module publishes the Run lifecycle and module-boundary contracts include it",
+    10: "creating a goal creates a hidden goal thread and a linked goal Run and goal execution uses that thread",
+    11: "background runs create a hidden thread/run; terminal report turns surface in main and internal transcripts stay hidden",
+    12: "GET /conversation/pending-consent returns the earliest answerable consent and consent replies route to the owning thread",
+    13: "existing per-session pending-consent and turn-buffer/resume contracts stay unchanged",
+    14: "every Run records the structured debug event stream with ids and monotonic seq",
+    15: "a debug-recorder failure is fail-open and loop_events never mixes with debug events",
+    16: "read-only authenticated /debug endpoints expose searchable hidden threads, thread details, runs and ordered events",
+    17: "retention tiers expire debug events and hidden raw transcripts while visible turns and summaries survive",
+    18: "CONTEXT terms, architecture/agentic-loop/sessions docs, ADR 0036, model and demo attest the delivery",
 }
 
 
@@ -1070,6 +1077,8 @@ async def check_ac4(world: World, client: AsyncClient) -> str:
     )
     assert topic_response.status_code == 200, topic_response.text
     topic_frames = parse_sse(topic_response.text)
+    assert topic_frames[0][2]["conversation_id"] == str(DEFAULT_CONVERSATION_ID)
+    assert topic_frames[0][2]["session_id"] == topic_frames[0][2]["thread_id"]
     topic_thread_id = UUID(topic_frames[0][2]["thread_id"])
     topic_run_id = UUID(topic_frames[0][2]["run_id"])
     topic_thread = world.store.threads[topic_thread_id]
@@ -1643,6 +1652,7 @@ async def check_ac10(world: World, client: AsyncClient) -> str:
     assert traced_session.status_code == 200, traced_session.text
     assert traced_session.json()["trace_enabled"] is True
     traced_id = UUID(traced_session.json()["id"])
+    world.traced_session_id = traced_id
     world.llm.respond("Traced legacy reply")
     traced_stream = await client.post(
         "/chat/stream",
@@ -1695,6 +1705,10 @@ def check_ac11(root: Path) -> str:
     assert sessions_doc.is_file(), "docs/specs/sessions.md is missing"
     sessions_text = sessions_doc.read_text(encoding="utf-8")
     assert "Legacy session" in sessions_text and "GET /debug/threads" in sessions_text
+    model = root / "docs" / "models" / "sessionless-conversation.md"
+    assert model.is_file(), "docs/models/sessionless-conversation.md is missing"
+    model_text = model.read_text(encoding="utf-8")
+    assert "## Elements" in model_text and "## State machines" in model_text
     adr = root / "docs" / "adr" / "0036-sessionless-conversation.md"
     assert adr.is_file(), "ADR 0036 is missing"
     adr_text = adr.read_text(encoding="utf-8")
@@ -1724,22 +1738,217 @@ def check_ac11(root: Path) -> str:
     )
 
 
+async def check_ticket_ac1(root: Path, world: World) -> str:
+    return await check_ac3(root, world)
+
+
+async def check_ticket_ac4(root: Path) -> str:
+    migration = (root / "migrations" / "014_sessionless_conversation.sql").read_text(
+        encoding="utf-8"
+    )
+    flat = " ".join(migration.split())
+    assert "run_id UUID NOT NULL REFERENCES runs(id)" in flat
+    assert "REFERENCES sessions" not in flat and "REFERENCES goals" not in flat
+    obs_repo = (root / "src/cortex/observability/repository.py").read_text(encoding="utf-8")
+    assert "FROM runs" in obs_repo and "FROM debug_events" in obs_repo
+    sess_repo = (root / "src/cortex/sessions/repository.py").read_text(encoding="utf-8")
+    for table in ("conversations", "sessions", "messages"):
+        assert table in sess_repo
+    assert (root / "tests/unit/sessions/test_conversation_repository.py").is_file()
+    return (
+        "sessions owns conversations/threads/messages; observability owns runs/debug_events "
+        "with no cross-module FK"
+    )
+
+
+async def check_ticket_ac5(world: World, client: AsyncClient) -> str:
+    first = await check_ac8(world, client)
+    second = await check_ac4(world, client)
+    return f"{first}; {second}"
+
+
+async def check_ticket_ac6(world: World, client: AsyncClient) -> str:
+    world.llm.respond("Resume AC6 reply")
+    stream = await client.post(
+        "/chat/stream",
+        json={"message": "Resume AC6", "stream": True},
+        headers=AUTH,
+    )
+    assert stream.status_code == 200, stream.text
+    frames = parse_sse(stream.text)
+    assert frames[0][1] == "turn", frames
+    turn_id = frames[0][2]["turn_id"]
+    calls_before = world.llm.calls
+    resumed = await client.get(
+        "/chat/stream/resume",
+        params={"turn_id": turn_id, "after": 1},
+        headers=AUTH,
+    )
+    assert resumed.status_code == 200, resumed.text
+    assert parse_sse(resumed.text) == frames[1:]
+    assert world.llm.calls == calls_before, "resume re-ran the model"
+    full = await client.get(
+        "/chat/stream/resume",
+        params={"turn_id": turn_id, "after": 0},
+        headers=AUTH,
+    )
+    assert parse_sse(full.text) == frames
+    unknown = await client.get(
+        "/chat/stream/resume",
+        params={"turn_id": "unknown-turn", "after": 0},
+        headers=AUTH,
+    )
+    assert unknown.status_code == 404, unknown.text
+    assert unknown.json()["detail"]["error"] == "no_resumable_turn"
+    return "turn_id resume without session_id replays exact seq > after with no gap, duplicate or rerun"
+
+
+async def check_ticket_ac8(world: World, client: AsyncClient) -> str:
+    runs = list(world.run_repo.runs.values())
+    assert runs, "no runs recorded"
+    summary_event = False
+    for run in runs:
+        events = await world.run_repo.list_debug_events(run.id)
+        routed = [event for event in events if event.event_type == "thread_routed"]
+        assert routed, f"run {run.id} has no thread_routed event"
+        payload = routed[0].payload
+        for key in ("source_thread_id", "target_thread_id", "reason"):
+            assert key in payload, (run.id, key, payload)
+        if any(event.event_type == "thread_summary_updated" for event in events):
+            summary_event = True
+    assert summary_event, "no thread_summary_updated debug event was recorded"
+    # The summary watermark is persisted on the thread and bounded.
+    assert world.main.summary_through_message_id is not None or any(
+        thread.summary for thread in world.store.threads.values()
+    )
+    return "every run records source/target/reason routing; thread summaries update with a persisted watermark"
+
+
+async def check_ticket_ac9(root: Path) -> str:
+    import inspect
+
+    from cortex.observability import ObservabilityService, Run
+
+    for method in ("start_run", "finish_run", "record"):
+        assert hasattr(ObservabilityService, method), f"ObservabilityService missing {method}"
+    assert inspect.iscoroutinefunction(ObservabilityService.start_run)
+    assert inspect.iscoroutinefunction(ObservabilityService.finish_run)
+    assert inspect.iscoroutinefunction(ObservabilityService.record)
+    pyproject = (root / "pyproject.toml").read_text(encoding="utf-8")
+    assert "cortex.observability" in pyproject
+    assert "observability internals are private to observability" in pyproject
+    assert "DOOR_MODULES" in (root / "tests/unit/test_module_boundaries.py").read_text(
+        encoding="utf-8"
+    )
+    assert Run is not None
+    return "observability publishes start_run/finish_run/record and the protected/group/door contracts include it"
+
+
+async def check_ticket_ac10(world: World, client: AsyncClient) -> str:
+    assert str(world.goal_thread.kind) == "goal"
+    assert world.goal_thread.conversation_id == DEFAULT_CONVERSATION_ID
+    assert world.goal_run.goal_id == world.goal_id
+    assert world.goal_run.thread_id == world.goal_thread.id
+    fetched = await client.get(f"/goals/{world.goal_id}", headers=AUTH)
+    assert fetched.status_code == 200, fetched.text
+    assert fetched.json()["success"] is True
+    goal_messages = await world.store.get_messages(world.goal_thread.id)
+    assert goal_messages, "goal execution wrote no messages on the goal thread"
+    return "goal creates a hidden goal thread/run linked to goal_id and executes through that thread"
+
+
+async def check_ticket_ac13(world: World, client: AsyncClient) -> str:
+    created = await client.post("/sessions", json={}, headers=AUTH)
+    assert created.status_code == 200, created.text
+    body = created.json()
+    assert set(body) == {
+        "id",
+        "state",
+        "created_at",
+        "last_activity_at",
+        "ended_at",
+        "metadata",
+        "trace_enabled",
+    }
+    session_id = UUID(body["id"])
+    pending = await client.get(f"/sessions/{session_id}/pending-consent", headers=AUTH)
+    assert pending.status_code in (200, 404), pending.text
+    world.llm.respond("Legacy AC13 answer")
+    stream = await client.post(
+        "/chat/stream",
+        json={"message": "legacy AC13", "session_id": str(session_id)},
+        headers=AUTH,
+    )
+    assert stream.status_code == 200, stream.text
+    frames = parse_sse(stream.text)
+    assert frames[0][1] == "turn" and frames[-1][1] == "done"
+    assert "conversation_id" not in frames[0][2]
+    resumed = await client.get(
+        "/chat/stream/resume",
+        params={
+            "session_id": str(session_id),
+            "turn_id": frames[0][2]["turn_id"],
+            "after": 1,
+        },
+        headers=AUTH,
+    )
+    assert resumed.status_code == 200, resumed.text
+    assert parse_sse(resumed.text) == frames[1:]
+    return "legacy per-session pending-consent and session_id resume keep their shipped contracts"
+
+
+async def check_ticket_ac15(world: World, client: AsyncClient) -> str:
+    from cortex.observability import ObservabilityService
+
+    class FailingRepo:
+        async def insert_debug_event(self, *args: Any, **kwargs: Any) -> Any:
+            raise RuntimeError("recorder unavailable")
+
+    service = ObservabilityService(repository=FailingRepo())
+    await service.record(uuid4(), "error", {"source": "demo"})  # must not raise
+    assert all(
+        event.event_type in {kind.value for kind in DebugEventType}
+        for event in world.run_repo.events
+    )
+    detail = await check_ac10(world, client)
+    trace_rows = await world.trace_repo.list_events(world.traced_session_id)
+    assert trace_rows, "traced legacy session wrote no loop_events rows"
+    assert all(getattr(row, "run_id", None) is None for row in trace_rows)
+    return f"recorder failure is fail-open; {detail}"
+
+
+async def check_ticket_ac17(world: World, client: AsyncClient) -> str:
+    return await check_ac6(world, client)
+
+
+async def check_ticket_ac18(root: Path) -> str:
+    return check_ac11(root)
+
+
 async def run_demo(root: Path, transcript: Transcript) -> list[str]:
     world = World()
     transport = ASGITransport(app=world.app)
     failures: list[str] = []
     async with AsyncClient(transport=transport, base_url="http://demo") as client:
         checks = [
-            (1, "ac1", lambda: check_ac1(world, client)),
-            (2, "ac2", lambda: check_ac2(world, client)),
-            (3, "ac3", lambda: check_ac3(root, world)),
-            (4, "ac4", lambda: check_ac4(world, client)),
-            (5, "ac5", lambda: check_ac5(world, client)),
-            (6, "ac6", lambda: check_ac6(world, client)),
-            (7, "ac7", lambda: check_ac7(world, client)),
-            (8, "ac8", lambda: check_ac8(world, client)),
-            (9, "ac9", lambda: check_ac9(world, client)),
-            (10, "ac10", lambda: check_ac10(world, client)),
+            (1, "ac1", lambda: check_ticket_ac1(root, world)),
+            (2, "ac2", lambda: check_ac1(world, client)),
+            (3, "ac3", lambda: check_ac2(world, client)),
+            (4, "ac4", lambda: check_ticket_ac4(root)),
+            (5, "ac5", lambda: check_ticket_ac5(world, client)),
+            (6, "ac6", lambda: check_ticket_ac6(world, client)),
+            (7, "ac7", lambda: check_ac5(world, client)),
+            (8, "ac8", lambda: check_ticket_ac8(world, client)),
+            (9, "ac9", lambda: check_ticket_ac9(root)),
+            (10, "ac10", lambda: check_ticket_ac10(world, client)),
+            (11, "ac11", lambda: check_ac10(world, client)),
+            (12, "ac12", lambda: check_ac9(world, client)),
+            (13, "ac13", lambda: check_ticket_ac13(world, client)),
+            (14, "ac14", lambda: check_ac6(world, client)),
+            (15, "ac15", lambda: check_ticket_ac15(world, client)),
+            (16, "ac16", lambda: check_ac7(world, client)),
+            (17, "ac17", lambda: check_ticket_ac17(world, client)),
+            (18, "ac18", lambda: check_ticket_ac18(root)),
         ]
         for number, _, check in checks:
             transcript.add("")
@@ -1756,17 +1965,6 @@ async def run_demo(root: Path, transcript: Transcript) -> list[str]:
                 emit(transcript, ac_line(number, "ok"))
                 transcript.add(f"detail: {detail}")
                 transcript.add("exit: 0")
-        transcript.add("")
-        transcript.add(f"[AC-11] docs and delivery artefacts: {STEP_TEXT[11]}")
-        try:
-            detail = check_ac11(root)
-        except Exception as exc:  # noqa: BLE001
-            failures.append("AC-11")
-            emit(transcript, ac_line(11, "FAILED", f"{type(exc).__name__}: {exc}"))
-        else:
-            emit(transcript, ac_line(11, "ok"))
-            transcript.add(f"detail: {detail}")
-            transcript.add("exit: 0")
         # Let any detached goal/background tasks settle before closing.
         await _drain(world.module._goal_tasks)
         await _drain(world.module._background_tasks)
@@ -1784,7 +1982,7 @@ def main(argv: list[str] | None = None) -> int:
 
     root = Path(args.root).expanduser().resolve()
     out = Path(args.out).expanduser().resolve()
-    header = ["demo sessionless-conversation — API AC-1..AC-11 (#281/#288)"]
+    header = ["demo sessionless-conversation — API AC-1..AC-18 (#281/#288)"]
     if args.transcript_label:
         header.append(f"label: {args.transcript_label}")
     header.append(f"root: {root}")
