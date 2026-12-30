@@ -495,6 +495,20 @@ class PostgresThreadRepository(ThreadRepository):
             )
             return [_row_to_session(row) for row in rows]
 
+    async def list_threads(self, conversation_id: UUID) -> list[Thread]:
+        """List every thread of a conversation (all kinds), newest activity first."""
+        async with DbSession() as db:
+            rows = await db.fetch(
+                f"""
+                SELECT {_SESSION_COLUMNS}
+                FROM sessions s
+                WHERE s.conversation_id = $1
+                ORDER BY s.last_activity_at DESC, s.id DESC
+                """,
+                conversation_id,
+            )
+            return [_row_to_session(row) for row in rows]
+
     async def get_thread_by_id(self, thread_id: UUID) -> Thread | None:
         """Get a thread by id, or None when missing."""
         async with DbSession() as db:
@@ -505,6 +519,29 @@ class PostgresThreadRepository(ThreadRepository):
                 WHERE id = $1
                 """,
                 thread_id,
+            )
+            if row is None:
+                return None
+            return _row_to_session(row)
+
+    async def update_summary(
+        self,
+        thread_id: UUID,
+        summary: str,
+        summary_through_message_id: UUID | None = None,
+    ) -> Thread | None:
+        """Persist a thread summary and its bounded message watermark."""
+        async with DbSession() as db:
+            row = await db.fetchrow(
+                f"""
+                UPDATE sessions
+                SET summary = $2, summary_through_message_id = $3
+                WHERE id = $1
+                RETURNING {_SESSION_COLUMNS}
+                """,
+                thread_id,
+                summary,
+                summary_through_message_id,
             )
             if row is None:
                 return None

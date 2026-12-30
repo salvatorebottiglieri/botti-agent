@@ -127,3 +127,21 @@ class ThreadRepository(ABC):
     async def get_thread_by_id(self, thread_id: UUID) -> Thread | None:
         """Get a thread by its id, or None when it does not exist."""
         ...
+
+    async def list_threads(self, conversation_id: UUID) -> list[Thread]:
+        """List all threads of a conversation, for bounded sibling summaries.
+
+        Defaults to the interactive threads so a legacy implementation stays
+        source-compatible; Postgres returns every kind, including goal and
+        background threads (their summaries only, never their transcripts).
+        """
+        return await self.list_interactive_threads(conversation_id)
+
+    async def update_summary(
+        self,
+        thread_id: UUID,
+        summary: str,
+        summary_through_message_id: UUID | None = None,
+    ) -> Thread | None:
+        """Persist a bounded thread summary and its message watermark."""
+        return None

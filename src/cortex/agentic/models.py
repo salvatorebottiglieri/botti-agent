@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
+from cortex.agentic.debug import DebugSink as DebugSink
+from cortex.agentic.debug import RunContext as RunContext
 from cortex.shared.bundle import MemoryContext
 
 if TYPE_CHECKING:
@@ -79,6 +82,74 @@ class GoalContext:
 
 
 @dataclass
+class ContextBlock:
+    """One entry of the context manifest: source, size, truncation and reason."""
+
+    name: str
+    source: str = ""
+    item_count: int = 0
+    chars: int = 0
+    truncated: bool = False
+    drop_reason: str | None = None
+
+    @property
+    def count(self) -> int:
+        """Alias for item_count (size vocabulary used by the manifest)."""
+        return self.item_count
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "source": self.source,
+            "item_count": self.item_count,
+            "count": self.item_count,
+            "chars": self.chars,
+            "truncated": self.truncated,
+            "drop_reason": self.drop_reason,
+        }
+
+    def __getitem__(self, key: str) -> Any:
+        return self.to_dict()[key]
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self.to_dict().get(key, default)
+
+
+@dataclass
+class ContextManifest:
+    """Every block assembled for a step, with every drop/truncation named."""
+
+    blocks: list[ContextBlock] = field(default_factory=list)
+    degraded_dimensions: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "blocks": [block.to_dict() for block in self.blocks],
+            "degraded_dimensions": list(self.degraded_dimensions),
+        }
+
+    def names(self) -> list[str]:
+        return [block.name for block in self.blocks]
+
+    def get(self, name: str) -> ContextBlock | None:
+        return next((block for block in self.blocks if block.name == name), None)
+
+    def __iter__(self) -> Iterator[ContextBlock]:
+        return iter(self.blocks)
+
+    def __len__(self) -> int:
+        return len(self.blocks)
+
+    def __getitem__(self, key: int | str) -> ContextBlock:
+        if isinstance(key, int):
+            return self.blocks[key]
+        block = self.get(key)
+        if block is None:
+            raise KeyError(key)
+        return block
+
+
+@dataclass
 class Context:
     """
     All context needed for LLM reasoning.
@@ -93,6 +164,16 @@ class Context:
     tools: list[ToolDefinition] = field(default_factory=list)
     memory: MemoryContext = field(default_factory=lambda: MemoryContext())
     goal: GoalContext | None = None
+    manifest: ContextManifest = field(default_factory=ContextManifest)
+    thread_summary: str | None = None
+    sibling_summaries: list[str] = field(default_factory=list)
+    main_continuity: list[Message] = field(default_factory=list)
+    system_context: list[str] = field(default_factory=list)
+
+    @property
+    def blocks(self) -> list[ContextBlock]:
+        """The manifest blocks as a plain list."""
+        return self.manifest.blocks
 
 
 @dataclass

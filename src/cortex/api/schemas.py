@@ -54,9 +54,16 @@ class ChatRequest(BaseModel):
 
 
 class ChatResponse(BaseModel):
-    """Response from chat completion."""
+    """Response from chat completion.
+
+    ``conversation_id``, ``thread_id`` and ``run_id`` are additive sessionless
+    correlation ids; legacy single-session clients ignore the extra fields.
+    """
 
     session_id: UUID
+    conversation_id: UUID | None = None
+    thread_id: UUID | None = None
+    run_id: UUID | None = None
     message: str
     iterations: int = 0
     tools_used: list[str] = Field(default_factory=list)

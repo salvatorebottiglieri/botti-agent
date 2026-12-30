@@ -6,24 +6,82 @@ import asyncio
 import logging
 import time
 from collections.abc import AsyncGenerator, AsyncIterable, Awaitable, Callable
-from typing import TYPE_CHECKING, Any
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID, uuid4
 
+from cortex.agentic.debug import DebugSink, RunContext
 from cortex.agentic.loop import AgentLoop
 from cortex.agentic.models import ChatResponse, GoalResult, MaxIterationsError
 from cortex.events import EventEmitter
-from cortex.execution.turns import TurnBuffer, TurnStream, encode_frame
+from cortex.execution.routing import ThreadRouter
+from cortex.execution.turns import NoResumableTurn, TurnBuffer, TurnStream, encode_frame
 from cortex.goals import GoalRepository
 from cortex.goals.models import Goal, GoalStatus
-from cortex.shared.loop_events import ErrorEvent, ResponseDoneEvent
+from cortex.observability import ObservabilityService, Run, RunKind, RunStatus
+from cortex.sessions import DEFAULT_CONVERSATION_ID
+from cortex.shared.loop_events import (
+    AskUserEvent,
+    ConsentRequestedEvent,
+    ErrorEvent,
+    ResponseDoneEvent,
+)
 
 if TYPE_CHECKING:
+    from cortex.agentic.consent import ConsentGate
     from cortex.events import EventBus
     from cortex.memory.conversation_extractor import ConversationFactExtractor
+    from cortex.sessions.interfaces import ThreadRepository
     from cortex.shared.loop_events import LoopEvent
     from cortex.trace.recorder import TraceRecorder
 
 logger = logging.getLogger(__name__)
+
+
+class _RunDebugSink:
+    """Synchronous structural DebugSink bound to a run and observability service.
+
+    The agentic protocol is synchronous (``record(kind, payload) -> None``) while
+    persistence is async; each record schedules the service call as a task and
+    ``flush`` awaits them before the run is finished, preserving event order and
+    ensuring no debug event is lost. The service itself is fail-open.
+    """
+
+    def __init__(self, observability: ObservabilityService | None, run_id: UUID) -> None:
+        self._observability = observability
+        self._run_id = run_id
+        self._tasks: list[asyncio.Task[None]] = []
+
+    def record(self, kind: str, payload: dict[str, Any]) -> None:
+        if self._observability is None:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        task = loop.create_task(self._record(kind, payload))
+        self._tasks.append(task)
+        task.add_done_callback(self._forget)
+
+    def _forget(self, task: asyncio.Task[None]) -> None:
+        if task in self._tasks:
+            self._tasks.remove(task)
+
+    async def _record(self, kind: str, payload: dict[str, Any]) -> None:
+        if self._observability is None:
+            return
+        try:
+            await self._observability.record(self._run_id, kind, payload)
+        except Exception:
+            logger.warning("Debug sink record failed; continuing turn", exc_info=True)
+
+    async def flush(self) -> None:
+        while self._tasks:
+            pending = list(self._tasks)
+            await asyncio.gather(*pending, return_exceptions=True)
+            for task in pending:
+                if task in self._tasks:
+                    self._tasks.remove(task)
 
 
 class ExecutionModule:
@@ -58,6 +116,12 @@ class ExecutionModule:
         trace_recorder: TraceRecorder | None = None,
         conversation_extractor: ConversationFactExtractor | None = None,
         turn_buffer: TurnBuffer | None = None,
+        observability_service: ObservabilityService | None = None,
+        thread_repository: ThreadRepository | None = None,
+        thread_router: ThreadRouter | None = None,
+        topic_router: Any | None = None,
+        consent_gate: ConsentGate | None = None,
+        observability: ObservabilityService | None = None,
     ) -> None:
         self._agent_loop = agent_loop
         self._event_bus = event_bus
@@ -77,6 +141,19 @@ class ExecutionModule:
         # One process-local buffer per session, owned by the loop's module so the
         # turn outlives its HTTP reader (ADR-0035). Tests inject a bounded clock.
         self._turn_buffer = turn_buffer if turn_buffer is not None else TurnBuffer()
+        # Sessionless conversation seam (#286): runs/debug events, routing and
+        # the default conversation are all injected by the composition root.
+        self._observability = observability_service or observability
+        self._thread_repository = thread_repository
+        self._topic_router = topic_router
+        self._consent_gate = consent_gate
+        self._thread_router = thread_router
+        if self._thread_router is None and thread_repository is not None:
+            self._thread_router = ThreadRouter(
+                thread_repository=thread_repository,
+                consent_gate=consent_gate,
+                topic_router=topic_router,
+            )
         # Strong references to background goal tasks so they are never
         # garbage-collected before running (the dropped-task anti-pattern);
         # each task removes itself once it finishes.
@@ -124,6 +201,8 @@ class ExecutionModule:
         max_iterations: int | None = None,
         stream: bool = False,
         trace_enabled: bool = False,
+        run_context: RunContext | None = None,
+        debug_sink: DebugSink | None = None,
     ) -> AsyncGenerator[LoopEvent, None]:
         """
         Stream chat progress events as a transparent passthrough.
@@ -159,12 +238,22 @@ class ExecutionModule:
             text, done, error).
         """
         await self._extract_user_facts(user_message, session_id)
-        loop_stream: AsyncIterable[LoopEvent] = self._agent_loop.stream_chat(
-            session_id=session_id,
-            user_message=user_message,
-            max_iterations=max_iterations,
-            stream=stream,
-        )
+        if run_context is None and debug_sink is None:
+            loop_stream: AsyncIterable[LoopEvent] = self._agent_loop.stream_chat(
+                session_id=session_id,
+                user_message=user_message,
+                max_iterations=max_iterations,
+                stream=stream,
+            )
+        else:
+            loop_stream = self._agent_loop.stream_chat(
+                session_id=session_id,
+                user_message=user_message,
+                max_iterations=max_iterations,
+                stream=stream,
+                run_context=run_context,
+                debug_sink=debug_sink,
+            )
         recorder = self._trace_recorder
         events: AsyncIterable[LoopEvent] = (
             recorder.capture(session_id, loop_stream)
@@ -210,19 +299,255 @@ class ExecutionModule:
             frames=self._turn_buffer.follow(session_id, turn_id, 0),
         )
 
-    def resume_turn(self, session_id: UUID, turn_id: str, after: int) -> TurnStream:
+    async def start_sessionless_turn(
+        self,
+        *,
+        user_message: str,
+        conversation_id: UUID | None = None,
+        max_iterations: int | None = None,
+        stream: bool = True,
+        trace_enabled: bool = False,
+        on_done: Callable[[ResponseDoneEvent], Awaitable[None]] | None = None,
+    ) -> TurnStream:
+        """Route a sessionless message, create a Run, and start a buffered turn."""
+        if self._thread_router is None:
+            if self._thread_repository is None:
+                raise RuntimeError("Sessionless turn requires a thread repository")
+            self._thread_router = ThreadRouter(
+                thread_repository=self._thread_repository,
+                consent_gate=self._consent_gate,
+                topic_router=self._topic_router,
+            )
+
+        if conversation_id is None:
+            conversation_id = await self._resolve_conversation_id()
+
+        decision = await self._thread_router.route(conversation_id, user_message)
+        thread_id = decision.target_thread_id
+        run = await self._start_run(decision.conversation_id, thread_id)
+        await self._record(
+            run.id,
+            "thread_routed",
+            decision.to_event_payload(),
+        )
+
+        turn_id = self._turn_buffer.open(
+            thread_id,
+            user_message,
+            conversation_id=run.conversation_id,
+            thread_id=thread_id,
+            run_id=run.id,
+        )
+        task = asyncio.create_task(
+            self._run_sessionless_turn(
+                turn_id,
+                thread_id=thread_id,
+                user_message=user_message,
+                run=run,
+                max_iterations=max_iterations,
+                stream=stream,
+                trace_enabled=trace_enabled,
+                on_done=on_done,
+            )
+        )
+        self._turn_tasks.add(task)
+        task.add_done_callback(self._turn_tasks.discard)
+        return TurnStream(
+            turn_id=turn_id,
+            frames=self._turn_buffer.follow(thread_id, turn_id, 0),
+            session_id=thread_id,
+            conversation_id=run.conversation_id,
+            thread_id=thread_id,
+            run_id=run.id,
+        )
+
+    def resume_turn(
+        self,
+        session_id: UUID | None = None,
+        turn_id: str = "",
+        after: int = 0,
+    ) -> TurnStream:
         """Validate and attach synchronously, then return the turn's frame stream.
 
-        ``follow`` validates through ``replay`` and registers the follower at
-        call time, so a non-resumable turn raises ``NoResumableTurn`` before
-        the route starts streaming (the 404). The returned iterator replays
-        ``seq > after`` and continues live until the terminal frame without
-        re-validating; a supersession after attachment never raises in-stream.
+        When ``session_id`` is omitted the owning thread is resolved from the
+        in-memory turn registry by ``turn_id``; an unknown turn raises the same
+        ``NoResumableTurn`` as the per-thread checks.
         """
+        if session_id is None:
+            session_id = self._turn_buffer.session_for_turn(turn_id)
+            if session_id is None:
+                raise NoResumableTurn(f"No resumable turn {turn_id}")
         return TurnStream(
             turn_id=turn_id,
             frames=self._turn_buffer.follow(session_id, turn_id, after),
+            session_id=session_id,
         )
+
+    async def _resolve_conversation_id(self) -> UUID:
+        repository = self._thread_repository
+        getter = getattr(repository, "get_default_conversation", None) if repository else None
+        if callable(getter):
+            try:
+                conversation = await getter()
+                if conversation is not None:
+                    return cast("UUID", conversation.id)
+            except Exception:
+                logger.warning(
+                    "Reading the default conversation failed; using the fixed id",
+                    exc_info=True,
+                )
+        return DEFAULT_CONVERSATION_ID
+
+    async def _start_run(self, conversation_id: UUID, thread_id: UUID) -> Run:
+        if self._observability is not None:
+            try:
+                return await self._observability.start_run(
+                    conversation_id, thread_id, "chat"
+                )
+            except Exception:
+                logger.warning("Starting run failed; continuing untracked", exc_info=True)
+        return Run(
+            id=uuid4(),
+            conversation_id=conversation_id,
+            thread_id=thread_id,
+            kind=RunKind.CHAT,
+            status=RunStatus.RUNNING,
+            started_at=datetime.now(UTC),
+        )
+
+    async def _record(self, run_id: UUID, event_type: str, payload: dict[str, Any]) -> None:
+        if self._observability is None:
+            return
+        try:
+            await self._observability.record(run_id, event_type, payload)
+        except Exception:
+            logger.warning(
+                "Recording debug event %s failed; continuing turn",
+                event_type,
+                exc_info=True,
+            )
+
+    async def _finish_run(self, run_id: UUID, **fields: Any) -> None:
+        if self._observability is None:
+            return
+        try:
+            await self._observability.finish_run(run_id, **fields)
+        except Exception:
+            logger.warning("Finishing run %s failed; continuing", run_id, exc_info=True)
+
+    async def _run_sessionless_turn(
+        self,
+        turn_id: str,
+        *,
+        thread_id: UUID,
+        user_message: str,
+        run: Run,
+        max_iterations: int | None = None,
+        stream: bool = True,
+        trace_enabled: bool = False,
+        on_done: Callable[[ResponseDoneEvent], Awaitable[None]] | None = None,
+    ) -> None:
+        """Drain the loop into the turn buffer and finish the Run (fail-open)."""
+        sink = _RunDebugSink(self._observability, run.id)
+        run_context = RunContext(
+            conversation_id=run.conversation_id,
+            thread_id=thread_id,
+            run_id=run.id,
+        )
+        stop_reason = "responded"
+        usage: dict[str, int] | None = None
+        latency_ms: int | None = None
+        started = time.monotonic()
+        finished = False
+        try:
+            async for event in self.stream_chat(
+                thread_id,
+                user_message,
+                max_iterations=max_iterations,
+                stream=stream,
+                trace_enabled=trace_enabled,
+                run_context=run_context,
+                debug_sink=sink,
+            ):
+                if isinstance(event, AskUserEvent):
+                    stop_reason = "ask_user"
+                elif isinstance(event, ConsentRequestedEvent):
+                    stop_reason = "consent_requested"
+                encoded = encode_frame(event)
+                if encoded is None:
+                    logger.warning("Unhandled loop event: %s", type(event).__name__)
+                    continue
+                event_name, data = encoded
+                if isinstance(event, ResponseDoneEvent):
+                    if on_done is not None:
+                        await on_done(event)
+                    if event.usage is not None:
+                        usage = {
+                            "prompt_tokens": event.usage.prompt_tokens,
+                            "completion_tokens": event.usage.completion_tokens,
+                            "total_tokens": event.usage.total_tokens,
+                        }
+                    if event.latency_ms is not None:
+                        latency_ms = int(round(event.latency_ms))
+                    await sink.flush()
+                    await self._finish_run(
+                        run.id,
+                        status="completed",
+                        stop_reason=stop_reason,
+                        usage=usage,
+                        latency_ms=latency_ms,
+                    )
+                    finished = True
+                    self._turn_buffer.append(turn_id, event_name, data)
+                    self._turn_buffer.complete(turn_id)
+                    return
+                if isinstance(event, ErrorEvent):
+                    elapsed = int(round((time.monotonic() - started) * 1000))
+                    await sink.flush()
+                    await self._finish_run(
+                        run.id,
+                        status="failed",
+                        stop_reason="error",
+                        usage=usage,
+                        latency_ms=latency_ms if latency_ms is not None else elapsed,
+                        error=event.error,
+                    )
+                    finished = True
+                    self._turn_buffer.append(turn_id, event_name, data)
+                    self._turn_buffer.complete(turn_id)
+                    return
+                self._turn_buffer.append(turn_id, event_name, data)
+        except Exception as exc:
+            logger.exception("Unexpected error streaming chat events")
+            elapsed = int(round((time.monotonic() - started) * 1000))
+            await sink.flush()
+            if not finished:
+                await self._finish_run(
+                    run.id,
+                    status="failed",
+                    stop_reason="error",
+                    usage=usage,
+                    latency_ms=latency_ms if latency_ms is not None else elapsed,
+                    error=str(exc),
+                )
+                finished = True
+            if not self._turn_buffer.is_complete(turn_id):
+                self._turn_buffer.append(
+                    turn_id, "error", {"error": str(exc), "code": None}
+                )
+        finally:
+            if not finished:
+                elapsed = int(round((time.monotonic() - started) * 1000))
+                await sink.flush()
+                await self._finish_run(
+                    run.id,
+                    status="failed",
+                    stop_reason="error",
+                    usage=usage,
+                    latency_ms=latency_ms if latency_ms is not None else elapsed,
+                    error="turn ended without a terminal response",
+                )
+            self._turn_buffer.complete(turn_id)
 
     async def _run_turn(
         self,

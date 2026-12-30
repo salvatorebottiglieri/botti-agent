@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from cortex.agentic.consent import ConsentGate
+from cortex.agentic.debug import DebugSink, RunContext
 from cortex.agentic.models import (
     ChatResponse,
     Decision,
@@ -158,6 +159,8 @@ class AgentLoop:
         *,
         max_iterations: int | None = None,
         stream: bool = False,
+        run_context: RunContext | None = None,
+        debug_sink: DebugSink | None = None,
     ) -> AsyncGenerator[LoopEvent, None]:
         """
         Run loop for chat mode, streaming progress events.
@@ -206,35 +209,42 @@ class AgentLoop:
             )
             messages.extend(history)
 
+        run_id = run_context.run_id if run_context is not None else None
+
         # Add user message
         messages.append(Message(
             session_id=session_id,
             role=MessageRole.USER,
             content=user_message,
+            run_id=run_id,
         ))
 
         # Persist the user message when a repository is wired
-        if self._session_repository is not None:
-            await self._session_repository.add_message(
-                session_id, MessageRole.USER, user_message
-            )
+        await self._add_message(
+            session_id, MessageRole.USER, user_message, run_id=run_id
+        )
 
         try:
             # A pending consent resolves before the reasoner runs: an approval
             # re-issues the exact call, a denial is a tool result. The resumed
             # round is part of this turn's context.
             for event in await self._consent_turn(
-                session_id, user_message, messages
+                session_id, user_message, messages, run_id=run_id
             ):
                 yield event
 
             while iterations < max_iters:
                 # 1. Context - build reasoning context
-                context = await self._context_builder.build(
-                    session_id=session_id,
-                    user_message=user_message,
-                    mode=Mode.CHAT,
-                )
+                build_kwargs: dict[str, Any] = {
+                    "session_id": session_id,
+                    "user_message": user_message,
+                    "mode": Mode.CHAT,
+                }
+                if run_context is not None:
+                    build_kwargs["run_context"] = run_context
+                if debug_sink is not None:
+                    build_kwargs["debug_sink"] = debug_sink
+                context = await self._context_builder.build(**build_kwargs)
 
                 # Inject current messages into context
                 context.conversation = messages
@@ -281,10 +291,12 @@ class AgentLoop:
                             if streamed_parts
                             else (decision.text or "I'm not sure how to respond.")
                         )
-                        if self._session_repository is not None:
-                            await self._session_repository.add_message(
-                                session_id, MessageRole.ASSISTANT, text
-                            )
+                        await self._add_message(
+                            session_id,
+                            MessageRole.ASSISTANT,
+                            text,
+                            run_id=run_id,
+                        )
                         # Emit the full text as one delta unless it already
                         # streamed out piece by piece.
                         if not streamed_parts:
@@ -325,10 +337,12 @@ class AgentLoop:
                                 options = list(
                                     (result.metadata or {}).get("options", [])
                                 )
-                                if self._session_repository is not None:
-                                    await self._session_repository.add_message(
-                                        session_id, MessageRole.ASSISTANT, question
-                                    )
+                                await self._add_message(
+                                    session_id,
+                                    MessageRole.ASSISTANT,
+                                    question,
+                                    run_id=run_id,
+                                )
                                 yield AskUserEvent(
                                     session_id,
                                     question=question,
@@ -342,10 +356,12 @@ class AgentLoop:
                                     result.error
                                     or "I couldn't ask a clarifying question."
                                 )
-                                if self._session_repository is not None:
-                                    await self._session_repository.add_message(
-                                        session_id, MessageRole.ASSISTANT, question
-                                    )
+                                await self._add_message(
+                                    session_id,
+                                    MessageRole.ASSISTANT,
+                                    question,
+                                    run_id=run_id,
+                                )
                                 yield TextDeltaEvent(session_id, delta=question)
                             yield self._done_event(
                                 session_id,
@@ -407,10 +423,12 @@ class AgentLoop:
                                     or halted.error
                                     or f"Approve {halted.tool_name}?"
                                 )
-                                if self._session_repository is not None:
-                                    await self._session_repository.add_message(
-                                        session_id, MessageRole.ASSISTANT, question
-                                    )
+                                await self._add_message(
+                                    session_id,
+                                    MessageRole.ASSISTANT,
+                                    question,
+                                    run_id=run_id,
+                                )
                                 await self._emitter.emit(
                                     EventTypes.CONSENT_REQUESTED,
                                     {
@@ -441,16 +459,20 @@ class AgentLoop:
                             # 4. Observe - the round joins the conversation and
                             # the session store, in one place shared with the
                             # consent-resume path.
-                            await self._persist_round(session_id, executed, messages)
+                            await self._persist_round(
+                                session_id, executed, messages, run_id=run_id
+                            )
 
                             iterations += 1
                         else:
                             # No tools to execute, respond
                             fallback = "I couldn't determine what tools to use."
-                            if self._session_repository is not None:
-                                await self._session_repository.add_message(
-                                    session_id, MessageRole.ASSISTANT, fallback
-                                )
+                            await self._add_message(
+                                session_id,
+                                MessageRole.ASSISTANT,
+                                fallback,
+                                run_id=run_id,
+                            )
                             yield TextDeltaEvent(session_id, delta=fallback)
                             yield self._done_event(
                                 session_id,
@@ -473,11 +495,56 @@ class AgentLoop:
             )
             raise exc
 
+    async def _add_message(
+        self,
+        session_id: UUID,
+        role: MessageRole,
+        content: str,
+        *,
+        tool_calls: list[dict[str, Any]] | None = None,
+        tool_call_id: str | None = None,
+        run_id: UUID | None = None,
+    ) -> None:
+        """Persist one message; older test fakes without ``run_id`` stay compatible."""
+        repository = self._session_repository
+        if repository is None:
+            return
+        if run_id is None:
+            await repository.add_message(
+                session_id,
+                role,
+                content,
+                tool_calls=tool_calls,
+                tool_call_id=tool_call_id,
+            )
+            return
+        try:
+            await repository.add_message(
+                session_id,
+                role,
+                content,
+                tool_calls=tool_calls,
+                tool_call_id=tool_call_id,
+                run_id=run_id,
+            )
+        except TypeError as exc:
+            if "run_id" not in str(exc):
+                raise
+            await repository.add_message(
+                session_id,
+                role,
+                content,
+                tool_calls=tool_calls,
+                tool_call_id=tool_call_id,
+            )
+
     async def _consent_turn(
         self,
         session_id: UUID,
         user_message: str,
         messages: list[Message] | None = None,
+        *,
+        run_id: UUID | None = None,
     ) -> list[LoopEvent]:
         """Resolve a pending consent before the reasoner runs.
 
@@ -515,7 +582,9 @@ class AgentLoop:
             return []
 
         if call is not None:
-            await self._persist_round(session_id, [(call, result)], messages)
+            await self._persist_round(
+                session_id, [(call, result)], messages, run_id=run_id
+            )
         # An expired approval has no pending call to name, and a TOOL_RESULT
         # must answer a tool-call message, so it persists no tool round: only
         # the failed tool events reach the human.
@@ -542,6 +611,8 @@ class AgentLoop:
         session_id: UUID,
         executed: list[tuple[ToolCall, ToolResult]],
         messages: list[Message] | None,
+        *,
+        run_id: UUID | None = None,
     ) -> None:
         """Store one completed tool round: the assistant tool-call message
         first, then one TOOL_RESULT per call, in order.
@@ -556,19 +627,20 @@ class AgentLoop:
             {"id": call.id, "name": call.name, "arguments": call.arguments}
             for call, _ in executed
         ]
-        if self._session_repository is not None:
-            await self._session_repository.add_message(
-                session_id,
-                MessageRole.ASSISTANT,
-                "",
-                tool_calls=tool_calls_payload,
-            )
+        await self._add_message(
+            session_id,
+            MessageRole.ASSISTANT,
+            "",
+            tool_calls=tool_calls_payload,
+            run_id=run_id,
+        )
         if messages is not None:
             messages.append(Message(
                 session_id=session_id,
                 role=MessageRole.ASSISTANT,
                 content="",
                 tool_calls=tool_calls_payload,
+                run_id=run_id,
             ))
 
         for call, result in executed:
@@ -577,19 +649,20 @@ class AgentLoop:
                 if result.success
                 else f"Error: {result.error}"
             )
-            if self._session_repository is not None:
-                await self._session_repository.add_message(
-                    session_id,
-                    MessageRole.TOOL_RESULT,
-                    content,
-                    tool_call_id=call.id,
-                )
+            await self._add_message(
+                session_id,
+                MessageRole.TOOL_RESULT,
+                content,
+                tool_call_id=call.id,
+                run_id=run_id,
+            )
             if messages is not None:
                 messages.append(Message(
                     session_id=session_id,
                     role=MessageRole.TOOL_RESULT,
                     content=content,
                     tool_call_id=call.id,
+                    run_id=run_id,
                 ))
 
     async def run_goal(

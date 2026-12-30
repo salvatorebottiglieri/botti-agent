@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from cortex.interaction.service import InteractionService
     from cortex.llm.base import LLMClient
     from cortex.notifications import PushSubscriptionRepository
+    from cortex.observability import ObservabilityService, RunRepository
     from cortex.rules.interfaces import FeedbackQueue
     from cortex.rules.service import RuleService
     from cortex.services.minion_service import MinionService
@@ -50,6 +51,18 @@ async def get_thread_repository() -> ThreadRepository:
     """Get the conversation/thread read-model repository."""
     state = get_app_state()
     return cast("ThreadRepository", state["thread_repository"])
+
+
+async def get_observability_service() -> ObservabilityService:
+    """Get the observability service (runs/debug events door)."""
+    state = get_app_state()
+    return cast("ObservabilityService", state["observability_service"])
+
+
+async def get_run_repository() -> RunRepository:
+    """Get the runs repository (used by the debug read API in #288)."""
+    state = get_app_state()
+    return cast("RunRepository", state["run_repository"])
 
 
 async def get_execution_module() -> ExecutionModule:

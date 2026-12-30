@@ -45,6 +45,7 @@ DOOR_MODULES = frozenset(
         "validation",
         "execution",
         "notifications",
+        "observability",
     }
 )
 
@@ -253,6 +254,7 @@ def test_execution_internals_are_private_to_execution():
     assert set(contract["protected_modules"]) == {
         "cortex.execution.turns",
         "cortex.execution.module",
+        "cortex.execution.routing",
     }, contract["protected_modules"]
     assert contract["allowed_importers"] == [
         "cortex.execution",

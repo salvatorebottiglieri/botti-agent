@@ -102,7 +102,7 @@ layers = [
     # acyclic_siblings forbids a cycle among them).
     "cortex.main | cortex.cli",
     "cortex.api : cortex.execution : cortex.interaction",
-    "cortex.eval : cortex.trace",
+    "cortex.eval : cortex.observability : cortex.trace",
     "cortex.agentic",
     "cortex.services",
     "cortex.hostaccess",
@@ -218,6 +218,15 @@ protected_modules = [
 allowed_importers = ["cortex.notifications", "cortex.main", "cortex.cli"]
 
 [[tool.importlinter.contracts]]
+name = "observability internals are private to observability"
+type = "protected"
+protected_modules = [
+    "cortex.observability.service",
+    "cortex.observability.repository",
+]
+allowed_importers = ["cortex.observability", "cortex.main", "cortex.cli"]
+
+[[tool.importlinter.contracts]]
 name = "trace internals are private to trace"
 type = "protected"
 protected_modules = [
@@ -234,6 +243,7 @@ type = "protected"
 protected_modules = [
     "cortex.execution.turns",
     "cortex.execution.module",
+    "cortex.execution.routing",
 ]
 allowed_importers = ["cortex.execution", "cortex.main", "cortex.cli"]
 
@@ -264,6 +274,7 @@ forbidden_modules = [
     "cortex.memory",
     "cortex.minions",
     "cortex.notifications",
+    "cortex.observability",
     "cortex.rules",
     "cortex.safety",
     "cortex.services",

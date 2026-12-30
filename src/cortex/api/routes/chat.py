@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import AsyncIterator
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -66,6 +66,76 @@ async def chat(
         ChatResponse with message, iterations, tools_used
     """
     try:
+        # Read before the turn, as the context bundle does: the row names rules the model saw.
+        rules = await _snapshot_rules(rule_service)
+        max_iterations = request.max_iterations or 20
+
+        # Sessionless branch: omitted session_id routes through execution's
+        # shared-conversation seam. Test doubles without the seam keep the old
+        # absent-session creation path.
+        if request.session_id is None and callable(
+            getattr(execution_module, "start_sessionless_turn", None)
+        ):
+            async def on_done(event: ResponseDoneEvent) -> None:
+                await enqueue_turn(
+                    feedback_queue,
+                    rules,
+                    event.session_id,
+                    _model_text(event.message, event.notice),
+                    request.message,
+                )
+
+            turn = await execution_module.start_sessionless_turn(
+                user_message=request.message,
+                max_iterations=max_iterations,
+                stream=False,
+                trace_enabled=False,
+                on_done=on_done,
+            )
+            final_message = ""
+            iterations = 0
+            tools_used: list[str] = []
+            error_message: str | None = None
+            turn_frame_data: dict[str, Any] = {}
+            async for frame in turn.frames:
+                if frame.event == "turn":
+                    turn_frame_data = dict(frame.data)
+                elif frame.event == "done":
+                    final_message = str(frame.data.get("final_message", ""))
+                    iterations = int(frame.data.get("iterations", 0))
+                    tools_used = list(frame.data.get("tool_calls", []))
+                elif frame.event == "error":
+                    error_message = str(frame.data.get("error") or "Chat failed")
+            if error_message is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail={"error": "internal_error", "detail": error_message},
+                )
+            thread_id = turn.thread_id or turn.session_id
+            if thread_id is None:
+                raw_thread = turn_frame_data.get("thread_id") or turn_frame_data.get("session_id")
+                thread_id = UUID(raw_thread) if raw_thread else None
+            if thread_id is None:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail={"error": "internal_error", "detail": "Missing resolved thread id"},
+                )
+            conversation_id = turn.conversation_id
+            if conversation_id is None and turn_frame_data.get("conversation_id"):
+                conversation_id = UUID(str(turn_frame_data["conversation_id"]))
+            run_id = turn.run_id
+            if run_id is None and turn_frame_data.get("run_id"):
+                run_id = UUID(str(turn_frame_data["run_id"]))
+            return ChatResponse(
+                session_id=thread_id,
+                conversation_id=conversation_id,
+                thread_id=thread_id,
+                run_id=run_id,
+                message=final_message,
+                iterations=iterations,
+                tools_used=tools_used,
+            )
+
         # Get or create session; a provided-but-unknown session_id is a 404
         if request.session_id:
             session = await interaction_service.get_session(request.session_id)
@@ -77,12 +147,7 @@ async def chat(
         session = await interaction_service.get_or_create_session(request.session_id)
         session_id = session.id
 
-        # Read before the turn, as the context bundle does: the row names rules the model saw.
-        rules = await _snapshot_rules(rule_service)
-
         # Run chat
-        max_iterations = request.max_iterations or 20
-
         response = await execution_module.run_chat(
             session_id=session_id,
             user_message=request.message,
@@ -100,6 +165,9 @@ async def chat(
 
         return ChatResponse(
             session_id=session_id,
+            conversation_id=getattr(session, "conversation_id", None),
+            thread_id=session_id,
+            run_id=None,
             message=response.message,
             iterations=response.iterations,
             tools_used=response.tools_used or [],
@@ -149,6 +217,39 @@ async def chat_stream(
     - done: Response complete
     - error: Error occurred
     """
+    max_iterations = request.max_iterations or 20
+    # Read before the turn, as the context bundle does: the row names rules the model saw.
+    rules = await _snapshot_rules(rule_service)
+
+    if request.session_id is None and callable(
+        getattr(execution_module, "start_sessionless_turn", None)
+    ):
+        async def on_done_sessionless(event: ResponseDoneEvent) -> None:
+            await enqueue_turn(
+                feedback_queue,
+                rules,
+                event.session_id,
+                _model_text(event.message, event.notice),
+                request.message,
+            )
+
+        try:
+            stream = await execution_module.start_sessionless_turn(
+                user_message=request.message,
+                max_iterations=max_iterations,
+                stream=request.stream,
+                trace_enabled=False,
+                on_done=on_done_sessionless,
+            )
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail={"error": "internal_error", "detail": str(e)},
+            ) from e
+        return _streaming_response(stream.frames)
+
     # Get or create session (before the stream, same policy as non-streaming);
     # a provided-but-unknown session_id is a 404
     if request.session_id:
@@ -160,10 +261,6 @@ async def chat_stream(
             )
     session = await interaction_service.get_or_create_session(request.session_id)
     session_id = session.id
-
-    max_iterations = request.max_iterations or 20
-    # Read before the turn, as the context bundle does: the row names rules the model saw.
-    rules = await _snapshot_rules(rule_service)
 
     async def on_done(event: ResponseDoneEvent) -> None:
         # Before the done frame: the row exists before the client sees the answer.
@@ -202,9 +299,9 @@ async def chat_stream(
     },
 )
 async def chat_stream_resume(
-    session_id: UUID,
     turn_id: str,
     after: int,
+    session_id: UUID | None = None,
     key: str = Depends(get_api_key),
     interaction_service: InteractionService = Depends(get_interaction_service),
     execution_module: ExecutionModule = Depends(get_execution_module),
@@ -212,20 +309,34 @@ async def chat_stream_resume(
     """
     Resume a cut chat turn using Server-Sent Events.
 
-    The session is checked first (existing 404 ``not_found``); then the turn
-    is validated synchronously so an absent, expired, superseded, mismatched
-    or past-the-end cursor answers ``404 no_resumable_turn`` before any byte
-    of stream. Success replays ``seq > after`` and, while the turn is still
-    running, continues live until ``done`` or ``error``.
+    With ``session_id`` supplied the legacy per-session check runs first
+    (existing 404 ``not_found``); with it omitted the owning thread is
+    resolved from ``turn_id`` in the turn buffer. Either way the turn is
+    validated synchronously so an absent, expired, superseded, mismatched,
+    wrong-turn or past-the-end cursor answers ``404 no_resumable_turn`` before
+    any byte of stream. Success replays ``seq > after`` and, while the turn is
+    still running, continues live until ``done`` or ``error``.
     """
-    session = await interaction_service.get_session(session_id)
-    if not session:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"error": "not_found", "detail": "Session not found"},
-        )
+    if session_id is not None:
+        session = await interaction_service.get_session(session_id)
+        if not session:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={"error": "not_found", "detail": "Session not found"},
+            )
+        try:
+            stream = execution_module.resume_turn(session_id, turn_id, after)
+        except NoResumableTurn as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={"error": "no_resumable_turn", "detail": str(exc)},
+            ) from exc
+        return _streaming_response(stream.frames)
+
     try:
-        stream = execution_module.resume_turn(session_id, turn_id, after)
+        stream = execution_module.resume_turn(
+            session_id=None, turn_id=turn_id, after=after
+        )
     except NoResumableTurn as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

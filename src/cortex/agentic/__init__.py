@@ -4,11 +4,14 @@ Provides the core agentic loop: Think → Act → Observe → Respond.
 """
 
 from cortex.agentic.context_builder import ContextBuilder
+from cortex.agentic.debug import DebugSink, RunContext
 from cortex.agentic.executor import LoopExecutor
 from cortex.agentic.loop import AgentLoop
 from cortex.agentic.models import (
     ChatResponse,
     Context,
+    ContextBlock,
+    ContextManifest,
     Decision,
     DecisionType,
     GoalContext,
@@ -25,10 +28,14 @@ __all__ = [
     # Models
     "Decision",
     "Context",
+    "ContextBlock",
+    "ContextManifest",
     "GoalContext",
     "ChatResponse",
     "GoalResult",
     "MaxIterationsError",
+    "DebugSink",
+    "RunContext",
     # Core
     "ContextBuilder",
     "Reasoner",
